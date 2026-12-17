@@ -19,6 +19,9 @@
 *.gltf    binary
 *.wasm    binary
 *.ktx2    binary
+*.ttc     binary
+*.ttf     binary
+*.otf     binary
 *.png     binary
 *.jpg     binary
 *.jpeg    binary

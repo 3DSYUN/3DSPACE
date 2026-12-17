@@ -21,3 +21,9 @@ THE SOFTWARE.
 
 Draco decoder — Apache License 2.0, Copyright Google LLC.
 meshoptimizer decoder — MIT License, Copyright Arseny Kapoulkine.
+
+WenQuanYi Micro Hei (runtime/fonts/wqy-microhei.ttc) — Apache License 2.0,
+Copyright 2008-2009 The WenQuanYi Project Board of Trustees, Qianqian Fang, mozbug;
+based on the Google Droid font family (Copyright 2006-2008 Google Corporation,
+Steve Matteson / Ascender Corp.). 门户封面图用它绘制中文标题。
+许可全文见 APACHE-2.0.txt，上游信息见 WQY-MICROHEI.txt。
