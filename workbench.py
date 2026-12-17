@@ -27,6 +27,7 @@ import plans
 import releases
 import settings
 import templates as studio
+import ui
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
@@ -138,17 +139,16 @@ def escape(x):
     return html.escape(str(x), quote=True)
 
 def input_box(name, label, kind="text", limit=80):
-    return f'<label>{label}<input required name="{name}" type="{kind}" maxlength="{limit}"></label>'
+    return ui.input_box(name, label, kind, limit)
 
 def form(action, fields, button):
-    return f'<form method="post" action="/{action}">{fields}<button>{button}</button></form>'
+    return ui.form(action, fields, button)
 
 def options(name, label, rows):
-    opts = "".join(f'<option value="{r["id"]}">{escape(r["name"])}</option>' for r in rows)
-    return f'<label>{label}<select name="{name}" required>{opts}</select></label>'
+    return ui.select(name, label, ui.options(rows))
 
 def section(title, content):
-    return f"<section><h2>{title}</h2>{content}</section>"
+    return ui.section(title, content)
 
 def account_fields():
     return input_box("login", "登录账号", limit=48) + input_box("password", "密码（至少 12 位）", "password", 128)
@@ -251,9 +251,8 @@ def integer(data, key, low, high, label):
 
 
 def feature_boxes():
-    return ('<fieldset><legend>包含功能</legend>' + "".join(
-        f'<label><input type="checkbox" name="{key}" value="1" style="width:auto;display:inline"> '
-        f'{escape(label)}</label>' for key, label in plans.FEATURES.items()) + "</fieldset>")
+    return ui.fieldset("包含功能",
+                       "".join(ui.checkbox(key, label) for key, label in plans.FEATURES.items()))
 
 
 def plans_section(db):
@@ -361,11 +360,11 @@ def home(db, user):
             + '<label>自定义配置（选标准时无需填写）<textarea name="config"></textarea></label>', "创建模板草稿") + "</details>"
         body += section("模板设计室", '<p><a href="/library">打开平台模板素材库</a></p><p>先编辑模板，在预览中发布后，再授权给企业。已创建的企业副本不随模板变更。</p>')
         if templates:
-            body += section("平台模板", "".join(
-                f'<article><b>{escape(r["name"])}</b> · '+
-                ('未发布' if r["live_revision"] is None else '已发布' if r["live_revision"]==r["revision"] else '有未发布修改')+
-                f'<p>{escape(r["description"])}</p><a href="/scene/{r["hall"]}-edit">设计模板</a> · '
-                f'<a href="/scene/{r["hall"]}-preview">预览与发布</a></article>' for r in templates))
+            cards = [ui.card(f'<b>{escape(r["name"])}</b> · '+
+                             ('未发布' if r["live_revision"] is None else '已发布' if r["live_revision"]==r["revision"] else '有未发布修改')+
+                             f'<p>{escape(r["description"])}</p><a href="/scene/{r["hall"]}-edit">设计模板</a> · '
+                             f'<a href="/scene/{r["hall"]}-preview">预览与发布</a>') for r in templates]
+            body += section("平台模板", ui.grid(cards, 2))
         if companies and published:
             body += section("分配模板", form("grant", options("company", "企业", companies)
                 + options("template", "模板", published)
@@ -388,11 +387,12 @@ def home(db, user):
     templates = db.execute("""select t.* from templates t join grants g on g.template=t.id
         join template_designs d on d.template=t.id join hall_state s on s.hall=d.hall
         where company=? and s.live_revision is not null order by t.name""", (c,))
-    cards = "".join(f'<article><b>{escape(t["name"])}</b><p>{escape(t["description"])}</p>' +
-                    form("hall", f'<input type="hidden" name="template" value="{t["id"]}">' + input_box("name", "新展厅名称"), "创建草稿") + "</article>" for t in templates)
+    cards = [ui.card(f'<b>{escape(t["name"])}</b><p>{escape(t["description"])}</p>' +
+                     form("hall", f'<input type="hidden" name="template" value="{t["id"]}">'
+                            + input_box("name", "新展厅名称"), "创建草稿")) for t in templates]
     used,limit=library.usage(db,c)
     body += section("素材", f'<a href="/library">打开企业素材库</a> · {used/library.MIB:.2f} / {limit/library.MIB:g} MiB')
-    body += section("可用模板", cards or "<p>暂无可用模板，请联系平台管理员。</p>")
+    body += section("可用模板", ui.grid(cards, 2) if cards else "<p>暂无可用模板，请联系平台管理员。</p>")
     limits = plans.limits(db, c)
     counts = plans.used(db, c)
     body += section("服务套餐", f'<p>{escape(limits["name"])} · 展厅 {counts["halls"]}/'
@@ -465,35 +465,7 @@ def create_record(db, user, action, data):
     else:
         raise Notice(404, "页面不存在。")
 
-# ---- 白标外壳：品牌、响应式样式与 PWA 资源 ---------------------------------
-SHELL_CSS = (
-    "*{box-sizing:border-box}"
-    "html{-webkit-text-size-adjust:100%}"
-    "body{margin:0;background:var(--bg);color:var(--ink);"
-    "font:16px/1.6 system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,'Noto Sans SC',sans-serif}"
-    "main{max-width:1100px;margin:0 auto;padding:20px max(16px,env(safe-area-inset-right)) 48px max(16px,env(safe-area-inset-left))}"
-    "header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:6px 0}"
-    "h1{font-size:clamp(20px,4vw,26px);margin:0;display:flex;align-items:center;gap:10px}"
-    "h2{font-size:clamp(17px,3vw,20px);margin-top:0}"
-    "section,details{padding:16px;margin:14px 0;background:#fff;border-radius:12px;border:1px solid var(--line)}"
-    "summary{cursor:pointer;font-weight:700}"
-    "label{display:block;margin:10px 0}"
-    "input,select,textarea,button{display:block;padding:11px;font:inherit;border:1px solid #aebcc6;"
-    "border-radius:8px;max-width:100%;min-height:44px}"
-    "input,textarea{width:100%}"
-    "button{background:var(--brand);border-color:var(--brand);color:#fff;cursor:pointer}"
-    "button:hover{filter:brightness(1.08)}"
-    "a{color:var(--brand)}"
-    "small{color:var(--muted)}"
-    "article+article{border-top:1px solid var(--line);margin-top:16px;padding-top:16px}"
-    "footer{margin:26px 0 0;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);"
-    "font-size:14px;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between}"
-    ".cols{display:grid;gap:14px;grid-template-columns:1fr}"
-    "@media(min-width:820px){.cols{grid-template-columns:1fr 1fr}}"
-    "@media(max-width:560px){main{padding-top:14px;padding-bottom:40px}section,details{padding:14px}}"
-    "@media print{footer{display:none}}"
-)
-
+# ---- 白标外壳：样式表、图标与 PWA 资源 -------------------------------------
 APP_JS = ('if("serviceWorker" in navigator){addEventListener("load",()=>'
           'navigator.serviceWorker.register("/sw.js").catch(()=>{}))}')
 # 极简 Service Worker：只为“添加到主屏幕”，不缓存任何内容，避免影响 3D 展厅与视频拖动。
@@ -504,9 +476,9 @@ SW_JS = ("self.addEventListener('install',()=>self.skipWaiting());\n"
 _ICONS = {}
 
 
-def shell_css():
-    return (":root{--brand:%s;--bg:#f4f7f9;--ink:#162c3c;--line:#dfe6eb;--muted:#526570}"
-            % BRAND["theme_color"]) + SHELL_CSS
+def stylesheet():
+    """Brand-injected stylesheet served at /app.css and cached by ETag."""
+    return ui.sheet(BRAND["theme_color"]).encode()
 
 
 def brand_logo(height=28):
@@ -615,18 +587,8 @@ class Handler(BaseHTTPRequestHandler):
         if BRAND["footer"] or BRAND["powered_by"]:
             footer = ("<footer><span>" + escape(BRAND["footer"]) + "</span><span>"
                       + escape(BRAND["powered_by"]) + "</span></footer>")
-        page = ('<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
-                '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
-                '<meta name="color-scheme" content="light">'
-                f'<meta name="theme-color" content="{escape(BRAND["theme_color"])}">'
-                '<meta name="apple-mobile-web-app-capable" content="yes">'
-                f'<meta name="apple-mobile-web-app-title" content="{escape(BRAND["product_name"])}">'
-                f'<title>{escape(BRAND["product_name"])}</title>'
-                '<link rel="manifest" href="/manifest.webmanifest">'
-                '<link rel="apple-touch-icon" href="/icon-192.png">'
-                f'<style>{shell_css()}</style>'
-                '<main>' + body + footer + '</main>'
-                '<script src="/app.js" defer></script></html>').encode()
+        page = ui.document(body, title=BRAND["product_name"], theme_color=BRAND["theme_color"],
+                           product_name=BRAND["product_name"], footer=footer).encode()
         self.send_response(status)
         external = (getattr(self.server, "external_origin", None) or "").lower()
         if cookie:
@@ -685,6 +647,10 @@ class Handler(BaseHTTPRequestHandler):
         if not post and (self.path in ("/app.js", "/sw.js", "/manifest.webmanifest")
                          or re.fullmatch(r"/icon-(192|512)\.png", self.path)):
             return brand_asset(self, self.path)
+        if not post and self.path == "/app.css":
+            css = stylesheet()
+            return scene.send(self, css, "text/css; charset=utf-8", cache="private, max-age=604800",
+                              etag='"' + hashlib.sha256(css).hexdigest()[:32] + '"')
         jar = http.cookies.SimpleCookie()
         jar.load(self.headers.get("Cookie", ""))
         token = hashlib.sha256((jar["sid"].value if "sid" in jar else "").encode()).hexdigest()
@@ -715,9 +681,8 @@ class Handler(BaseHTTPRequestHandler):
                 titles = {"platform": BRAND["platform_name"], "admin": BRAND["workbench_name"],
                           "member": BRAND["hall_name"]}
                 title = titles[user["role"]] if user else BRAND["hall_name"]
-                return self.reply(200, f"<header><h1>{brand_logo()}{escape(title)}</h1>"
-                                       + (form("logout", "", "退出") if user else "")
-                                       + "</header>" + home(db, user))
+                return self.reply(200, ui.page_header(title, form("logout", "", "退出") if user else "",
+                                                     brand_logo()) + home(db, user))
             if self.headers.get_content_type() != "application/x-www-form-urlencoded":
                 raise Notice(415, "表单格式不正确。")
             size = self.headers.get("Content-Length", "")

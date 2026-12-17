@@ -66,8 +66,10 @@ def issue(args):
 def verify(args):
     token = Path(args.license).read_text(encoding="utf-8").strip()
     public = args.public
-    if not public:
+    if not public and args.public_file:
         public = Path(args.public_file).read_text(encoding="utf-8").strip()
+    if not public:
+        raise SystemExit("请提供公钥：--public-file 公钥文件（推荐）或 --public=公钥。")
     data = licensing.verify(token, public)
     left = licensing.days_left(data.get("expires"))
     print(json.dumps(data, ensure_ascii=False, indent=2))
@@ -96,8 +98,8 @@ def main():
     i.set_defaults(func=issue)
 
     v = sub.add_parser("verify", help="校验许可证")
-    v.add_argument("--public", help="公钥（base64url 或 hex）")
-    v.add_argument("--public-file", help="公钥文件")
+    v.add_argument("--public", help="公钥（base64url 或 hex）；以 - 开头时请写成 --public=值")
+    v.add_argument("--public-file", help="公钥文件（推荐，避免首字符歧义）")
     v.add_argument("--license", required=True)
     v.set_defaults(func=verify)
 

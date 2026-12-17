@@ -1,0 +1,199 @@
+"""界面层：HTML 文档外壳、整站样式表与可复用组件。
+
+`workbench` 只负责“这一页显示什么”，不再拼接字符串和写 CSS：
+
+- ``SHEET``    整站样式表（响应式、触控友好），由 ``/app.css`` 提供并带 ETag 缓存。
+- ``sheet()``  把品牌主题色注入 ``:root`` 后的完整样式表。
+- ``document()`` 完整 HTML 文档（meta、PWA、样式表、页脚）。
+- 组件：``section`` / ``details`` / ``form`` / ``input_box`` / ``select`` / ``options`` /
+  ``checkbox`` / ``card`` / ``grid`` / ``page_header`` / ``pill``。
+
+约定：所有输出都经过 ``escape``，任何进入页面的用户数据都必须先转义。
+"""
+import html
+
+
+def escape(value):
+    return html.escape(str(value), quote=True)
+
+
+# --------------------------------------------------------------------------
+# 样式表（移动优先；断点 560 / 700 / 820 / 1000）
+# --brand 由 sheet() 注入，其余为固定设计令牌。
+# --------------------------------------------------------------------------
+SHEET = """
+:root{
+  --brand-ink:#fff;--bg:#f4f7f9;--ink:#162c3c;--line:#dfe6eb;--muted:#526570;
+  --radius:12px;--shadow:0 1px 2px #10203012;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans SC",sans-serif;
+}
+main{
+  max-width:1100px;margin:0 auto;padding:20px max(16px,env(safe-area-inset-right)) 48px max(16px,env(safe-area-inset-left));
+}
+a{color:var(--brand)}
+h1,h2,h3{line-height:1.25}
+h1{font-size:clamp(20px,4vw,26px);margin:0;display:flex;align-items:center;gap:10px}
+h2{font-size:clamp(17px,3vw,20px);margin:0 0 6px}
+h1 img{border-radius:8px}
+
+/* 顶部栏 */
+header.page{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:6px 0}
+header.page form{margin:0}
+header.page button{margin-top:0}
+
+/* 区块与折叠面板 */
+section,article.card,details{background:#fff;border:1px solid var(--line);border-radius:var(--radius)}
+section{padding:16px;margin:14px 0;box-shadow:var(--shadow)}
+details{margin:14px 0;overflow:hidden}
+details>summary{cursor:pointer;font-weight:700;padding:12px 16px;min-height:44px;display:flex;align-items:center}
+details[open]>summary{border-bottom:1px solid var(--line)}
+details>*:not(summary){margin:12px 16px}
+details details>*:not(summary){margin:10px 12px}
+article.card{padding:16px;margin:0;display:flex;flex-direction:column;gap:8px}
+article.card>p{margin:0}
+
+/* 自适应网格 */
+.grid{display:grid;gap:14px;grid-template-columns:1fr}
+.grid>details,.grid>article.card{margin:0}
+@media(min-width:820px){
+  .grid.cols-2{grid-template-columns:1fr 1fr}
+  .grid.cols-3{grid-template-columns:repeat(3,1fr)}
+}
+@media(min-width:1000px){.grid.cols-4{grid-template-columns:repeat(4,1fr)}}
+
+/* 表单：控件高度不小于 44px，便于触控 */
+label{display:block;margin:10px 0;font-weight:600}
+label.check{display:flex;align-items:center;gap:8px;font-weight:600}
+label.check input{width:auto;min-height:0;margin:0}
+input,select,textarea,button{font:inherit;color:inherit}
+input,select,textarea{
+  display:block;width:100%;padding:11px;background:#fff;
+  border:1px solid #aebcc6;border-radius:8px;min-height:44px;
+}
+textarea{min-height:88px}
+fieldset{border:1px solid var(--line);border-radius:8px;margin:10px 0;padding:10px 12px}
+legend{font-weight:700;padding:0 6px}
+button{
+  display:inline-flex;align-items:center;justify-content:center;
+  min-height:44px;padding:11px 18px;margin-top:8px;cursor:pointer;font-weight:600;
+  border:1px solid var(--brand);border-radius:8px;background:var(--brand);color:var(--brand-ink);
+}
+button:hover{filter:brightness(1.08)}
+button.ghost{background:#fff;color:var(--brand)}
+
+/* 工具条与列表 */
+.toolbar{display:grid;gap:12px;grid-template-columns:1fr}
+@media(min-width:700px){.toolbar{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:1000px){.toolbar{grid-template-columns:repeat(4,1fr)}}
+.toolbar label{margin:0}
+.list>p{margin:8px 0}
+.stack>*+*{margin-top:10px}
+.pill{display:inline-block;padding:2px 10px;border-radius:999px;background:#eaf1f6;color:var(--brand);font-size:13px;font-weight:600}
+
+/* 页脚 */
+footer{
+  margin:26px 0 0;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);
+  font-size:14px;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;
+}
+small,.muted{color:var(--muted)}
+
+@media(max-width:560px){
+  main{padding-top:14px;padding-bottom:40px}
+  section{padding:14px}
+  h1{gap:8px}
+}
+@media print{footer{display:none}details{break-inside:avoid}}
+"""
+
+
+def sheet(theme_color):
+    """Full stylesheet with the brand colour injected as --brand."""
+    return ":root{--brand:%s}\n" % theme_color + SHEET
+
+
+# --------------------------------------------------------------------------
+# 组件
+# --------------------------------------------------------------------------
+def page_header(title, actions="", logo=""):
+    return f'<header class="page"><h1>{logo}{escape(title)}</h1>{actions}</header>'
+
+
+def section(title, content, cls=""):
+    head = f"<h2>{escape(title)}</h2>" if title else ""
+    return f'<section class="{cls}">{head}{content}</section>'
+
+
+def details(summary, content):
+    return f"<details><summary>{escape(summary)}</summary>{content}</details>"
+
+
+def grid(items, cols=2, cls=""):
+    body = items if isinstance(items, str) else "".join(items)
+    return f'<div class="grid cols-{cols} {cls}">{body}</div>'
+
+
+def card(content, cls=""):
+    return f'<article class="card {cls}">{content}</article>'
+
+
+def form(action, fields, button, cls=""):
+    return f'<form method="post" action="/{action}" class="{cls}">{fields}<button>{escape(button)}</button></form>'
+
+
+def input_box(name, label, kind="text", limit=80):
+    return f'<label>{escape(label)}<input required name="{name}" type="{kind}" maxlength="{limit}"></label>'
+
+
+def textarea(name, label, rows=4):
+    return f'<label>{escape(label)}<textarea name="{name}" rows="{rows}"></textarea></label>'
+
+
+def select(name, label, options_html, required=True):
+    mark = " required" if required else ""
+    return f'<label>{escape(label)}<select name="{name}"{mark}>{options_html}</select></label>'
+
+
+def options(rows):
+    return "".join(f'<option value="{r["id"]}">{escape(r["name"])}</option>' for r in rows)
+
+
+def checkbox(name, label):
+    return f'<label class="check"><input type="checkbox" name="{name}" value="1"> {escape(label)}</label>'
+
+
+def fieldset(legend, content):
+    return f"<fieldset><legend>{escape(legend)}</legend>{content}</fieldset>"
+
+
+def pill(text):
+    return f'<span class="pill">{escape(text)}</span>'
+
+
+def hint(text):
+    return f'<p class="muted">{escape(text)}</p>'
+
+
+# --------------------------------------------------------------------------
+# 文档
+# --------------------------------------------------------------------------
+def document(body, *, title, theme_color, product_name, footer="", scripts=("/app.js",)):
+    head = (
+        '<!doctype html><html lang="zh-CN">'
+        '<meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
+        '<meta name="color-scheme" content="light">'
+        f'<meta name="theme-color" content="{escape(theme_color)}">'
+        '<meta name="apple-mobile-web-app-capable" content="yes">'
+        f'<meta name="apple-mobile-web-app-title" content="{escape(product_name)}">'
+        f"<title>{escape(product_name)}</title>"
+        '<link rel="manifest" href="/manifest.webmanifest">'
+        '<link rel="apple-touch-icon" href="/icon-192.png">'
+        '<link rel="stylesheet" href="/app.css">'
+    )
+    tags = "".join(f'<script src="{escape(src)}" defer></script>' for src in scripts)
+    return f"{head}<body><main>{body}{footer}</main>{tags}</body></html>"

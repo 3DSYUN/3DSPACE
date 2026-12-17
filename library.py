@@ -11,6 +11,7 @@ from urllib.parse import unquote
 from PIL import Image, UnidentifiedImageError
 
 import plans
+import ui
 
 MIB = 1024**2
 DEFAULT_LIMIT = 512 * MIB
@@ -148,15 +149,29 @@ def library_page(db,c,platform=False):
                      f'<p><a href="{url}" target="_blank" rel="noopener">预览</a> · {esc("、".join(g["name"] for g in gs) or "未分组")}</p>'
                      f'<p>引用：{esc("；".join(ref) or "无")}</p>{groupform}'
                      + ("" if ref else f'<form method="post" action="/library/delete">{manage}<button>删除未引用文件</button></form>')+'</details>')
-    return (f'<a href="/">返回工作台</a><h1>{"平台模板" if platform else "企业"}素材库</h1><p>空间：{capacity(used)} / {capacity(limit)}</p><p>{summary}</p>'
-            '<section><label>上传图片、视频或 GLB（单文件 ≤ 64 MiB）<input type="file" id="upload" accept=".png,.jpg,.jpeg,.webp,.mp4,.webm,.glb"></label>'
-            '<output role="status"></output></section><details><summary>新建资源组</summary><form method="post" action="/library/group">'
-            '<input required name="name" maxlength="80"><button>创建</button></form></details><section><label>分类<select id="kind"><option value="">全部分类</option>'
-            + "".join(f'<option value="{k}">{v}</option>' for k,v in KINDS.items())
-            + f'</select></label><label>资源组<select id="grp"><option value="">全部资源组</option>{gopts}</select></label>'
-            + '<label>排序<select id="sort"><option value="id">最新上传</option><option value="size">空间占用最大</option></select></label>'
-            + '<label><input id="unused" type="checkbox" style="width:auto;display:inline"> 仅看未引用</label></section><div id="files">'
-            + ("".join(cards) or "<p>尚无素材。</p>")+'</div><script src="/library/ui.js"></script>')
+    header = ui.page_header(("平台模板" if platform else "企业") + "素材库",
+                            '<a href="/">返回工作台</a>')
+    space = (f'<p class="muted">空间：{capacity(used)} / {capacity(limit)}</p>'
+             f'<p class="muted">{summary}</p>')
+    upload = ('<section><h2>上传素材</h2><label>图片、视频或 GLB（单文件 ≤ 64 MiB）'
+              '<input type="file" id="upload" accept=".png,.jpg,.jpeg,.webp,.mp4,.webm,.glb"></label>'
+              '<output role="status"></output></section>')
+    groupnew = ui.details("新建资源组", '<form method="post" action="/library/group">'
+                          '<label>资源组名称<input required name="name" maxlength="80"></label>'
+                          '<button>创建</button></form>')
+    filters = ('<section><h2>筛选与排序</h2><div class="toolbar">'
+               '<label>分类<select id="kind"><option value="">全部分类</option>'
+               + "".join(f'<option value="{k}">{v}</option>' for k, v in KINDS.items())
+               + '</select></label><label>资源组<select id="grp"><option value="">全部资源组</option>'
+               + gopts + '</select></label>'
+               '<label>排序<select id="sort"><option value="id">最新上传</option>'
+               '<option value="size">空间占用最大</option></select></label>'
+               '<label class="check"><input id="unused" type="checkbox"> 仅看未引用</label>'
+               '</div></section>')
+    return (header + space + upload + groupnew + filters
+            + '<div id="files" class="grid cols-2">'
+            + ("".join(cards) or '<p class="muted">尚无素材。</p>')
+            + '</div><script src="/library/ui.js"></script>')
 
 def number(data,k):
     s=data.get(k,"")

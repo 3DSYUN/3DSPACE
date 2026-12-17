@@ -131,7 +131,7 @@ def scene_page(h, row, mode, assets=(), *, studio=False):
     bar = ('<style>#views,#modeTip,#qinfo{display:none!important}#v2bar{position:fixed;z-index:3000;left:50%;'
            'transform:translateX(-50%);top:8px;background:#fff;color:#152f43;padding:8px 12px;border-radius:12px;'
            'box-shadow:0 2px 12px #0002;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;'
-           'max-width:96vw;width:max-content;font:14px/1.3 system-ui}#v2bar button,#v2bar a{font:inherit;color:#145581;cursor:pointer}'
+           'max-width:96vw;width:max-content;font:14px/1.3 system-ui}#v2bar button,#v2bar a{font:inherit;color:#145581;cursor:pointer;min-height:44px;display:inline-flex;align-items:center;padding:0 6px}'
            'body.roaming #v2bar{display:none}@media(max-width:700px){#v2bar{top:auto;bottom:calc(80px + env(safe-area-inset-bottom,0px));font-size:13px;padding:6px 10px;gap:6px}}</style>'
            '<nav id="v2bar"><a href="/">工作台</a><b>'+html.escape(row["name"])+'</b>')
     if mode == "edit":

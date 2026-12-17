@@ -73,7 +73,12 @@ class PilotTest(PilotServer):
         _, home = self.request("")
         self.assertIn('/manifest.webmanifest', home)
         self.assertIn('name="theme-color"', home)
+        self.assertIn('<link rel="stylesheet" href="/app.css">', home)
         self.assertIn('<script src="/app.js"', home)
+        _, css = self.request("app.css")
+        self.assertIn("--brand:#155679", css)
+        self.assertIn("min-height:44px", css)
+        self.assertIn("@media", css)
         _, manifest = self.request("manifest.webmanifest")
         self.assertIn('"theme_color": "#155679"', manifest)
         _, app = self.request("app.js")
@@ -83,6 +88,12 @@ class PilotTest(PilotServer):
         _, icon = self.request("icon-192.png", binary=True)
         self.assertTrue(icon.startswith(b"\x89PNG\r\n\x1a\n"), icon[:8])
 
+    def test_error_page_keeps_the_section_hook(self):
+        # library.js reads the first <section> of an error response to show the reason.
+        _, body = self.request("no-such-page", status=404)
+        self.assertIn("<section", body)
+        self.assertIn("返回工作台", body)
+
     def test_brand_footer_and_theme_follow_the_config(self):
         original = dict(w.BRAND)
         self.addCleanup(w.BRAND.update, original)
@@ -90,7 +101,8 @@ class PilotTest(PilotServer):
         _, body = self.request("")
         self.assertIn("© 示例公司", body)
         self.assertIn("技术支持：示例科技", body)
-        self.assertIn("--brand:#0a7d4f", body)
+        _, css = self.request("app.css")
+        self.assertIn("--brand:#0a7d4f", css)
 
     def test_platform_installs_license_and_assigns_plan(self):
         seed = ed25519.create_seed()
@@ -234,6 +246,10 @@ class PilotTest(PilotServer):
         self.request("library/group",a,{"name":"Parts"},303)
         self.request("library/group-file",a,{"asset":aid,"group":1,"mode":"add"},303)
         self.assertIn('data-groups="1"',self.request("library",a)[1])
+        page = self.request("library",a)[1]
+        for hook in ('id="upload"', 'id="kind"', 'id="grp"', 'id="sort"', 'id="unused"',
+                     'id="files"', '/library/ui.js', '<link rel="stylesheet" href="/app.css">'):
+            self.assertIn(hook, page)  # library.js drives the page through these hooks
         self.request("library/group-file",b,{"asset":second,"group":1,"mode":"add"},404)
         self.request(f"media/{aid}",m,status=404)
         cfg=json.loads((w.ROOT/"standard.json").read_text("utf-8"))
@@ -714,7 +730,8 @@ class CommercialTest(unittest.TestCase):
                                      "--max-companies", "7", "--out", str(lic_file)],
                                     capture_output=True)
             self.assertEqual(issued.returncode, 0, issued.stderr)
-            checked = subprocess.run([sys.executable, tool, "verify", "--public", public,
+            checked = subprocess.run([sys.executable, tool, "verify",
+                                      "--public-file", str(public_file),
                                       "--license", str(lic_file)], capture_output=True)
             self.assertEqual(checked.returncode, 0, checked.stderr)
             self.assertEqual(license.verify(lic_file.read_text(encoding="utf-8").strip(),
