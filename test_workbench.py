@@ -2,6 +2,7 @@ import http.client
 import json
 import tempfile
 import threading
+import time
 import unittest
 import contextlib
 import io
@@ -1123,6 +1124,22 @@ class MetricsModelTest(unittest.TestCase):
 class MetricsTest(PortalSeedMixin, PilotServer):
     """流量看板：计数、爬虫不过数、企业与平台各看各的。"""
 
+    def wait_views(self, expected, timeout=3.0):
+        """有界等待浏览计数。
+
+        计数写在请求事务里，而事务是在响应写完之后才提交的，所以客户端拿到响应时
+        计数并不保证已经可见（对访客而言是瞬时完成，但严格来说最终一致）。
+        这里等到预期值出现，或超时后把实际值返回，交给断言报错。
+        """
+        deadline = time.time() + timeout
+        while True:
+            with w.database() as db:
+                totals = metrics.totals(db, 30)
+                data = metrics.for_company(db, 1, 30)
+            if totals == expected or time.time() > deadline:
+                return totals, data
+            time.sleep(0.02)
+
     def test_public_views_are_counted_but_crawlers_are_not(self):
         self.seed_portal()
         self.request("portal", "")
@@ -1131,14 +1148,9 @@ class MetricsTest(PortalSeedMixin, PilotServer):
         self.request("portal/c/robot", "")
         self.request("portal/company/1", "")
         self.request("portal/hall/9", "")
-        with w.database() as db:
-            totals = metrics.totals(db, 30)
-            self.assertEqual(totals["portal"], 2)          # 爬虫那一次不算
-            self.assertEqual(totals["category"], 1)
-            self.assertEqual(totals["company"], 1)
-            self.assertEqual(totals["hall"], 1)
-            data = metrics.for_company(db, 1, 30)
-            self.assertEqual((data["company"], data["halls"][9]), (1, 1))
+        totals, data = self.wait_views({"portal": 2, "category": 1, "company": 1, "hall": 1})
+        self.assertEqual(totals, {"portal": 2, "category": 1, "company": 1, "hall": 1})
+        self.assertEqual((data["company"], data["halls"][9]), (1, 1))
 
     def test_tenant_sees_only_its_own_numbers(self):
         self.seed_portal()

@@ -523,12 +523,22 @@ def tenant_page(db, company, user=None, base="", root=""):
 
 
 def entrance_page(db, user=None, base=""):
-    """3D 门厅 + 分类卡片列表（列表同时是无 WebGL 时的降级入口）。"""
+    """3D 门厅（等距上帝视角的展馆街区）+ 分类卡片列表（无 WebGL 时的降级入口）。
+
+    前端按「一行 = 一个行业，一块 tile = 一个分类」排布，所以这里按行业分组下发。
+    """
     rows = categories(db, only_enabled=True)
-    data = {"categories": [{"name": r["name"], "slug": r["slug"], "theme": r["theme"]} for r in rows]}
+    grouped = []
+    for row in rows:
+        if not grouped or grouped[-1]["name"] != row["industry_name"]:
+            grouped.append({"name": row["industry_name"], "categories": []})
+        grouped[-1]["categories"].append({"name": row["name"], "slug": row["slug"],
+                                          "theme": row["theme"]})
+    data = {"industries": grouped,
+            "categories": [{"name": r["name"], "slug": r["slug"], "theme": r["theme"]} for r in rows]}
     hero = ('<div class="hero"><div id="portal3d"></div>'
             '<p class="hero-note" id="heroNote" hidden>无法启用 3D，请从下方分类进入。</p>'
-            '<p class="hero-hint" id="heroHint">拖动旋转 · 滚轮/双指缩放 · 点击展览馆进入分类</p></div>')
+            '<p class="hero-hint" id="heroHint">一行一个行业 · 拖动平移 · 滚轮/双指缩放 · 点击展馆进入</p></div>')
     if rows:
         links = [ui.card(f'<b>{escape(r["name"])}</b><p class="muted">{escape(r["industry_name"])}</p>'
                          + ui.actions(ui.btn("进入展览馆", f'/portal/c/{r["slug"]}'))) for r in rows]
