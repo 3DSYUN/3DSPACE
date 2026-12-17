@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "items": {
+    "lebombo": {
+      "desktop": "desktop/lebombo_1024.hdr",
+      "tablet": "tablet/lebombo_512.hdr",
+      "mobile": "mobile/lebombo_256.hdr"
+    },
+    "modern_buildings_2": {
+      "desktop": "desktop/modern_buildings_2_1024.hdr",
+      "tablet": "tablet/modern_buildings_2_512.hdr",
+      "mobile": "mobile/modern_buildings_2_256.hdr"
+    },
+    "photo_studio_01": {
+      "desktop": "desktop/photo_studio_01_1024.hdr",
+      "tablet": "tablet/photo_studio_01_512.hdr",
+      "mobile": "mobile/photo_studio_01_256.hdr"
+    },
+    "studio_small_09": {
+      "desktop": "desktop/studio_small_09_1024.hdr",
+      "tablet": "tablet/studio_small_09_512.hdr",
+      "mobile": "mobile/studio_small_09_256.hdr"
+    }
+  }
+}

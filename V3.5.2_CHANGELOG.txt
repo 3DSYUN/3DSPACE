@@ -1,0 +1,1 @@
+Center-view ray triangle intersection in world distance, double-sided, indexed and non-indexed walls. Preserves 1.5m entry, 2m exit, 0.15m switch margin. 23 wall fade unit tests passed with mock geometry/camera. No browser rendering, target-specific or peripheral view occlusion validation.

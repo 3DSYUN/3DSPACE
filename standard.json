@@ -1,0 +1,282 @@
+{
+  "version": 7,
+  "theme": "base",
+  "accent": "#4fb4ff",
+  "accent2": "#6fd9a8",
+  "linkAccent2": true,
+  "glowIntensity": 2.2,
+  "bloom": {
+    "strength": 0.8,
+    "radius": 0.3
+  },
+  "glowWidth": 1.5,
+  "trimWidth": 2.5,
+  "trimBrightness": 1,
+  "edgeStrength": 0.55,
+  "accentTargets": {
+    "glow": true,
+    "trim": true,
+    "grille": true,
+    "ceiling": true
+  },
+  "lighting": {
+    "preset": "show",
+    "spot": 60,
+    "sun": 1.25
+  },
+  "layout": [
+    {
+      "instance": "B2-1",
+      "x": 0,
+      "z": -6.9,
+      "rotY": 0
+    },
+    {
+      "instance": "B1-1",
+      "x": 0,
+      "z": -3.4,
+      "rotY": 0
+    },
+    {
+      "instance": "F3-1",
+      "x": -2.6,
+      "z": -3,
+      "rotY": 22.9
+    },
+    {
+      "instance": "F3-2",
+      "x": 2.6,
+      "z": -3,
+      "rotY": -22.9
+    },
+    {
+      "instance": "B3-1",
+      "x": -8,
+      "z": -6.95,
+      "rotY": 0
+    },
+    {
+      "instance": "E3-1",
+      "x": 8,
+      "z": -6.94,
+      "rotY": 0
+    },
+    {
+      "instance": "F1-1",
+      "x": 8,
+      "z": -4.9,
+      "rotY": 0
+    },
+    {
+      "instance": "F2-1",
+      "x": 8,
+      "z": -3.5,
+      "rotY": 0
+    },
+    {
+      "instance": "E1-1",
+      "x": -11.2,
+      "z": -6.3,
+      "rotY": 0
+    },
+    {
+      "instance": "E1-2",
+      "x": 11.3,
+      "z": -6.2,
+      "rotY": 0
+    },
+    {
+      "instance": "E1-3",
+      "x": -3.9,
+      "z": 6.3,
+      "rotY": 0
+    },
+    {
+      "instance": "E1-4",
+      "x": 3.9,
+      "z": 6.3,
+      "rotY": 0
+    },
+    {
+      "instance": "E1-5",
+      "x": 11.2,
+      "z": 6.2,
+      "rotY": 0
+    },
+    {
+      "instance": "E1-6",
+      "x": 10.6,
+      "z": 1.8,
+      "rotY": 0
+    },
+    {
+      "instance": "B4-1",
+      "x": -8.6,
+      "z": 3,
+      "rotY": 162
+    },
+    {
+      "instance": "C3-1",
+      "x": -9.2,
+      "z": 2.6,
+      "rotY": 0
+    },
+    {
+      "instance": "C3-2",
+      "x": -8,
+      "z": 3.1,
+      "rotY": 0
+    },
+    {
+      "instance": "C1-1",
+      "x": -4.6,
+      "z": 0.6,
+      "rotY": 0
+    },
+    {
+      "instance": "C4-1",
+      "x": 0,
+      "z": 0.9,
+      "rotY": 0
+    },
+    {
+      "instance": "C2-1",
+      "x": 4.8,
+      "z": 0.6,
+      "rotY": 0
+    },
+    {
+      "instance": "D2-1",
+      "x": -11.99,
+      "z": -3.6,
+      "rotY": 90
+    },
+    {
+      "instance": "D2-2",
+      "x": -11.99,
+      "z": -0.8,
+      "rotY": 90
+    },
+    {
+      "instance": "D4-1",
+      "x": 11.99,
+      "z": -0.4,
+      "rotY": -90
+    },
+    {
+      "instance": "D1-1",
+      "x": -5.2,
+      "z": 5.4,
+      "rotY": 20.1
+    },
+    {
+      "instance": "D1-2",
+      "x": 5.2,
+      "z": 5.4,
+      "rotY": -20.1
+    },
+    {
+      "instance": "D3-1",
+      "x": -7.6,
+      "z": 5.6,
+      "rotY": 11.5
+    },
+    {
+      "instance": "F4-1",
+      "x": 7.4,
+      "z": 5.4,
+      "rotY": -14.3
+    }
+  ],
+  "exhibits": [],
+  "screens": [],
+  "clones": [],
+  "posters": [],
+  "materialOverrides": [],
+  "cameraShots": [
+    {
+      "name": "全景鸟瞰",
+      "pos": [
+        -7,
+        13,
+        18
+      ],
+      "target": [
+        0,
+        0.8,
+        0
+      ],
+      "fov": 42
+    },
+    {
+      "name": "入口人视",
+      "pos": [
+        0,
+        1.65,
+        6.4
+      ],
+      "target": [
+        0,
+        1.45,
+        -2
+      ],
+      "fov": 50
+    },
+    {
+      "name": "前台特写",
+      "pos": [
+        3.6,
+        1.75,
+        -0.4
+      ],
+      "target": [
+        0,
+        1.2,
+        -4.6
+      ],
+      "fov": 45
+    },
+    {
+      "name": "展台区",
+      "pos": [
+        -1.6,
+        2.3,
+        5.2
+      ],
+      "target": [
+        0,
+        0.7,
+        0.6
+      ],
+      "fov": 48
+    },
+    {
+      "name": "休息区",
+      "pos": [
+        4.8,
+        1.6,
+        -1.2
+      ],
+      "target": [
+        8.2,
+        0.9,
+        -5.4
+      ],
+      "fov": 48
+    },
+    {
+      "name": "格栅墙一角",
+      "pos": [
+        -4.6,
+        1.7,
+        -2.6
+      ],
+      "target": [
+        -8.6,
+        1.5,
+        -6.6
+      ],
+      "fov": 45
+    }
+  ]
+}

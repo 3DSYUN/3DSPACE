@@ -1,0 +1,33 @@
+[Unit]
+Description=Showroom workbench (企业展厅工作台)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=showroom
+Group=showroom
+WorkingDirectory=/opt/showroom
+EnvironmentFile=/etc/showroom/showroom.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/showroom/venv/bin/python /opt/showroom/workbench.py
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+# 数据库含密码哈希和全部素材：新建的文件只允许属主（showroom）和 root 读写
+UMask=0077
+
+# 加固：程序目录只读，只有数据目录可写；服务账号不能登录系统
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/showroom
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,6 @@
+Microsoft Rocketbox Avatar Library
+Copyright (c) 2020 Microsoft
+MIT License. The full LICENSES.md file must be obtained from the source dataset and included with redistributed model files.
+Source: https://github.com/microsoft/Microsoft-Rocketbox
+Converted GLB dataset: https://huggingface.co/datasets/codepawl/rocketbox-avatars-glb
+The converted dataset is independently maintained and is not endorsed by Microsoft.

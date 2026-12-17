@@ -1,0 +1,5 @@
+const test=require('node:test'),assert=require('node:assert/strict');const {v4GuideMerge,V3_DEFAULTS}=require('./v3_render.js');
+test('defaults preserve existing grille appearance',()=>{assert.equal(V3_DEFAULTS.grilleVisible,true);assert.equal(V3_DEFAULTS.grilleGlow,1)});
+test('light patch retains unrelated settings',()=>{let state=v4GuideMerge(V3_DEFAULTS,{lights:{level:1.8,cct:3200,spacing:2.5,main:true}});assert.equal(state.lights.on,true);assert.equal(state.wallFade,true);assert.equal(state.lights.cct,3200);assert.equal(V3_DEFAULTS.lights.level,1)});
+test('grille adjustment independent of lighting',()=>{let state=v4GuideMerge(V3_DEFAULTS,{grilleVisible:false,grilleGlow:0});assert.deepEqual(state.lights,V3_DEFAULTS.lights);assert.equal(state.grilleVisible,false);assert.equal(state.grilleGlow,0)});
+test('invalid values rejected',()=>{for(const patch of [{grilleGlow:2.1},{grilleVisible:'false'},{lights:{cct:7000}},{lights:{spacing:0}},{lights:{level:-1}}])assert.throws(()=>v4GuideMerge(V3_DEFAULTS,patch),RangeError)});

@@ -1,0 +1,10 @@
+[Unit]
+Description=Showroom daily backup timer (企业展厅每日备份)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

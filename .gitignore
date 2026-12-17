@@ -1,0 +1,66 @@
+# ============================================================
+# 版本控制忽略清单（Showroom 企业展厅）
+# 原则：程序与运行资源入库；数据、备份、密钥、临时产物不入库。
+# ============================================================
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+*.egg-info/
+.pytest_cache/
+
+# ---- 本机数据与备份（永远不进版本库）----
+# 真实数据库存放在 %LOCALAPPDATA%\ShowroomV2 或服务器 /var/lib/showroom
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+ShowroomV2/
+ShowroomBackups/
+ShowroomRestore/
+showroom-backup-*.sqlite3
+*.sqlite3.gz
+
+# ---- 密钥 / 环境配置 ----
+.env
+*.env
+!showroom.env.example
+showroom.env
+
+# ---- 开发临时产物：测试日志与打包分卷 ----
+project_bundle*.txt
+assets_bundle*.txt
+*_bundle*.txt
+final_js.txt
+final_py.txt
+python_36.txt
+rc2_js.txt
+rc2_py.txt
+rc3_js.txt
+rc3_py.txt
+regression_*.txt
+texture_tests.txt
+guide_python.txt
+guide_regression.txt
+guide_browser_report.txt
+extended_wall_fade_report.txt
+wall_fade_test_report.txt
+V4_browser_runtime_report.txt
+
+# ---- 同步用的临时目录 ----
+sync/_tmp/
+sync/out/
+sync/in/
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+.vs/
+*.swp
+*~
+Thumbs.db
+Desktop.ini

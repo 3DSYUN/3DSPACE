@@ -1,0 +1,15 @@
+[Unit]
+Description=Showroom backup (企业展厅数据备份)
+
+[Service]
+Type=oneshot
+User=showroom
+Group=showroom
+WorkingDirectory=/opt/showroom
+ExecStart=/opt/showroom/deploy/backup.sh
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/backups/showroom

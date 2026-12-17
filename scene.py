@@ -1,0 +1,369 @@
+"""Stage-two showroom pages. All hall data is selected through the current tenant."""
+import base64
+import gzip
+import hashlib
+import functools
+import html
+import io
+import json
+import re
+import secrets
+from pathlib import Path
+import library
+import releases
+import floorplan
+
+from PIL import Image, UnidentifiedImageError
+
+ROOT = Path(__file__).resolve().parent
+RUNTIME = ROOT / "runtime"
+STATE = """create table if not exists hall_state(
+ hall integer primary key references halls, revision integer not null default 0,
+ logo blob, live_revision integer, live_config text, live_logo blob
+);"""
+ASSETS = {"/assets/" + p.relative_to(RUNTIME).as_posix(): p
+          for name in ("hdri", "rocketbox", "ktx2") for p in (RUNTIME / name).rglob("*") if p.is_file()}
+MAX_UPLOAD = 4 * 1024 * 1024
+# KTX2Loader imports Three.js as an ES module. Instead of shipping a second 1.2 MB copy of the
+# library, it gets a tiny module that re-exports the classes the renderer already contains.
+KTX2_THREE = "/assets/ktx2/build/three-bridge.js"
+KTX2_CONSTANTS = {"FloatType":1015,"HalfFloatType":1016,"UnsignedByteType":1009,"NoColorSpace":"",
+    "SRGBColorSpace":"srgb","LinearSRGBColorSpace":"srgb-linear","DisplayP3ColorSpace":"display-p3",
+    "LinearDisplayP3ColorSpace":"display-p3-linear","LinearFilter":1006,"LinearMipmapLinearFilter":1008,
+    "RedFormat":1028,"RGFormat":1030,"RGBAFormat":1023,"RGB_ETC1_Format":36196,"RGB_ETC2_Format":37492,
+    "RGB_PVRTC_4BPPV1_Format":35840,"RGB_S3TC_DXT1_Format":33776,"RGBA_ASTC_4x4_Format":37808,
+    "RGBA_ASTC_6x6_Format":37812,"RGBA_BPTC_Format":36492,"RGBA_ETC2_EAC_Format":37496,
+    "RGBA_PVRTC_4BPPV1_Format":35842,"RGBA_S3TC_DXT5_Format":33779}
+
+
+def ktx2_three_bridge():
+    consts = "".join(f"export const {k}={json.dumps(v)};" for k, v in KTX2_CONSTANTS.items())
+    return ("const T=globalThis.__V3_THREE;if(!T)throw Error('renderer classes not ready');"
+            "export const {CompressedTexture,DataTexture,Data3DTexture,FileLoader,Loader}=T;"
+            "export class CompressedArrayTexture extends T.CompressedTexture{constructor(m,w,h,d,f,t){super(m,w,h,f,t);"
+            "this.isCompressedArrayTexture=true;this.image.depth=d;this.wrapR=1001}}"
+            "export class CompressedCubeTexture extends T.CompressedTexture{constructor(i,f,t){super(undefined,i[0].width,"
+            "i[0].height,f,t,301);this.isCompressedCubeTexture=true;this.isCubeTexture=true;this.image=i}}" + consts).encode()
+BRIDGE = ("arc_geometry.js","architecture.js","poster_geometry.js","v3_render.js","scene.js")
+V3_ENUMS = {"quality":("clean","real","auto"),"floor":("keep","marble_white","marble_dark","terrazzo")}
+V3_RANGES = {"reflect":(0,2),"gloss":(.02,1),"metal":(0,2),"wallOpacity":(.1,.8),"tileU":(.1,10),"tileV":(.1,10),"tileRotation":(-180,180),"grilleGlow":(0,2)}
+V3_LIGHTS = {"level":(0,2),"cct":(2700,6500),"spacing":(2,6)}
+
+
+def check_v3(v3):
+    """Lighting/realism settings are tenant-editable content, so keep them strictly typed."""
+    def num(v,lo,hi):
+        return type(v) in (int,float) and lo<=v<=hi
+    if not isinstance(v3,dict) or set(v3)-set(V3_ENUMS)-set(V3_RANGES)-{"lights","wallFade","grilleVisible","planar","dynamicShadows","materialOverrides"}:
+        raise ValueError()
+    import re
+    overrides=v3.get("materialOverrides",{})
+    if not isinstance(overrides,dict) or len(overrides)>512 or any(not re.fullmatch(r"m[0-9a-f]{8}",k) or not isinstance(v,str) or v not in ("mirror","glass","steel","copper","aluminum","plastic","paint","matte") for k,v in overrides.items()):
+        raise ValueError("Invalid material overrides")
+    for k in ("planar","dynamicShadows"):
+        if k in v3 and type(v3[k]) is not bool: raise ValueError()
+    if "grilleVisible" in v3 and type(v3["grilleVisible"]) is not bool:
+        raise ValueError("Invalid grille visibility")
+    if "wallFade" in v3 and type(v3["wallFade"]) is not bool:
+        raise ValueError()
+    for k,allowed in V3_ENUMS.items():
+        if k in v3 and v3[k] not in allowed:
+            raise ValueError()
+    for k,(lo,hi) in V3_RANGES.items():
+        if k in v3 and not num(v3[k],lo,hi):
+            raise ValueError()
+    lights=v3.get("lights",{})
+    if not isinstance(lights,dict) or set(lights)-set(V3_LIGHTS)-{"on","main"}:
+        raise ValueError()
+    for k in ("on","main"):
+        if k in lights and type(lights[k]) is not bool:
+            raise ValueError()
+    for k,(lo,hi) in V3_LIGHTS.items():
+        if k in lights and not num(lights[k],lo,hi):
+            raise ValueError()
+
+
+class SceneError(Exception):
+    def __init__(self, status, message):
+        self.status = status
+        super().__init__(message)
+
+
+def png_logo(data):
+    try:
+        with Image.open(io.BytesIO(data), formats=["PNG", "JPEG", "WEBP"]) as img:
+            if img.width * img.height > 8_000_000 or getattr(img, "is_animated", False):
+                raise SceneError(400, "请使用不超过 800 万像素的静态图片。")
+            img.thumbnail((1536, 1536))
+            buf = io.BytesIO()
+            img.convert("RGBA").save(buf, format="PNG")
+            return buf.getvalue()
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+        raise SceneError(400, "无法解码 Logo，请选择有效的 PNG、JPEG 或 WebP 图片。") from None
+
+
+@functools.lru_cache(maxsize=1)
+def runtime():
+    raw = (RUNTIME / "scene.html").read_text("utf-8")
+    head, tail = '<script id="__main">', "\n})();</script></body></html>"
+    if raw.count(head) != 1 or raw.count(tail) != 1:
+        raise RuntimeError("RC5 scene build mismatch")
+    before, script = raw.split(head)
+    script, end = script.split(tail)
+    # RC5 kept visitor/guide settings in ambient browser storage. Each V2 scene starts
+    # with a private in-memory store; only the authenticated draft is authoritative.
+    script=script.replace("localStorage.getItem(", "v2Local.getItem(").replace("localStorage.setItem(", "v2Local.setItem(")
+    bridge="\n".join((ROOT / name).read_text("utf-8") for name in BRIDGE)
+    return before, script, end, bridge
+
+
+def scene_page(h, row, mode, assets=(), *, studio=False):
+    live = mode == "live"
+    logo = row["live_logo"] if live else row["logo"]
+    state = {"id":row["id"], "name":row["name"], "mode":mode,"templateDesign":studio and mode=="edit","studio":studio,
+             "config":json.loads(row["live_config"] if live else row["draft"]),
+             "rev":row["live_revision"] if live else row["revision"], "assets":assets,
+             "logo":("data:image/png;base64," + base64.b64encode(logo).decode()) if logo else None}
+    nonce = secrets.token_urlsafe(24)
+    before, script, end, bridge = runtime()
+    payload = json.dumps(state, ensure_ascii=True).replace("<", "\\u003c")
+    bar = ('<style>#views,#modeTip,#qinfo{display:none!important}#v2bar{position:fixed;z-index:3000;left:50%;'
+           'transform:translateX(-50%);top:8px;background:#fff;color:#152f43;padding:8px 12px;border-radius:12px;'
+           'box-shadow:0 2px 12px #0002;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;'
+           'max-width:96vw;width:max-content;font:14px/1.3 system-ui}#v2bar button,#v2bar a{font:inherit;color:#145581;cursor:pointer}'
+           'body.roaming #v2bar{display:none}@media(max-width:700px){#v2bar{top:auto;bottom:calc(80px + env(safe-area-inset-bottom,0px));font-size:13px;padding:6px 10px;gap:6px}}</style>'
+           '<nav id="v2bar"><a href="/">工作台</a><b>'+html.escape(row["name"])+'</b>')
+    if mode == "edit":
+        bar += ('<style>body.v2editing #views{display:flex!important;top:64px}#views>:not([data-v]):not(#roamBtn),#expCfg,#impCfg,#expAll,#exp,#gdLogoFile,[data-gd=logo]{display:none!important}'
+                '#v2resources{max-width:min(360px,92vw);position:absolute;top:100%;background:white;padding:12px;border-radius:8px}#v2resources select{max-width:100%;display:block;margin:6px 0}</style>'
+                '<button id="design" disabled>场景编辑</button><button id="pickLogo" disabled>更换 Logo</button><input id="logoFile" type="file" hidden accept="image/png,image/jpeg,image/webp">'
+                '<button id="openResources" disabled>布置素材</button><div id="v2resources" hidden><label>位置<select id="position"></select></label>'
+                '<label>企业素材<select id="resource"></select></label><button id="bindResource">使用所选素材</button> <button id="clearResource">移除此处素材</button></div>'
+                f'<a id="previewLink" href="/scene/{row["id"]}-preview">预览草稿</a>')
+    elif mode == "preview":
+        label = "发布模板" if studio else "发布给会员"
+        bar += f'<a href="/scene/{row["id"]}-edit">返回编辑</a><button id="publishHall" disabled>{label}</button>'
+    if mode in ("preview","live","history"):
+        bar += '<button type="button" id="walkHall" disabled>进入漫游</button>'
+    bar += '<output id="saveStatus" aria-live="polite">正在载入展厅…</output></nav>'
+    data = (before + bar + f'<script type="application/json" id="hallState">{payload}</script>'
+            + f'<script nonce="{nonce}" id="__main">window.__PRESET={{locked:{str(mode!="edit").lower()}}};\n'
+            + 'const v2Local={data:new Map(),getItem(k){return this.data.get(k)??null},setItem(k,v){this.data.set(k,v)}};\n'
+            + 'const startRoam=JSON.parse(document.getElementById("hallState").textContent).config.roam;if(startRoam)v2Local.setItem("roam_settings",JSON.stringify(startRoam));\n'
+            + script + "\n" + bridge + "\n})();</script></body></html>" + end).encode()
+    csp = (f"default-src 'none'; script-src 'nonce-{nonce}' 'self' blob: 'wasm-unsafe-eval'; "
+           "style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: data:; "
+           "worker-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+    send(h, data, "text/html; charset=utf-8", csp)
+
+def model_preview(h,db,user,aid):
+    a=db.execute("select id,name,size,kind from media where id=? and company=? and kind='model'",(aid,user["company"])).fetchone()
+    if not a:
+        raise SceneError(404,"模型不存在。")
+    cfg=json.loads((ROOT/"standard.json").read_text("utf-8"))
+    cfg["resources"]={"C1-1":aid}
+    scene_page(h,{"id":0,"name":a["name"],"draft":json.dumps(cfg),"revision":0,"logo":None},"model",[dict(a)])
+
+def checked_config(raw):
+    def check(v):
+        if isinstance(v,str):
+            if re.search(r'''[<>"'`&]|(?:javascript|data|blob):''',v,re.I) or v in ("__proto__","prototype","constructor"):
+                raise ValueError()
+        elif isinstance(v,dict):
+            for k,x in v.items():
+                check(k)
+                check(x)
+        elif isinstance(v,list):
+            for x in v: check(x)
+    try:
+        cfg=json.loads(raw,parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
+        if not isinstance(cfg,dict) or cfg.get("version")!=7 or not isinstance(cfg.get("layout"),list):
+            raise ValueError()
+        check(cfg)
+        if "v3" in cfg:
+            check_v3(cfg["v3"])
+        if "architecture" in cfg:
+            try:
+                floorplan.validate(cfg["architecture"])
+            except ValueError as exc:
+                raise SceneError(400,str(exc)) from None
+        parts=cfg.get("removedParts",[])
+        if not isinstance(parts,list) or any(not isinstance(k,str) or not re.fullmatch(r"[A-F][1-4]-[1-9]\d{0,6}",k) for k in parts):
+            raise ValueError()
+        refs=cfg.get("resources",{})
+        if not isinstance(refs,dict) or any(not re.fullmatch(r"(?:[A-F][1-4]-[1-9]\d{0,6}|badge)",k)
+                or type(v) is not int or not 1<=v<=2**53 for k,v in refs.items()):
+            raise ValueError()
+        return cfg,refs
+    except (ValueError,TypeError,RecursionError):
+        raise SceneError(400,"配置无效：请使用纯文本，不要输入 HTML、引号或临时资源地址。") from None
+
+
+TEXTUAL = ("text/", "application/json", "application/javascript")
+
+
+def wants_gzip(h):
+    return "gzip" in (h.headers.get("Accept-Encoding") or "").lower()
+
+
+def send(h, data, mime, policy=None, cache="no-store", etag=None, packed=None):
+    """packed: pre-compressed gzip bytes; False = never compress; None = gzip textual replies on the fly."""
+    if etag and h.headers.get("If-None-Match") == etag:
+        h.send_response(304)
+        h.send_header("ETag", etag)
+        h.send_header("Cache-Control", cache)
+        h.end_headers()
+        return
+    body, encoded = data, False
+    if wants_gzip(h):
+        if packed:
+            body, encoded = packed, True
+        elif packed is None and len(data) > 1024 and mime.startswith(TEXTUAL):
+            # Level 4: the 1.3 MB scene page shrinks to about a third in well under 100 ms.
+            body, encoded = gzip.compress(data, 4), True
+    h.send_response(200)
+    h.send_header("Content-Type", mime)
+    h.send_header("Cache-Control", cache)
+    h.send_header("X-Content-Type-Options", "nosniff")
+    h.send_header("Vary", "Accept-Encoding")
+    if etag:
+        h.send_header("ETag", etag)
+    if encoded:
+        h.send_header("Content-Encoding", "gzip")
+    if policy:
+        h.send_header("Content-Security-Policy", policy)
+    h.send_header("Content-Length", str(len(body)))
+    h.end_headers()
+    h.wfile.write(body)
+
+
+_STATIC = {}
+
+
+def static_asset(path):
+    """Read, hash and (if worthwhile) gzip each runtime file once per server process."""
+    hit = _STATIC.get(path)
+    if hit is None:
+        if path == KTX2_THREE:
+            raw, suffix = ktx2_three_bridge(), ".js"
+        else:
+            p = ASSETS[path]
+            raw, suffix = p.read_bytes(), p.suffix
+        packed = gzip.compress(raw, 9)
+        hit = _STATIC[path] = (raw, '"' + hashlib.sha256(raw).hexdigest()[:32] + '"',
+                               packed if len(packed) < .9 * len(raw) else False, suffix)
+    return hit
+
+
+def handle(h, db, user, post):
+    if not user:
+        raise SceneError(401, "登录已过期，请重新登录。")
+    studio=isinstance(user,dict) and user.get("studio",False)
+    history=re.fullmatch(r"/scene/version-([1-9]\d{0,14})",h.path)
+    if history and not post:
+        if user["role"]!="admin":
+            raise SceneError(403,"仅企业管理员可预览历史版本。")
+        rid=int(history[1])
+        row=db.execute("""select h.id,h.name || ' · V' || r.id as name,r.revision,r.config as draft,
+                           (select m.data from placements p join media m on m.id=p.asset
+                            where p.hall=h.id and p.version='v'||r.id and p.slot='logo') logo
+                           from releases r join halls h on h.id=r.hall where r.id=? and h.company=?""",
+                       (rid,user["company"])).fetchone()
+        if not row:
+            raise SceneError(404,"历史版本不存在。")
+        assets=[dict(a) for a in db.execute("""select distinct m.id,m.name,m.kind,m.size from media m join placements p
+                           on p.asset=m.id where p.hall=? and p.version=? and p.slot!='logo'""",(row["id"],f"v{rid}"))]
+        return scene_page(h,row,"history",assets)
+    model=re.fullmatch(r"/scene/model-([1-9]\d{0,14})",h.path)
+    if model and not post:
+        if user["role"]!="admin":
+            raise SceneError(403,"仅企业管理员可预览素材库。")
+        return model_preview(h,db,user,int(model[1]))
+    if not post and (h.path in ASSETS or h.path == KTX2_THREE):
+        raw, etag, packed, suffix = static_asset(h.path)
+        mime = {".js":"text/javascript",".wasm":"application/wasm",".json":"application/json"}.get(suffix,"application/octet-stream")
+        # Emscripten uses dynamic bindings only inside the fixed Basis decoder worker.
+        policy = "default-src 'none'; script-src 'self' 'unsafe-eval'" if h.path.endswith("/scene-worker.js") else None
+        # Runtime files only change with a new program version; revalidate by ETag after a week.
+        return send(h, raw, mime, policy, cache="private, max-age=604800", etag=etag, packed=packed or False)
+    match = re.fullmatch(r"/scene/([1-9]\d{0,14})-(edit|preview|live|logo|config|publish)", h.path)
+    if not match:
+        raise SceneError(404, "找不到展厅。")
+    hid, mode = int(match[1]), match[2]
+    if post != (mode in ("logo","config","publish")):
+        raise SceneError(405, "操作方式不正确。")
+    if mode != "live" and user["role"] != "admin":
+        raise SceneError(403, "只有企业管理员可以访问草稿。")
+    row = db.execute("""select h.id,h.name,h.draft,coalesce(s.revision,0) as revision,
+             (select m.data from placements p join media m on m.id=p.asset where p.hall=h.id and p.slot='logo' and p.version='draft') logo,
+             s.live_revision,s.live_config,
+             (select m.data from placements p join media m on m.id=p.asset where p.hall=h.id and p.slot='logo' and p.version='live') live_logo
+             from halls h left join hall_state s on s.hall=h.id
+             where h.id=? and h.company=?""", (hid,user["company"])).fetchone()
+    if not row or (mode == "live" and row["live_revision"] is None):
+        raise SceneError(404, "找不到可访问的展厅。")
+    if not post:
+        assets = library.catalog(db,user["company"]) if mode=="edit" else [dict(x) for x in db.execute(
+            """select distinct m.id,m.name,m.kind,m.size from media m join placements p on m.id=p.asset where p.hall=? and p.version=? and p.slot!='logo'""",
+            (hid,"live" if mode=="live" else "draft"))]
+        return scene_page(h,row,mode,assets,studio=studio)
+    header = h.headers.get("If-Match","")
+    if header != str(row["revision"]):
+        raise SceneError(409, "草稿已变更，请刷新后核对，不会覆盖其他人的修改。")
+    size = h.headers.get("Content-Length","")
+    if not re.fullmatch(r"[0-9]{1,8}",size) or int(size)>MAX_UPLOAD:
+        raise SceneError(413, "Logo 文件上限为 4 MB。")
+    rev = row["revision"]
+    if mode == "logo":
+        normalized = png_logo(h.read_body(int(size)))
+    elif mode=="config":
+        if int(size)>1024*1024:
+            raise SceneError(413,"配置超过 1 MiB。请用素材库保存媒体。")
+        cfg,refs=checked_config(h.read_body(int(size)))
+        if not studio and floorplan.structure_changed(json.loads(row["draft"]),cfg):
+            raise SceneError(403,"建筑布局由平台模板锁定；企业只能编辑布展内容。")
+    elif int(size) != 0:
+        raise SceneError(400, "发布无需提交文件。")
+    db.execute("insert into hall_state(hall) values(?) on conflict do nothing",(hid,))
+    if mode == "logo":
+        aid=library.store(db,user["company"],"Logo.png","image","image/png",normalized)
+        library.place(db,hid,"draft","logo",aid)
+        cfg=json.loads(row["draft"])
+        for key in list(cfg.get("resources",{})):
+            if key.startswith(("A4-","B2-")):
+                del cfg["resources"][key]
+                db.execute("delete from placements where hall=? and version='draft' and slot=?",(hid,key))
+        db.execute("update halls set draft=? where id=?",(json.dumps(cfg,ensure_ascii=False),hid))
+        changed = db.execute("update hall_state set revision=revision+1 where hall=? and revision=?",(hid,rev))
+        result = {"rev":rev+1,"logo":"data:image/png;base64,"+base64.b64encode(normalized).decode()}
+    elif mode=="config":
+        db.execute("delete from placements where hall=? and version='draft' and slot!='logo'",(hid,))
+        for slot,aid in refs.items():
+            item=db.execute("select kind from media where id=? and company=?",(aid,user["company"])).fetchone()
+            if not item:
+                raise SceneError(404,"所选素材不存在或不属于本企业。")
+            code=slot.split("-")[0]
+            compatible={"model":{"C1","C2","C3","C4"},"video":{"D4"},
+                        "image":{"badge","A4","B2","B4","C1","C2","C3","C4","D1","D2","D3","D4","F4"}}
+            if code not in compatible[item["kind"]]:
+                raise SceneError(400,"素材类型与展位不匹配。")
+            library.place(db,hid,"draft",slot,aid)
+        db.execute("update halls set draft=? where id=?",(json.dumps(cfg,ensure_ascii=False),hid))
+        changed=db.execute("update hall_state set revision=revision+1 where hall=? and revision=?",(hid,rev))
+        result={"rev":rev+1}
+    else:
+        changed = db.execute("""update hall_state set live_revision=revision,live_logo=logo,
+                             live_config=(select draft from halls where id=?) where hall=? and revision=?""",(hid,hid,rev))
+        db.execute("delete from placements where hall=? and version='live'",(hid,))
+        db.execute("insert into placements select hall,'live',slot,asset from placements where hall=? and version='draft'",(hid,))
+        result = {"rev":rev}
+    if changed.rowcount != 1:
+        raise SceneError(409, "草稿已变更，请刷新后核对。")
+    if mode=="publish":
+        rid=releases.record(db,hid,user["login"])
+        if studio:
+            import templates
+            templates.published(db,hid)
+        releases.audit(db,user["company"],user["login"],"发布模板" if studio else "发布",f"展厅 {hid} / V{rid}")
+    db.commit()
+    send(h,json.dumps(result).encode(),"application/json")

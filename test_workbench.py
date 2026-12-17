@@ -1,0 +1,534 @@
+import http.client
+import json
+import tempfile
+import threading
+import unittest
+import contextlib
+import io
+import os
+import re
+import sys
+from unittest import mock
+from PIL import Image
+from pathlib import Path
+from urllib.parse import urlencode
+
+import workbench as w
+import maintenance
+import sqlite3
+from contextlib import closing
+
+
+class PilotServer(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=w.ROOT)
+        self.addCleanup(tmp.cleanup)
+        old = w.DB
+        w.DB = Path(tmp.name) / "pilot.sqlite3"
+        self.addCleanup(setattr, w, "DB", old)
+        w.initialize()
+        self.password = "a temporary test password"
+        with w.database() as db:
+            w.add_user(db, "platform", self.password, "platform")
+        self.server = w.ThreadingHTTPServer(("127.0.0.1", 0), w.Handler)
+        thread = threading.Thread(target=self.server.serve_forever)
+        thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.shutdown)
+
+    def request(self, path, cookie="", data=None, status=200, origin=None, rev=None, headers=None, binary=False):
+        port = self.server.server_port
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            conn.request("GET" if data is None else "POST", "/" + path,
+                         data if data is None or isinstance(data,bytes) else urlencode(data), {
+                             "Cookie": cookie, "Origin": origin or f"http://127.0.0.1:{port}",
+                             "If-Match":str(rev),
+                             "Content-Type": "application/x-www-form-urlencoded",**(headers or {})})
+            res = conn.getresponse()
+            body = res.read()
+            if not binary:
+                body=body.decode()
+            self.assertEqual(res.status, status, body)
+            return (res.getheader("Set-Cookie") or "").split(";")[0], body
+        finally:
+            conn.close()
+
+    def login(self, name):
+        return self.request("login", data={"login":name,"password":self.password}, status=303)[0]
+
+    def publish_template(self, root):
+        with w.database() as db:
+            hid = db.execute("select hall from template_designs order by template desc limit 1").fetchone()[0]
+        self.request(f"scene/{hid}-publish",root,b"",rev=0)
+
+
+class PilotTest(PilotServer):
+    def test_company_boundary_and_snapshot(self):
+        root = self.login("platform")
+        for name in ("alpha","bravo"):
+            self.request("company", root, {"name":name,"login":name,"password":self.password},303)
+        self.request("template",root,{"name":"Industrial","description":"Factory","source":"standard"},303)
+        self.publish_template(root)
+        grant = {"company":1,"template":1,"mode":"allow"}
+        self.request("grant",root,grant,303)
+        a,b = self.login("alpha"),self.login("bravo")
+        self.assertIn("Industrial",self.request("",a)[1])
+        self.assertNotIn("Industrial",self.request("",b)[1])
+        hall = {"company":1,"name":"Alpha Hall","template":1}
+        self.request("hall",b,hall,403)
+        self.request("hall",a,hall,303)
+        self.request("member",a,{"login":"visitor","password":self.password},303)
+        viewer = self.login("visitor")
+        self.assertNotIn("Alpha Hall",self.request("",viewer)[1])
+        self.request("hall",viewer,hall,403)
+        self.request("grant",a,grant,403)
+        self.request("grant",root,dict(grant,mode="deny"),303)
+        self.request("hall",a,dict(hall,name="Second"),403)
+        self.assertIn("Alpha Hall",self.request("",a)[1])
+        self.assertNotIn("Alpha Hall",self.request("",b)[1])
+        with w.database() as db:
+            row = db.execute("select draft from halls where company=1").fetchone()
+            self.assertEqual(json.loads(row["draft"]),json.loads((w.ROOT/"standard.json").read_text("utf-8")))
+        w.initialize()
+        self.assertIn("Alpha Hall",self.request("", self.login("alpha"))[1])
+
+    def test_failed_creation_and_session_boundary(self):
+        root = self.login("platform")
+        data = {"name":"Trial","login":"platform","password":self.password}
+        self.request("company",root,data,409)
+        self.request("company",root,dict(data,login="trial"),403,origin="http://other.invalid")
+        self.request("company","",data,403)
+        self.assertNotIn("Trial", self.request("",root)[1])
+        self.request("logout",root,{},303)
+        self.request("company",root,data,403)
+        self.request("workbench.sqlite3",status=404)
+
+    def test_logo_publication_and_conflict(self):
+        root = self.login("platform")
+        for company in ("alpha","bravo"):
+            self.request("company",root,{"name":company,"login":company,"password":self.password},303)
+        a,b = self.login("alpha"),self.login("bravo")
+        self.request("member",a,{"login":"visitor","password":self.password},303)
+        member = self.login("visitor")
+        self.request("template",root,{"name":"Standard","description":"Example","source":"standard"},303)
+        self.publish_template(root)
+        self.request("grant",root,{"company":1,"template":1,"mode":"allow"},303)
+        self.request("hall",a,{"template":1,"name":"Alpha Hall"},303)
+        def image(color):
+            buf = io.BytesIO()
+            Image.new("RGB",(30,20),color).save(buf,"JPEG")
+            return buf.getvalue()
+        def state(mode,who):
+            page = self.request("scene/2-"+mode,who)[1]
+            return json.loads(re.search(r'id="hallState">(.*?)</script>',page).group(1))
+        def upload(who,data,rev,status):
+            return self.request("scene/2-logo",who,data,status,rev=rev)[1]
+        self.request("scene/2-live",member,status=404)
+        self.request("scene/2-preview",member,status=403)
+        self.request("scene/2-edit",b,status=404)
+        upload(member,image("red"),0,403)
+        upload(a,b"not an image",0,400)
+        saved = json.loads(upload(a,image("red"),0,200))
+        self.assertEqual(state("edit",self.login("alpha"))["logo"],saved["logo"])
+        self.assertEqual(state("preview",a)["rev"],1)
+        self.request("scene/2-publish",a,b"",200,rev=1)
+        upload(a,image("blue"),1,200)
+        upload(a,image("green"),1,409)
+        self.request("scene/2-publish",a,b"",409,rev=1)
+        self.assertEqual(state("live",member)["logo"],saved["logo"])
+        self.assertIn("Alpha Hall",self.request("",member)[1])
+        self.request("scene/2-live",b,status=404)
+        self.request("scene/2-publish",a,b"",200,rev=2)
+        self.assertEqual(state("live",member)["logo"],state("preview",a)["logo"])
+
+    def test_asset_quota_group_and_publication(self):
+        root=self.login("platform")
+        for name in ("alpha","bravo"):
+            self.request("company",root,{"name":name,"login":name,"password":self.password},303)
+        a,b=self.login("alpha"),self.login("bravo")
+        self.request("member",a,{"login":"visitor","password":self.password},303)
+        m=self.login("visitor")
+        self.request("template",root,{"name":"Template","description":"Example","source":"standard"},303)
+        self.publish_template(root)
+        self.request("grant",root,{"company":1,"template":1,"mode":"allow"},303)
+        self.request("hall",a,{"template":1,"name":"Hall"},303)
+        def image(color):
+            buf=io.BytesIO()
+            Image.new("RGB",(4,3),color).save(buf,"PNG")
+            return buf.getvalue()
+        data=image("blue")
+        def upload(who,data,status=200):
+            return self.request("library/upload",who,data,status,headers={"X-Filename":"sample.png"})[1]
+        aid=json.loads(upload(a,data))["id"]
+        second=json.loads(upload(b,data))["id"]
+        self.assertNotEqual(aid,second)
+        self.request("quota",root,{"company":1,"mib":0},303)
+        self.assertEqual(json.loads(upload(a,data))["id"],aid)
+        upload(a,image("green"),409)
+        upload(m,data,403)
+        self.request("library/group",a,{"name":"Parts"},303)
+        self.request("library/group-file",a,{"asset":aid,"group":1,"mode":"add"},303)
+        self.assertIn('data-groups="1"',self.request("library",a)[1])
+        self.request("library/group-file",b,{"asset":second,"group":1,"mode":"add"},404)
+        self.request(f"media/{aid}",m,status=404)
+        cfg=json.loads((w.ROOT/"standard.json").read_text("utf-8"))
+        def bind(ref,rev,status):
+            cfg["resources"]=ref
+            return self.request("scene/2-config",a,json.dumps(cfg).encode(),status,rev=rev)
+        bind({"D1-1":second},0,404)
+        bind({"D1-1":aid},0,200)
+        self.request("library/delete",a,{"asset":aid},409)
+        self.request("scene/2-publish",a,b"",rev=1)
+        self.assertEqual(self.request(f"media/{aid}",m,status=206,headers={"Range":"bytes=2-6"},binary=True)[1],data[2:7])
+        self.request(f"media/{aid}",b,status=404)
+        bind({},0,409)
+        bind({},1,200)
+        self.request("library/delete",a,{"asset":aid},409)
+        self.request("scene/2-publish",a,b"",rev=2)
+        self.request(f"media/{aid}",m,status=404)
+        self.request("library/delete",a,{"asset":aid},409)
+        self.request("release",a,{"id":2,"current":3,"action":"delete"},303)
+        self.request("library/delete",a,{"asset":aid},303)
+        with w.database() as db:
+            self.assertEqual(w.library.usage(db,1),(0,0))
+
+    def test_concurrent_quota_boundary(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with w.database() as db:
+            db.execute("insert into companies(name) values('A')")
+            db.execute("insert into quotas values(1,7)")
+        def write(data):
+            try:
+                with w.database() as db:
+                    db.execute("begin immediate")
+                    w.library.store(db,1,"sample","image","image/png",data)
+                return True
+            except w.library.LibraryError as e:
+                self.assertEqual(e.status,409)
+                return False
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sorted(pool.map(write,[b"1234567",b"7654321"])),[False,True])
+        with w.database() as db:
+            self.assertEqual(w.library.usage(db,1),(7,7))
+
+    def test_release_restore_and_backup(self):
+        root=self.login("platform")
+        for name in ("alpha","bravo"):
+            self.request("company",root,{"name":name,"login":name,"password":self.password},303)
+        a,b=self.login("alpha"),self.login("bravo")
+        self.request("member",a,{"login":"visitor","password":self.password},303)
+        m=self.login("visitor")
+        self.request("template",root,{"name":"Template","description":"Example","source":"standard"},303)
+        self.publish_template(root)
+        self.request("grant",root,{"company":1,"template":1,"mode":"allow"},303)
+        self.request("hall",a,{"template":1,"name":"Hall"},303)
+        def image(color):
+            buf=io.BytesIO()
+            Image.new("RGB",(4,3),color).save(buf,"PNG")
+            return buf.getvalue()
+        def logo(who,mode):
+            page=self.request("scene/2-"+mode,who)[1]
+            return json.loads(re.search(r'id="hallState">(.*?)</script>',page).group(1))["logo"]
+        for i,col in enumerate(("red","blue","green")):
+            self.request("scene/2-logo",a,image(col),rev=i)
+            if i<2:self.request("scene/2-publish",a,b"",rev=i+1)
+            if i==0: first=logo(m,"live")
+        draft=logo(a,"edit")
+        data={"id":2,"current":3,"action":"restore"}
+        self.assertIn(first,self.request("scene/version-2",a)[1])
+        self.request("scene/version-2",m,status=403)
+        self.request("scene/version-2",b,status=404)
+        self.request("release",m,data,403)
+        self.request("release",b,data,404)
+        self.request("release",a,data,303)
+        self.assertEqual(logo(m,"live"),first)
+        self.assertEqual(logo(a,"edit"),draft)
+        self.request("scene/2-publish",a,b"",409,rev=3)
+        self.request("release",a,data,409)
+        archive=w.DB.parent/"backup.sqlite"; restored=w.DB.parent/"restored"/"workbench.sqlite3"
+        counts=maintenance.copy_verified(w.DB,archive)
+        self.assertEqual((counts["releases"],counts["media"]),(3,3))
+        maintenance.copy_verified(archive,restored)
+        with self.assertRaises(FileExistsError):maintenance.copy_verified(archive,restored)
+        original=w.DB
+        try:
+            w.DB=restored
+            w.initialize()
+            self.request("scene/2-edit",a,status=401)
+            self.assertEqual(logo(self.login("visitor"),"live"),first)
+            self.assertEqual(logo(self.login("alpha"),"edit"),draft)
+        finally:
+            w.DB=original
+        with closing(sqlite3.connect(archive)) as db:
+            db.execute("update media set sha='invalid' where id=(select min(id) from media)")
+            db.commit()
+        bad=w.DB.parent/"invalid.sqlite"
+        with self.assertRaises(ValueError):maintenance.copy_verified(archive,bad)
+        self.assertFalse(bad.exists())
+
+    def test_existing_live_migration(self):
+        old=w.DB
+        self.addCleanup(setattr,w,"DB",old)
+        w.DB=old.parent/"stage3.sqlite"
+        with w.database() as db:
+            db.executescript(w.SCHEMA+w.scene.STATE+w.library.SCHEMA)
+            db.execute("insert into companies(name) values('A')")
+            db.execute("insert into templates(name,description,config) values('T','D','{}')")
+            db.execute("insert into halls(company,template,name,draft) values(1,1,'H','{}')")
+            db.execute("insert into hall_state(hall,revision,live_revision,live_config) values(1,3,2,'{}')")
+            asset=w.library.store(db,1,"sample","image","image/png",b"fixture")
+            w.library.place(db,1,"live","logo",asset)
+        w.initialize()
+        w.initialize()
+        with w.database() as db:
+            self.assertEqual([tuple(r) for r in db.execute("select hall,revision,active from releases where hall=1")],[(1,2,1)])
+            self.assertEqual(db.execute("select asset from placements where version='v1'").fetchone()[0],asset)
+
+    def test_account_scope_and_company_suspension(self):
+        root=self.login("platform")
+        for name in ("alpha","bravo"):
+            self.request("company",root,{"name":name,"login":name,"password":self.password},303)
+        a,b=self.login("alpha"),self.login("bravo")
+        self.request("member",a,{"login":"visitor","password":self.password},303)
+        m=self.login("visitor")
+        disable={"id":4,"action":"disable"}
+        self.request("account",b,disable,403)
+        self.request("account",m,disable,403)
+        self.request("account",root,{"id":1,"action":"disable"},403)
+        self.request("account",a,disable,303)
+        self.request("scene/1-live",m,status=401)
+        self.request("login",data={"login":"visitor","password":self.password},status=401)
+        self.request("account",a,dict(disable,action="enable"),303)
+        m=self.login("visitor")
+        self.request("account",a,dict(disable,action="reset",password="another temporary password"),303)
+        self.request("scene/1-live",m,status=401)
+        self.request("login",data={"login":"visitor","password":self.password},status=401)
+        self.request("login",data={"login":"visitor","password":"another temporary password"},status=303)
+        self.request("company-state",root,{"id":1,"action":"disable"},303)
+        self.request("member",a,{"login":"test","password":self.password},403)
+        self.request("login",data={"login":"alpha","password":self.password},status=401)
+        self.request("company-state",root,{"id":1,"action":"enable"},303)
+        self.login("alpha")
+        self.request("new-admin",root,{"id":1,"login":"replacement","password":self.password},303)
+        self.assertIn("企业工作台",self.request("",self.login("replacement"))[1])
+
+    def test_proxy_origin(self):
+        self.server.external_origin="https://showroom.example.test"
+        self.request("health",status=403)
+        headers={"Host":"showroom.example.test"}
+        self.request("health",headers=headers)
+        self.request("login",data={"login":"platform","password":self.password},headers=headers,status=403)
+        sid,_=self.request("login",data={"login":"platform","password":self.password},
+                           headers=headers,origin=self.server.external_origin,status=303)
+        self.assertIn("平台管理",self.request("",sid,headers=headers)[1])
+
+    def raw_login(self, host, origin, **extra):
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        try:
+            conn.request("POST", "/login", urlencode({"login": "platform", "password": self.password}),
+                         {"Host": host, "Origin": origin, "Content-Type": "application/x-www-form-urlencoded", **extra})
+            res = conn.getresponse()
+            res.read()
+            return res.status, res.getheader("Set-Cookie") or ""
+        finally:
+            conn.close()
+
+    def test_https_origin_cookie_is_secure(self):
+        self.server.external_origin = "https://showroom.example.test"
+        status, cookie = self.raw_login("showroom.example.test", "https://showroom.example.test")
+        self.assertEqual(status, 303)
+        self.assertIn("Secure", cookie)
+        self.assertIn("HttpOnly", cookie)
+
+    def test_public_ip_origin_without_tls(self):
+        # A server without a domain is reached as http://IP; the session cookie must stay usable.
+        self.server.external_origin = "http://203.0.113.10"
+        self.request("health", status=403)
+        self.request("health", headers={"Host": "203.0.113.10"})
+        self.assertEqual(self.raw_login("203.0.113.10", "http://other.invalid")[0], 403)
+        self.assertEqual(self.raw_login("203.0.113.10", "http://203.0.113.10:8092")[0], 403)
+        status, cookie = self.raw_login("203.0.113.10", "http://203.0.113.10")
+        self.assertEqual(status, 303)
+        self.assertNotIn("Secure", cookie)
+        self.assertIn("SameSite=Strict", cookie)
+
+    def test_domain_is_case_insensitive(self):
+        # Host names ignore case; a proxy may forward the spelling the operator typed.
+        self.server.external_origin = "https://3d.savewater.net.cn"
+        self.request("health", headers={"Host": "3D.SAVEWATER.NET.CN"})
+        status, cookie = self.raw_login("3D.SAVEWATER.NET.CN", "https://3D.SAVEWATER.NET.CN")
+        self.assertEqual(status, 303)
+        self.assertIn("Secure", cookie)
+        self.assertEqual(self.raw_login("3d.savewater.net.cn", "https://other.invalid")[0], 403)
+
+    def test_localhost_alias(self):
+        # Locally people type localhost; both loopback spellings must work, other ports must not.
+        port = self.server.server_port
+        self.request("health", headers={"Host": f"localhost:{port}"})
+        status, cookie = self.raw_login(f"localhost:{port}", f"http://localhost:{port}")
+        self.assertEqual(status, 303)
+        self.assertNotIn("Secure", cookie)
+        self.assertEqual(self.raw_login(f"localhost:{port + 1}", f"http://localhost:{port + 1}")[0], 403)
+        self.assertEqual(self.raw_login(f"127.0.0.1:{port}", "http://other.invalid")[0], 403)
+        # A published server must not gain the alias.
+        self.server.external_origin = "https://3d.savewater.net.cn"
+        self.assertEqual(self.raw_login(f"localhost:{port}", f"http://localhost:{port}")[0], 403)
+
+    def test_refused_post_still_reaches_the_browser(self):
+        # The server used to answer before reading the upload, so the browser
+        # saw a reset connection instead of the explanation.
+        port = self.server.server_port
+        body = urlencode({"login": "platform", "password": "x" * 400000})
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+        try:
+            conn.request("POST", "/login", body, {"Host": f"127.0.0.1:{port}",
+                                                  "Origin": "http://other.invalid",
+                                                  "Content-Type": "application/x-www-form-urlencoded"})
+            res = conn.getresponse()
+            text = res.read().decode()
+        finally:
+            conn.close()
+        self.assertEqual(res.status, 403)
+        self.assertIn("请求来源不正确", text)
+
+    def test_null_origin_from_in_app_browser(self):
+        # In-app browsers (WeChat, QQ) and browser-side http->https upgrades send "null".
+        self.server.external_origin = "https://3d.savewater.net.cn"
+        status, cookie = self.raw_login("3d.savewater.net.cn", "null")
+        self.assertEqual(status, 303)
+        self.assertIn("Secure", cookie)
+        self.assertEqual(self.raw_login("3d.savewater.net.cn", "null", **{"Sec-Fetch-Site": "cross-site"})[0], 403)
+        self.assertEqual(self.raw_login("154.219.115.100", "null")[0], 403)
+        self.assertEqual(self.raw_login("3d.savewater.net.cn", "https://evil.example.com")[0], 403)
+        # The same leniency cannot be used to reach a local instance under another name.
+        self.server.external_origin = None
+        self.assertEqual(self.raw_login(f"localhost:{self.server.server_port}", "http://evil.example.com")[0], 403)
+
+    def test_missing_origin_is_refused_with_a_hint(self):
+        # Old (IE-kernel) browsers omit Origin on same-origin form posts; refuse, but say why.
+        port = self.server.server_port
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            conn.request("POST", "/login", urlencode({"login": "platform", "password": self.password}),
+                         {"Host": f"127.0.0.1:{port}", "Content-Type": "application/x-www-form-urlencoded"})
+            res = conn.getresponse()
+            body = res.read().decode()
+        finally:
+            conn.close()
+        self.assertEqual(res.status, 403)
+        self.assertIn("Chrome", body)
+        self.server.external_origin = "https://3d.savewater.net.cn"
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            conn.request("POST", "/login", urlencode({"login": "platform", "password": self.password}),
+                         {"Host": "3d.savewater.net.cn", "Content-Type": "application/x-www-form-urlencoded"})
+            res = conn.getresponse()
+            body = res.read().decode()
+        finally:
+            conn.close()
+        self.assertEqual(res.status, 403)
+        self.assertNotIn("Chrome", body)  # a public server does not leak its address to wrong callers
+
+
+class DeployConfigTest(unittest.TestCase):
+    def test_origin_validation(self):
+        self.assertEqual(w.check_origin("https://showroom.example.com"), "https://showroom.example.com")
+        self.assertEqual(w.check_origin(" http://203.0.113.10:8080 "), "http://203.0.113.10:8080")
+        self.assertEqual(w.check_origin("http://[2001:db8::1]"), "http://[2001:db8::1]")
+        self.assertEqual(w.check_origin("https://3D.SAVEWATER.NET.CN"), "https://3d.savewater.net.cn")
+        self.assertEqual(w.check_origin("HTTPS://3D.SaveWater.Net.CN"), "https://3d.savewater.net.cn")
+        for bad in ("http://203.0.113.10/path", "http://203.0.113.10:0", "http://203.0.113.10:70000",
+                    "ftp://203.0.113.10", "https://user@host", "203.0.113.10", ""):
+            self.assertIsNone(w.check_origin(bad), bad)
+        self.assertIsNone(w.check_origin("http://203.0.113.10", https_only=True))
+        self.assertIsNone(w.check_origin("HTTP://203.0.113.10", https_only=True))
+
+    def test_data_dir_default(self):
+        with mock.patch.dict(os.environ, {"SHOWROOM_DATA_DIR": "/var/lib/showroom"}, clear=True):
+            self.assertEqual(w.data_dir_default(), Path("/var/lib/showroom"))
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": "/tmp/local"}, clear=True):
+            self.assertEqual(w.data_dir_default(), Path("/tmp/local") / "ShowroomV2")
+
+    def test_create_platform_admin_once(self):
+        tmp = tempfile.TemporaryDirectory(dir=w.ROOT)
+        self.addCleanup(tmp.cleanup)
+        target = Path(tmp.name) / "data" / "workbench.sqlite3"
+        old = w.DB
+        w.DB = target
+        self.addCleanup(setattr, w, "DB", old)
+        password = "a temporary test password"
+
+        def run():
+            with contextlib.redirect_stdout(io.StringIO()), \
+                 mock.patch.object(sys, "argv", ["maintenance.py", "create-platform-admin", "root", "--password-stdin"]), \
+                 mock.patch.object(sys, "stdin", io.StringIO(password + "\n")):
+                maintenance.main()
+
+        run()
+        with closing(sqlite3.connect(target)) as db:
+            self.assertEqual(db.execute("select login,role from users").fetchall(), [("root", "platform")])
+            self.assertEqual(db.execute("select count(*) from operations").fetchone()[0], 1)
+        with self.assertRaises(ValueError):
+            run()
+        with closing(sqlite3.connect(target)) as db:
+            self.assertEqual(db.execute("select count(*) from users").fetchone()[0], 1)
+
+    def test_unattended_bootstrap(self):
+        tmp = tempfile.TemporaryDirectory(dir=w.ROOT)
+        self.addCleanup(tmp.cleanup)
+        old = w.DB
+        w.DB = Path(tmp.name) / "boot.sqlite3"
+        self.addCleanup(setattr, w, "DB", old)
+        w.initialize()
+        out = io.StringIO()
+        with w.database() as db, mock.patch.dict(os.environ, {}, clear=True), contextlib.redirect_stdout(out):
+            w.ensure_platform_admin(db, False)
+        self.assertIn("create-platform-admin", out.getvalue())
+        with w.database() as db:
+            self.assertEqual(db.execute("select count(*) from users").fetchone()[0], 0)
+        env = {"SHOWROOM_ADMIN_LOGIN": "root", "SHOWROOM_ADMIN_PASSWORD": "a temporary test password"}
+        with w.database() as db, mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(io.StringIO()):
+            w.ensure_platform_admin(db, False)
+            w.ensure_platform_admin(db, True)  # already present: must not prompt or duplicate
+        with w.database() as db:
+            self.assertEqual([tuple(r) for r in db.execute("select login from users where role='platform'")], [("root",)])
+
+class BlobReadTest(unittest.TestCase):
+    """read_blob() replaces blobopen(), which does not exist before Python 3.11."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=w.ROOT)
+        self.addCleanup(tmp.cleanup)
+        old = w.DB
+        w.DB = Path(tmp.name) / "blobs.sqlite3"
+        self.addCleanup(setattr, w, "DB", old)
+        w.initialize()
+        with w.database() as db:
+            db.execute("insert into companies(name) values('A')")
+            self.data = bytes(range(256)) * 100 + b"tail"  # 25_604 bytes, not chunk aligned
+            self.aid = w.library.store(db, 1, "sample.bin", "image", "application/octet-stream", self.data)
+
+    def read(self, offset, length, chunk=128 * 1024):
+        with w.database() as db:
+            return b"".join(w.library.read_blob(db, self.aid, offset, length, chunk=chunk))
+
+    def test_whole_blob_regardless_of_chunk_size(self):
+        self.assertEqual(self.read(0, len(self.data)), self.data)
+        self.assertEqual(self.read(0, len(self.data), chunk=7), self.data)
+        self.assertEqual(self.read(0, len(self.data), chunk=1), self.data)
+
+    def test_offset_length_and_end_of_blob(self):
+        self.assertEqual(self.read(2, 5), self.data[2:7])
+        self.assertEqual(self.read(len(self.data) - 2, 100), self.data[-2:])
+        self.assertEqual(self.read(len(self.data) + 10, 40), b"")
+        self.assertEqual(self.read(0, 0), b"")
+
+    def test_missing_row_reads_nothing(self):
+        with w.database() as db:
+            self.assertEqual(b"".join(w.library.read_blob(db, self.aid + 999, 0, 16)), b"")
+
+
+if __name__ == "__main__":
+    unittest.main()
