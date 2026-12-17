@@ -10,6 +10,7 @@ import re
 import secrets
 from pathlib import Path
 import library
+import plans
 import releases
 import floorplan
 
@@ -315,6 +316,8 @@ def handle(h, db, user, post):
         raise SceneError(413, "Logo 文件上限为 4 MB。")
     rev = row["revision"]
     if mode == "logo":
+        if not plans.allows(db, user["company"], "brand"):
+            raise SceneError(403, "当前套餐不含自定义 Logo 形象墙。")
         normalized = png_logo(h.read_body(int(size)))
     elif mode=="config":
         if int(size)>1024*1024:

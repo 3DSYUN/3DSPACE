@@ -54,3 +54,15 @@ footer =
 
 # 页脚右侧的技术支持署名（留空则不显示）。
 powered_by =
+
+
+[license]
+# 离线商业授权（Ed25519 签名）。留空 = 不启用授权限制（默认，与旧版一致）。
+#
+# 公钥由发证方提供（tools/issue-license.py 的 keygen 会打印）：
+#   public_key = 发证方公钥（base64url 或 64 位十六进制）
+public_key =
+
+# 可选：直接从文件读取许可证令牌（脱机部署用）。
+# 用 maintenance.py license set 写入数据库时，无需填写这里。
+file =

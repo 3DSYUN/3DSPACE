@@ -59,6 +59,12 @@ sync/_tmp/
 sync/out/
 sync/in/
 
+# ---- 许可证与密钥（绝不入库）----
+*.key
+*.pub
+*.license
+vendor-private.key
+
 # ---- 编辑器 / 系统 ----
 .vscode/
 .idea/

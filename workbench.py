@@ -22,6 +22,8 @@ from urllib.parse import parse_qs
 from urllib.request import urlopen
 import scene
 import library
+import license
+import plans
 import releases
 import settings
 import templates as studio
@@ -55,6 +57,8 @@ def check_origin(value, https_only=False):
 
 _SETTINGS = config()
 BRAND = settings.brand(_SETTINGS)
+LICENSE_PUBLIC_KEY = _SETTINGS["license"]["public_key"]
+LICENSE_FILE = _SETTINGS["license"]["file"]
 DATA_DIR = data_dir_default()
 DB = DATA_DIR / "workbench.sqlite3"
 HOST = _SETTINGS["server"]["host"] or "127.0.0.1"
@@ -93,6 +97,8 @@ def initialize():
         library.migrate(db)
         releases.migrate(db)
         studio.migrate(db)
+        plans.migrate(db)
+        license.migrate(db)
 
 class Notice(Exception):
     def __init__(self, status, message):
@@ -179,6 +185,8 @@ def operate(db,user,path,data):
     if path=="/release":
         if user["role"]!="admin":
             raise Notice(403,"仅企业管理员可管理展厅版本。")
+        if not plans.allows(db, user["company"], "history"):
+            raise Notice(403,"当前套餐不含发布历史与回退。")
         r=db.execute("""select r.* from releases r join halls h on h.id=r.hall where r.id=? and h.company=?""",(target,user["company"])).fetchone()
         if not r:
             raise Notice(404,"版本不存在。")
@@ -230,6 +238,104 @@ def operate(db,user,path,data):
     else:
         raise Notice(400,"无效的企业操作。")
 
+def licence(db):
+    """Deployment licence state, read fresh each time (it can be installed at runtime)."""
+    return license.status(db, LICENSE_PUBLIC_KEY, LICENSE_FILE)
+
+
+def integer(data, key, low, high, label):
+    raw = (data.get(key) or "").strip()
+    if not re.fullmatch(r"\d{1,9}", raw) or not low <= int(raw) <= high:
+        raise Notice(400, f"{label}需为 {low}–{high} 的整数。")
+    return int(raw)
+
+
+def feature_boxes():
+    return ('<fieldset><legend>包含功能</legend>' + "".join(
+        f'<label><input type="checkbox" name="{key}" value="1" style="width:auto;display:inline"> '
+        f'{escape(label)}</label>' for key, label in plans.FEATURES.items()) + "</fieldset>")
+
+
+def plans_section(db):
+    """Platform-only: licence status, tenant plan assignment and the plan catalogue."""
+    state = licence(db)
+    info = [f'<p>{escape(state["message"])}</p>']
+    if state["state"] in ("valid", "expired"):
+        info.append(f'<p>客户：{escape(state["customer"] or "-")} · 版本：{escape(state["plan"] or "-")} · '
+                    f'到期：{escape(state["expires"] or "长期")}'
+                    + (f'（剩余 {state["days"]} 天）' if state["days"] is not None else "") + "</p>")
+        if state["max_companies"] is not None:
+            info.append(f'<p>企业上限：{state["max_companies"]} 家</p>')
+    install = ('<details><summary>安装 / 更新许可证</summary>'
+               + form("license", '<label>许可证令牌<textarea name="token" rows="4"></textarea></label>', "保存许可证")
+               + form("license", '<input type="hidden" name="token" value="">', "移除许可证（回到不限制）")
+               + "</details>")
+    companies = db.execute("select id,name from companies where id>0 order by name").fetchall()
+    assigned = "".join(f'<p>{escape(r["name"])} · {escape(plans.limits(db, r["id"])["name"])}</p>'
+                       for r in companies)
+    pick = "".join(f'<option value="{p["code"]}">{escape(p["name"])}（{p["quota_mib"]} MiB）</option>'
+                   for p in plans.catalog(db))
+    assign = (form("assign-plan", options("company", "企业", companies)
+                   + '<label>套餐<select name="code"><option value="">不限制（取消套餐）</option>'
+                   + pick + "</select></label>", "分配套餐") if companies else "")
+    catalogue = "".join(
+        f'<p>{escape(p["name"])}（{p["code"]}）· 空间 {p["quota_mib"]} MiB · 展厅 {p["max_halls"]} · '
+        f'会员 {p["max_members"]} · 功能：'
+        + escape("、".join(plans.FEATURES.get(f, f) for f in json.loads(p["features"])) or "仅图片") + "</p>"
+        for p in plans.catalog(db))
+    editor = ('<details><summary>新增 / 修改档位</summary>'
+              + form("plan", input_box("code", "档位代码（小写字母/数字）", limit=24)
+                     + input_box("name", "档位名称")
+                     + input_box("quota_mib", "空间（MiB）", "number")
+                     + input_box("max_halls", "展厅上限", "number")
+                     + input_box("max_members", "会员上限", "number")
+                     + feature_boxes(), "保存档位") + "</details>")
+    return section("商业授权与套餐", "".join(info) + install
+                   + "<details><summary>各企业套餐</summary>" + (assigned or "暂无企业") + assign + "</details>"
+                   + "<details><summary>档位目录</summary>" + catalogue + "</details>" + editor)
+
+
+def administrate(db, user, path, data):
+    """Platform-only: deployment licence and tenant plans."""
+    if not user or user["role"] != "platform":
+        raise Notice(403, "仅平台管理员可管理授权与套餐。")
+    if path == "/license":
+        token = (data.get("token") or "").strip()
+        if len(token) > 8192:
+            raise Notice(400, "许可证内容过长。")
+        if token:
+            if not LICENSE_PUBLIC_KEY:
+                raise Notice(400, "尚未配置许可证公钥：请在 config 的 [license] public_key 填写发证方公钥。")
+            try:
+                license.verify(token, LICENSE_PUBLIC_KEY)
+            except license.LicenseError as exc:
+                raise Notice(400, str(exc))
+        license.store_token(db, token)
+        releases.audit(db, None, user["login"], "安装许可证" if token else "移除许可证", "-")
+        return
+    if path == "/assign-plan":
+        company = number(data, "company")
+        code = (data.get("code") or "").strip()
+        if not db.execute("select 1 from companies where id=? and id>0", (company,)).fetchone():
+            raise Notice(404, "企业不存在。")
+        try:
+            plans.assign(db, company, code)
+        except ValueError as exc:
+            raise Notice(400, str(exc))
+        releases.audit(db, company, user["login"], "分配套餐", code or "不限制")
+        return
+    code = (data.get("code") or "").strip()
+    if not re.fullmatch(r"[a-z0-9_-]{2,24}", code):
+        raise Notice(400, "档位代码需为 2–24 位小写字母、数字、横线或下划线。")
+    name = field(data, "name", 40)
+    plans.save(db, code, name,
+               integer(data, "quota_mib", 0, 1024 * 1024, "空间"),
+               integer(data, "max_halls", 0, 100000, "展厅上限"),
+               integer(data, "max_members", 0, 1000000, "会员上限"),
+               [key for key in plans.FEATURES if data.get(key)])
+    releases.audit(db, None, user["login"], "保存套餐", f"{code} / {name}")
+
+
 def home(db, user):
     if not user:
         return section("登录展厅", form("login", input_box("login", "账号", limit=48)
@@ -271,7 +377,7 @@ def home(db, user):
                 stats.append(f'<p>{escape(co["name"])}：{used/library.MIB:.2f} / {limit/library.MIB:g} MiB</p>')
             body += '<details><summary>企业空间配额</summary>' + "".join(stats) + form("quota",options("company","企业",companies)
                     +input_box("mib","配额（MiB；0 表示停止新增）","number"),"保存配额")+"</details>"
-        return body+operations_panel(db,user)
+        return body + plans_section(db) + operations_panel(db, user)
     c = user["company"]
     halls = db.execute("""select h.id,h.name,t.name as source,s.live_revision from halls h join templates t on t.id=h.template
                          left join hall_state s on s.hall=h.id where h.company=? order by h.id desc""", (c,))
@@ -287,6 +393,12 @@ def home(db, user):
     used,limit=library.usage(db,c)
     body += section("素材", f'<a href="/library">打开企业素材库</a> · {used/library.MIB:.2f} / {limit/library.MIB:g} MiB')
     body += section("可用模板", cards or "<p>暂无可用模板，请联系平台管理员。</p>")
+    limits = plans.limits(db, c)
+    counts = plans.used(db, c)
+    body += section("服务套餐", f'<p>{escape(limits["name"])} · 展厅 {counts["halls"]}/'
+                    + ("不限" if limits["max_halls"] is None else str(limits["max_halls"]))
+                    + f' · 会员 {counts["members"]}/'
+                    + ("不限" if limits["max_members"] is None else str(limits["max_members"])) + "</p>")
     members = db.execute("select login from users where company=? and role='member' order by login", (c,))
     return body + "<details><summary>企业会员</summary><p>" + ("、".join(escape(r["login"]) for r in members) or "暂无普通会员") + "</p>" + form("member", account_fields(), "添加普通会员") + "</details>"+operations_panel(db,user)
 
@@ -297,10 +409,22 @@ def create_record(db, user, action, data):
     if not user or user["role"] != required[action]:
         raise Notice(403, "当前账号没有此权限。")
     if action == "company":
+        state = licence(db)
+        if state["state"] == "expired":
+            raise Notice(403, "许可证已过期，暂不能新增企业；请联系发证方续期。")
+        if state["state"] == "valid" and state["max_companies"] is not None:
+            count = db.execute("select count(*) from companies where id>0").fetchone()[0]
+            if count >= state["max_companies"]:
+                raise Notice(409, f'已达许可证的企业上限（{state["max_companies"]} 家）。')
         cid = db.execute("insert into companies(name) values(?)", (field(data, "name"),)).lastrowid
         add_user(db, field(data, "login", 48), data.get("password", ""), "admin", cid)
         releases.audit(db,cid,user["login"],"开通企业",data["name"])
     elif action == "member":
+        limits = plans.limits(db, user["company"])
+        if limits["max_members"] is not None:
+            used_members = plans.used(db, user["company"])["members"]
+            if used_members >= limits["max_members"]:
+                raise Notice(409, f'当前套餐“{limits["name"]}”最多 {limits["max_members"]} 个会员账号，请升级套餐。')
         add_user(db, field(data, "login", 48), data.get("password", ""), "member", user["company"])
         releases.audit(db,user["company"],user["login"],"添加会员",data["login"])
     elif action == "template":
@@ -331,8 +455,15 @@ def create_record(db, user, action, data):
         else:
             raise Notice(400, "无效的授权操作。")
         releases.audit(db,pair[0],user["login"],"分配模板" if data["mode"]=="allow" else "撤销模板",pair[1])
-    else:
+    elif action == "hall":
+        limits = plans.limits(db, user["company"])
+        if limits["max_halls"] is not None:
+            used_halls = plans.used(db, user["company"])["halls"]
+            if used_halls >= limits["max_halls"]:
+                raise Notice(409, f'当前套餐“{limits["name"]}”最多 {limits["max_halls"]} 个展厅，请升级套餐。')
         studio.clone(db,user["company"],number(data,"template"),field(data,"name"))
+    else:
+        raise Notice(404, "页面不存在。")
 
 # ---- 白标外壳：品牌、响应式样式与 PWA 资源 ---------------------------------
 SHELL_CSS = (
@@ -622,6 +753,8 @@ class Handler(BaseHTTPRequestHandler):
                     releases.audit(db,number(data,"company"),user["login"],"调整配额",f'{library.number(data,"mib")} MiB')
             elif self.path in ("/release","/account","/company-state","/new-admin"):
                 operate(db,user,self.path,data)
+            elif self.path in ("/license","/plan","/assign-plan"):
+                administrate(db,user,self.path,data)
             else:
                 create_record(db,user,self.path[1:],data)
         self.reply(303, "", cookie)

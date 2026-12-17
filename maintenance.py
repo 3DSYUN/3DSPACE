@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 import workbench as w
+import license
 
 
 def verify(db):
@@ -90,6 +91,10 @@ def main():
     first=sub.add_parser("create-platform-admin",help="首次部署：创建平台管理员（仅当尚无平台管理员时）")
     first.add_argument("login"); first.add_argument("--database",type=Path)
     first.add_argument("--password-stdin",action="store_true",help="从标准输入读取密码，避免密码出现在命令行")
+    lic=sub.add_parser("license",help="查看/安装/移除离线许可证")
+    lic.add_argument("op",choices=("show","set","remove"))
+    lic.add_argument("file",nargs="?",type=Path)
+    lic.add_argument("--database",type=Path)
     args=parser.parse_args()
     if args.data_dir:
         w.DB=args.data_dir.resolve()/"workbench.sqlite3"
@@ -125,6 +130,32 @@ def main():
             db.execute("delete from sessions where user=?",(row[0],))
             w.releases.audit(db,None,"本机运维","重置平台密码",args.login)
         print("密码已更新；原会话已注销。")
+    elif args.action=="license":
+        path=args.database or w.DB
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        if args.op=="set":
+            if not args.file:
+                raise ValueError("请提供许可证文件：maintenance.py license set <文件>")
+            token=args.file.read_text(encoding="utf-8").strip()
+            if not token:
+                raise ValueError("许可证文件为空。")
+            license.verify(token,w.LICENSE_PUBLIC_KEY)
+        with closing(sqlite3.connect(path)) as db,db:
+            license.migrate(db)
+            if args.op=="show":
+                state=license.status(db,w.LICENSE_PUBLIC_KEY,w.LICENSE_FILE)
+                print("状态：",state["message"])
+                for key,label in (("customer","客户"),("plan","版本"),("expires","到期"),
+                                  ("days","剩余天数"),("max_companies","企业上限"),("source","来源")):
+                    if state.get(key) not in (None,""):
+                        print(f"  {label}：{state[key]}")
+            elif args.op=="set":
+                license.store_token(db,token)
+                print("许可证已安装：",args.file)
+            else:
+                license.store_token(db,"")
+                print("许可证已移除；当前不限制。")
     elif args.action=="check":
         print("运行资源检查通过：",deployment_check())
         if args.database:

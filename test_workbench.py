@@ -15,6 +15,10 @@ from urllib.parse import urlencode
 
 import workbench as w
 import maintenance
+import ed25519
+import license
+import plans
+import subprocess
 import sqlite3
 from contextlib import closing
 
@@ -87,6 +91,42 @@ class PilotTest(PilotServer):
         self.assertIn("© 示例公司", body)
         self.assertIn("技术支持：示例科技", body)
         self.assertIn("--brand:#0a7d4f", body)
+
+    def test_platform_installs_license_and_assigns_plan(self):
+        seed = ed25519.create_seed()
+        public = license.b64encode(ed25519.publickey(seed))
+        body = json.dumps({"v": 1, "customer": "Acme Ltd", "plan": "pro", "expires": "2099-12-31",
+                           "max_companies": 2}, sort_keys=True, separators=(",", ":")).encode()
+        token = license.b64encode(body) + "." + license.b64encode(ed25519.sign(body, seed))
+        root = self.login("platform")
+        with mock.patch.object(w, "LICENSE_PUBLIC_KEY", public):
+            self.request("company", root, {"name": "alpha", "login": "alpha",
+                                           "password": self.password}, 303)
+            self.request("license", root, {"token": token[:-4] + "AAAA"}, 400)  # tampered
+            self.request("license", root, {"token": token}, 303)
+            self.assertIn("Acme Ltd", self.request("", root)[1])
+            self.request("assign-plan", root, {"company": 1, "code": "trial"}, 303)
+            self.assertIn("试用版", self.request("", root)[1])
+            self.request("company", root, {"name": "bravo", "login": "bravo",
+                                           "password": self.password}, 303)
+            self.request("company", root, {"name": "charlie", "login": "charlie",
+                                           "password": self.password}, 409)  # licence cap: 2
+
+    def test_plan_limits_are_enforced_over_http(self):
+        root = self.login("platform")
+        self.request("company", root, {"name": "alpha", "login": "alpha",
+                                       "password": self.password}, 303)
+        self.request("template", root, {"name": "Industrial", "description": "Factory",
+                                        "source": "standard"}, 303)
+        self.publish_template(root)
+        self.request("grant", root, {"company": 1, "template": 1, "mode": "allow"}, 303)
+        self.request("assign-plan", root, {"company": 1, "code": "trial"}, 303)
+        alpha = self.login("alpha")
+        self.request("hall", alpha, {"name": "Hall One", "template": 1}, 303)
+        self.request("hall", alpha, {"name": "Hall Two", "template": 1}, 409)   # trial: 1 hall
+        self.request("member", alpha, {"login": "mem1", "password": self.password}, 303)
+        self.request("member", alpha, {"login": "mem2", "password": self.password}, 303)
+        self.request("member", alpha, {"login": "mem3", "password": self.password}, 409)  # trial: 2
 
     def test_company_boundary_and_snapshot(self):
         root = self.login("platform")
@@ -510,6 +550,175 @@ class DeployConfigTest(unittest.TestCase):
         good = w.settings.brand({"brand": dict(w.settings.DEFAULTS["brand"],
                                                logo_url="https://cdn.example.com/logo.png")})
         self.assertEqual(good["logo_url"], "https://cdn.example.com/logo.png")
+
+
+class _StubUpload:
+    """Minimal stand-in for the request handler used by library.upload()."""
+
+    def __init__(self, headers, body):
+        self.headers = headers
+        self.body = body
+        self._body_read = 0
+
+    def read_body(self, size):
+        self._body_read += size
+        return self.body
+
+
+class CommercialTest(unittest.TestCase):
+    """Offline licence (Ed25519) and tenant plans."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=w.ROOT)
+        self.addCleanup(tmp.cleanup)
+        old = w.DB
+        w.DB = Path(tmp.name) / "commerce.sqlite3"
+        self.addCleanup(setattr, w, "DB", old)
+        w.initialize()
+        self.seed = ed25519.create_seed()
+        self.public = license.b64encode(ed25519.publickey(self.seed))
+
+    def token(self, **fields):
+        payload = {"v": 1, "customer": "Acme", "plan": "pro", "expires": "2099-12-31"}
+        payload.update(fields)
+        body = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        return license.b64encode(body) + "." + license.b64encode(ed25519.sign(body, self.seed))
+
+    def test_ed25519_matches_rfc8032(self):
+        seed = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+        self.assertEqual(ed25519.publickey(seed).hex(),
+                         "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+        signature = ed25519.sign(b"", seed)
+        self.assertEqual(signature.hex(),
+                         "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
+                         "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+        self.assertTrue(ed25519.verify(ed25519.publickey(seed), b"", signature))
+        self.assertFalse(ed25519.verify(ed25519.publickey(seed), b"x", signature))
+        self.assertFalse(ed25519.verify(ed25519.publickey(seed), b"",
+                                        signature[:-1] + bytes([signature[-1] ^ 1])))
+
+    def test_license_round_trip_and_rejections(self):
+        token = self.token(max_companies=5)
+        self.assertEqual(license.verify(token, self.public)["customer"], "Acme")
+        with w.database() as db:
+            license.store_token(db, token)
+            state = license.status(db, self.public, "")
+            self.assertEqual((state["state"], state["max_companies"]), ("valid", 5))
+            other = license.b64encode(ed25519.publickey(ed25519.create_seed()))
+            self.assertEqual(license.status(db, other, "")["state"], "invalid")
+            body, signature = token.split(".")
+            tampered = license.b64encode(json.dumps({"v": 1, "customer": "Evil", "plan": "pro",
+                                                     "expires": "2099-12-31"}).encode()) + "." + signature
+            license.store_token(db, tampered)
+            self.assertEqual(license.status(db, self.public, "")["state"], "invalid")
+            license.store_token(db, self.token(expires="2000-01-01"))
+            self.assertEqual(license.status(db, self.public, "")["state"], "expired")
+            license.store_token(db, "")
+            self.assertEqual(license.status(db, self.public, "")["state"], "none")
+
+    def test_license_needs_a_public_key(self):
+        with self.assertRaises(license.LicenseError):
+            license.verify(self.token(), "")
+        self.assertIsNone(license.public_key_bytes("not-a-key"))
+
+    def test_plan_limits_features_and_quota(self):
+        with w.database() as db:
+            db.execute("insert into companies(name) values('Alpha')")
+            db.execute("insert into companies(name) values('Beta')")
+        with w.database() as db:
+            # No plan -> unrestricted (matches the pre-commerce behaviour).
+            self.assertIsNone(plans.limits(db, 1)["max_halls"])
+            self.assertTrue(plans.allows(db, 1, "model"))
+            plans.assign(db, 1, "trial")
+            limits = plans.limits(db, 1)
+            self.assertEqual((limits["quota_mib"], limits["max_halls"], limits["max_members"]),
+                             (512, 1, 2))
+            self.assertFalse(plans.allows(db, 1, "video"))
+            self.assertFalse(plans.allows(db, 1, "brand"))
+            self.assertEqual(plans.quota_limit(db, 1), 512 * 1024 ** 2)
+            self.assertEqual(w.library.usage(db, 1)[1], 512 * 1024 ** 2)
+            plans.assign(db, 1, "pro")
+            self.assertTrue(plans.allows(db, 1, "model"))
+            self.assertTrue(plans.allows(db, 1, "history"))
+            # An explicit platform quota override still wins over the plan.
+            db.execute("insert into quotas values(1, 999)")
+            self.assertEqual(w.library.usage(db, 1)[1], 999)
+            plans.assign(db, 1, "")
+            self.assertIsNone(plans.quota_limit(db, 1))
+            with self.assertRaises(ValueError):
+                plans.assign(db, 1, "nope")
+
+    def test_plan_save_drops_unknown_features(self):
+        with w.database() as db:
+            plans.save(db, "custom", "自定义", 100, 2, 3, ["video", "bogus"])
+            self.assertEqual(json.loads(plans.get(db, "custom")["features"]), ["video"])
+
+    def test_upload_is_gated_by_plan_features(self):
+        with w.database() as db:
+            db.execute("insert into companies(name) values('Alpha')")
+            plans.assign(db, 1, "trial")
+        clip = (24).to_bytes(4, "big") + b"ftyp" + b"\x00" * 16
+        handler = _StubUpload({"Content-Length": str(len(clip)), "X-Filename": "clip.mp4"}, clip)
+        user = {"role": "admin", "company": 1, "login": "alpha"}
+        with w.database() as db:
+            with self.assertRaises(w.library.LibraryError) as caught:
+                w.library.upload(handler, db, user)
+            self.assertEqual(caught.exception.status, 403)
+            plans.assign(db, 1, "pro")
+        handler = _StubUpload({"Content-Length": str(len(clip)), "X-Filename": "clip.mp4"}, clip)
+        with w.database() as db:
+            self.assertTrue(w.library.upload(handler, db, user) > 0)
+
+    def test_license_cli_show_set_remove(self):
+        licence_file = Path(w.DB.parent) / "acme.license"
+        licence_file.write_text(self.token(), encoding="utf-8")
+        with mock.patch.object(w, "LICENSE_PUBLIC_KEY", self.public):
+            with mock.patch.object(sys, "argv", ["maintenance.py", "license", "set"]):
+                with self.assertRaises(ValueError):
+                    maintenance.main()  # no file given
+            out = io.StringIO()
+            with mock.patch.object(sys, "argv", ["maintenance.py", "license", "set", str(licence_file)]), \
+                 contextlib.redirect_stdout(out):
+                maintenance.main()
+            self.assertIn("已安装", out.getvalue())
+            with w.database() as db:
+                self.assertEqual(license.status(db, self.public, "")["state"], "valid")
+            out = io.StringIO()
+            with mock.patch.object(sys, "argv", ["maintenance.py", "license", "show"]), \
+                 contextlib.redirect_stdout(out):
+                maintenance.main()
+            self.assertIn("Acme", out.getvalue())
+            with mock.patch.object(sys, "argv", ["maintenance.py", "license", "remove"]), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                maintenance.main()
+            with w.database() as db:
+                self.assertEqual(license.status(db, self.public, "")["state"], "none")
+
+    def test_vendor_tool_keygen_issue_verify(self):
+        tool = str(w.ROOT / "tools" / "issue-license.py")
+        with tempfile.TemporaryDirectory(dir=w.ROOT) as tmp:
+            seed_file = Path(tmp) / "vendor.key"
+            public_file = Path(tmp) / "vendor.pub"
+            lic_file = Path(tmp) / "customer.license"
+            # Read results from files: a child process prints in the console codepage, not UTF-8.
+            generated = subprocess.run([sys.executable, tool, "keygen",
+                                        "--out-seed", str(seed_file),
+                                        "--out-public", str(public_file)],
+                                       capture_output=True)
+            self.assertEqual(generated.returncode, 0, generated.stderr)
+            public = public_file.read_text(encoding="utf-8").strip()
+            self.assertEqual(len(public), 43)
+            self.assertEqual(len(seed_file.read_text(encoding="utf-8").strip()), 64)
+            issued = subprocess.run([sys.executable, tool, "issue", "--seed", str(seed_file),
+                                     "--customer", "Acme Ltd", "--plan", "pro", "--days", "30",
+                                     "--max-companies", "7", "--out", str(lic_file)],
+                                    capture_output=True)
+            self.assertEqual(issued.returncode, 0, issued.stderr)
+            checked = subprocess.run([sys.executable, tool, "verify", "--public", public,
+                                      "--license", str(lic_file)], capture_output=True)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+            self.assertEqual(license.verify(lic_file.read_text(encoding="utf-8").strip(),
+                                            public)["max_companies"], 7)
 
     def test_create_platform_admin_once(self):
         tmp = tempfile.TemporaryDirectory(dir=w.ROOT)

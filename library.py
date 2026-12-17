@@ -10,6 +10,8 @@ from urllib.parse import unquote
 
 from PIL import Image, UnidentifiedImageError
 
+import plans
+
 MIB = 1024**2
 DEFAULT_LIMIT = 512 * MIB
 KINDS = {"image":"图片","video":"视频","model":"三维模型"}
@@ -33,7 +35,11 @@ class LibraryError(Exception):
 def usage(db,c):
     used = db.execute("select coalesce(sum(size),0) from media where company=?", (c,)).fetchone()[0]
     q = db.execute("select bytes from quotas where company=?", (c,)).fetchone()
-    return used, DEFAULT_LIMIT if q is None else q[0]
+    if q is not None:
+        return used, q[0]
+    # An explicit platform override wins; otherwise the tenant's plan quota applies.
+    plan_limit = plans.quota_limit(db, c)
+    return used, DEFAULT_LIMIT if plan_limit is None else plan_limit
 
 def store(db,c,name,kind,mime,data,*,migrate=False):
     # Caller holds a write transaction across duplicate lookup, quota check and insert.
@@ -210,6 +216,8 @@ def upload(h,db,user):
     if len(data)!=int(size):
         raise LibraryError(400,"上传未完成。")
     kind,mime=inspect_file(name,data)
+    if kind in ("video","model") and not plans.allows(db,user["company"],kind):
+        raise LibraryError(403,"当前套餐不含视频素材。" if kind=="video" else "当前套餐不含三维模型。")
     db.execute("begin immediate")
     aid=store(db,user["company"],name,kind,mime,data)
     db.commit()

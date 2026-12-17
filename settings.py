@@ -35,6 +35,10 @@ DEFAULTS = {
         "footer": "",
         "powered_by": "",
     },
+    "license": {
+        "public_key": "",   # 发证方公钥（base64url 或 64 位十六进制）
+        "file": "",         # 可选：许可证文件路径（脱机部署用）
+    },
 }
 
 # 环境变量覆盖项（服务器环境文件与 CI 都走这里）
@@ -50,6 +54,8 @@ ENV = {
     ("brand", "logo_url"): "SHOWROOM_LOGO_URL",
     ("brand", "footer"): "SHOWROOM_FOOTER",
     ("brand", "powered_by"): "SHOWROOM_POWERED_BY",
+    ("license", "public_key"): "SHOWROOM_LICENSE_PUBLIC_KEY",
+    ("license", "file"): "SHOWROOM_LICENSE_FILE",
 }
 
 _COLOR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
