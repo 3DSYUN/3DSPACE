@@ -128,16 +128,16 @@ code{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;backgrou
 @media print{footer{display:none}details{break-inside:avoid}}
 
 /* 行业门户：3D 门厅、企业卡片与只读展厅 */
-.hero{position:relative;height:min(62vh,540px);min-height:320px;overflow:hidden;
-  border-radius:var(--radius);border:1px solid #0a1420;margin:14px 0;
-  background:linear-gradient(#0a1420,#15304a)}
+.hero{position:relative;height:min(62vh,560px);min-height:320px;overflow:hidden;
+  border-radius:var(--radius);border:1px solid #d5e2ec;margin:14px 0;
+  background:linear-gradient(#eef4f9,#d9e6f1)}
 .hero canvas{display:block;width:100%;height:100%}
 #portal3d{position:absolute;inset:0}
 .hero-hint{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);margin:0;
-  padding:6px 12px;border-radius:999px;background:#08131caa;color:#cfe3f2;font-size:13px;
-  max-width:92%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  padding:6px 12px;border-radius:999px;background:#ffffffd9;color:#1d3b57;font-size:13px;
+  border:1px solid #cfe0ec;max-width:92%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hero-note{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);margin:0;
-  padding:0 20px;text-align:center;color:#cfe3f2}
+  padding:0 20px;text-align:center;color:#1d3b57}
 body.portal main{max-width:1180px}
 body.portal header.page a{min-height:44px;display:inline-flex;align-items:center}
 """

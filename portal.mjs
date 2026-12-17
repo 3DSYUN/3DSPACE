@@ -3,20 +3,25 @@
 // 模式：一行 = 一个行业，一块 tile = 一个分类。拖动平移、滚轮/双指缩放、
 //       悬停抬起、点击进入该分类。没有 WebGL 时安静退出，由页面下方的分类列表兜底。
 //
-// ★ 换风格只改下面的 STYLE（外加 ui.SHEET 里的 .hero 几条规则），逻辑不用动。
 import * as THREE from "/portal/assets/ktx2/build/three.module.js";
 
+// ★ 换风格只改下面的 STYLE（外加 ui.SHEET 里的 .hero 几条规则），逻辑不用动。
+// 当前：明亮浅色的「白天博览会」——天空感背景、浅色地面、柔和投影、彩色体块、白底招牌。
 const STYLE = {
-  background: 0x0a1420,
-  fog: { color: 0x0a1420, near: 34, far: 108 },
-  ground: { color: 0x16283a, roughness: 0.45, metalness: 0.5 },
-  grid: { size: 160, divisions: 80, color: 0x1f4b6b, cell: 0x14324a, opacity: 0.5 },
-  tile: { width: 3.0, depth: 3.0, height: 2.1, gap: 1.5, rowGap: 4.2, hoverLift: 0.55 },
-  camera: { azimuth: 45, elevation: 35.264, distance: 44, zoom: 1.0, minZoom: 0.55, maxZoom: 2.2 },
-  label: { width: 512, height: 128, font: '600 60px "Noto Sans SC", system-ui, sans-serif',
-           text: "#ffffff", height3d: 1.55, panel: 0.62 },
-  lights: { ambient: 1.05, key: 1.15, perTile: 10, perTileRange: 12 },
-  motion: { hoverLerp: 0.16, idleLift: 0.05, idleSpeed: 0.8, rotate: 0.0 },
+  background: 0xe8eff6,
+  fog: { color: 0xe8eff6, near: 48, far: 132 },
+  ground: { color: 0xf7fafc, roughness: 0.82, metalness: 0.02 },
+  grid: { size: 200, divisions: 100, color: 0xc9d9e6, cell: 0xdde8f0, opacity: 0.95 },
+  tile: { width: 3.0, depth: 3.0, height: 2.1, gap: 1.5, rowGap: 4.2, hoverLift: 0.55,
+          lighten: 0.10, emissive: 0.05 },
+  camera: { azimuth: 45, elevation: 35.264, distance: 54, zoom: 1.0, minZoom: 0.55, maxZoom: 2.2 },
+  label: { width: 512, height: 132, font: '600 58px "Noto Sans SC", system-ui, sans-serif',
+           text: "#17324a", panel: "#ffffff", bar: 10, border: "rgba(23,60,90,0.16)",
+           height3d: 1.6, panelWidth: 0.62 },
+  tone: { mapping: "none", exposure: 1.0 },
+  lights: { ambient: 1.15, key: 1.5, shadow: true, shadowSize: 2048,
+            perTile: 0, perTileRange: 12 },
+  motion: { hoverLerp: 0.16, idleLift: 0.05, idleSpeed: 0.8 },
   pixelRatio: { mobile: 1.5, desktop: 2 },
 };
 
@@ -64,8 +69,13 @@ function start() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1,
                                   small ? STYLE.pixelRatio.mobile : STYLE.pixelRatio.desktop));
   if ("outputColorSpace" in renderer) renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  if (STYLE.tone.mapping === "aces") renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = STYLE.tone.exposure;
+  if (STYLE.lights.shadow) {
+    // 浅色场景靠阴影才有立体感；深色背景其实一直把这块遮住了。
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  }
   host.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
@@ -86,9 +96,18 @@ function start() {
   const world = new THREE.Group();
   scene.add(world);
 
-  scene.add(new THREE.HemisphereLight(0xbcd6ea, 0x0a1420, STYLE.lights.ambient));
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xdae6f0, STYLE.lights.ambient));
   const key = new THREE.DirectionalLight(0xffffff, STYLE.lights.key);
-  key.position.set(8, 16, 10);
+  key.position.set(16, 28, 13);
+  if (STYLE.lights.shadow) {
+    key.castShadow = true;
+    key.shadow.mapSize.set(STYLE.lights.shadowSize, STYLE.lights.shadowSize);
+    const box = key.shadow.camera;
+    box.left = -34; box.right = 34; box.top = 34; box.bottom = -34; box.near = 1; box.far = 120;
+    box.updateProjectionMatrix();
+    key.shadow.bias = -0.0006;
+    key.shadow.normalBias = 0.02;
+  }
   scene.add(key);
 
   const floor = new THREE.Mesh(
@@ -96,6 +115,7 @@ function start() {
     new THREE.MeshStandardMaterial({ color: STYLE.ground.color, roughness: STYLE.ground.roughness,
                                      metalness: STYLE.ground.metalness }));
   floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
   world.add(floor);
   const grid = new THREE.GridHelper(STYLE.grid.size, STYLE.grid.divisions,
                                     STYLE.grid.color, STYLE.grid.cell);
@@ -108,8 +128,13 @@ function start() {
     canvas.width = STYLE.label.width;
     canvas.height = STYLE.label.height;
     const ctx = canvas.getContext("2d");
-    ctx.fillStyle = color;
+    ctx.fillStyle = STYLE.label.panel;                       // 白底面板：浅色场景里最清楚
     ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = color;                                   // 顶部色条 = 分类主题色
+    ctx.fillRect(0, 0, canvas.width, STYLE.label.bar);
+    ctx.strokeStyle = STYLE.label.border;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, canvas.width - 4, canvas.height - 4);
     ctx.fillStyle = STYLE.label.text;
     ctx.font = STYLE.label.font;
     ctx.textAlign = "center";
@@ -118,7 +143,7 @@ function start() {
     while (shown.length > 1 && ctx.measureText(shown).width > canvas.width - 48) {
       shown = shown.slice(0, -1);
     }
-    ctx.fillText(shown, canvas.width / 2, canvas.height / 2 + 2);
+    ctx.fillText(shown, canvas.width / 2, canvas.height / 2 + STYLE.label.bar / 2 + 2);
     const texture = new THREE.CanvasTexture(canvas);
     if ("colorSpace" in texture) texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = 4;
@@ -137,27 +162,32 @@ function start() {
       const theme = new THREE.Color(valid ? item.theme : "#155679");
       const group = new THREE.Group();
 
+      const face = theme.clone().lerp(new THREE.Color(0xffffff), STYLE.tile.lighten);
       const body = new THREE.Mesh(
         new THREE.BoxGeometry(TW, TH, TD),
-        new THREE.MeshStandardMaterial({ color: theme, roughness: 0.34, metalness: 0.6,
-                                         emissive: theme.clone().multiplyScalar(0.24) }));
+        new THREE.MeshStandardMaterial({ color: face, roughness: 0.5, metalness: 0.15,
+                                         emissive: face.clone().multiplyScalar(STYLE.tile.emissive) }));
       body.position.y = TH / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
       group.add(body);
 
       const band = new THREE.Mesh(
         new THREE.BoxGeometry(TW * 1.02, TH * 0.09, TD * 1.02),
-        new THREE.MeshBasicMaterial({ color: theme.clone().lerp(new THREE.Color(0xffffff), 0.55) }));
+        new THREE.MeshBasicMaterial({ color: theme.clone().lerp(new THREE.Color(0xffffff), 0.72),
+                                      toneMapped: false }));
       band.position.y = TH * 0.2;
       group.add(band);
 
       const sign = new THREE.Mesh(
-        new THREE.PlaneGeometry(TW * STYLE.label.panel * 2.4, TD * STYLE.label.panel * 0.6),
-        new THREE.MeshBasicMaterial({ map: labelTexture(item.name, "#" + theme.getHexString()), transparent: false }));
+        new THREE.PlaneGeometry(TW * STYLE.label.panelWidth * 2.4, TD * STYLE.label.panelWidth * 0.6),
+        new THREE.MeshBasicMaterial({ map: labelTexture(item.name, "#" + theme.getHexString()),
+                                      toneMapped: false }));
       sign.position.set(0, STYLE.label.height3d, 0);
       sign.rotation.y = -Math.PI / 4;      // 与等距视角对齐，招牌正对镜头
       group.add(sign);
 
-      if (tiles.length < 8) {
+      if (STYLE.lights.perTile > 0 && tiles.length < 8) {
         const glow = new THREE.PointLight(theme, STYLE.lights.perTile, STYLE.lights.perTileRange, 2);
         glow.position.set(0, TH + 0.6, 0);
         group.add(glow);
