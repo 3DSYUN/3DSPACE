@@ -20,6 +20,7 @@ DEFAULT_CONFIG = ROOT / "config" / "showroom.ini"
 DEFAULTS = {
     "server": {
         "origin": "",          # 对外访问地址；留空 = 只在本机打开
+        "base_domain": "",     # 企业二级域名的根域（如 abc.com）；留空 = 关闭多域名
         "host": "127.0.0.1",   # 后端监听地址，反向代理时不要改
         "port": "8092",
         "data_dir": "",        # 留空 = 本机默认目录或 SHOWROOM_DATA_DIR
@@ -44,6 +45,7 @@ DEFAULTS = {
 # 环境变量覆盖项（服务器环境文件与 CI 都走这里）
 ENV = {
     ("server", "origin"): "SHOWROOM_ORIGIN",
+    ("server", "base_domain"): "SHOWROOM_BASE_DOMAIN",
     ("server", "host"): "SHOWROOM_HOST",
     ("server", "port"): "SHOWROOM_PORT",
     ("server", "data_dir"): "SHOWROOM_DATA_DIR",

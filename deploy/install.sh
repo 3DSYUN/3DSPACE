@@ -24,6 +24,7 @@ RESTORE=""
 PANEL_MODE=auto
 PIP_INDEX=""
 CONFIG_FILE=""
+BASE_DOMAIN=""
 
 usage() {
   cat <<'EOF'
@@ -36,6 +37,7 @@ usage() {
   --listen <端口>       没有面板时 Nginx 的对外端口，默认 80
   --pip-index <地址>    安装 Python 依赖用的镜像，例如 https://pypi.tuna.tsinghua.edu.cn/simple
   --config <文件>       可选。安装单一配置文件到 /etc/showroom/showroom.ini（域名/端口/品牌）
+  --base-domain <根域>  可选。开启企业二级域名，例如 abc.com（需 *.abc.com 解析与通配符证书）
   --app-dir <目录>      程序目录，默认 /opt/showroom
   --data-dir <目录>     数据目录，默认 /var/lib/showroom
   --backup-dir <目录>   备份目录，默认 /var/backups/showroom
@@ -50,6 +52,7 @@ while [ $# -gt 0 ]; do
     --restore) RESTORE="${2:-}"; shift 2 ;;
     --pip-index) PIP_INDEX="${2:-}"; shift 2 ;;
     --config) CONFIG_FILE="${2:-}"; shift 2 ;;
+    --base-domain) BASE_DOMAIN="${2:-}"; shift 2 ;;
     --app-dir) APP_DIR="${2:-}"; shift 2 ;;
     --data-dir) DATA_DIR="${2:-}"; shift 2 ;;
     --backup-dir) BACKUP_DIR="${2:-}"; shift 2 ;;
@@ -170,6 +173,10 @@ SHOWROOM_BACKUP_DIR=$BACKUP_DIR
 SHOWROOM_BACKUP_KEEP_DAYS=14
 $CONFIG_LINE
 EOF
+if [ -n "$BASE_DOMAIN" ]; then
+  echo "SHOWROOM_BASE_DOMAIN=$BASE_DOMAIN" >> "$ENV_FILE"
+  echo "已开启企业二级域名，根域：$BASE_DOMAIN（记得解析 *.${BASE_DOMAIN} 并申请通配符证书）"
+fi
 # 属主 root、属组 showroom：服务账号和备份任务都能读到配置，其他系统用户读不到。
 chown root:showroom "$ENV_FILE"
 chmod 640 "$ENV_FILE"

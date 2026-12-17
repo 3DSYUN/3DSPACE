@@ -23,6 +23,8 @@ from urllib.request import urlopen
 import scene
 import library
 import license
+import domains
+import hosts
 import plans
 import portal
 import releases
@@ -61,6 +63,8 @@ _SETTINGS = config()
 BRAND = settings.brand(_SETTINGS)
 LICENSE_PUBLIC_KEY = _SETTINGS["license"]["public_key"]
 LICENSE_FILE = _SETTINGS["license"]["file"]
+# 企业二级域名的根域；空字符串 = 关闭多域名（只有 origin 可用）。
+BASE_DOMAIN = hosts.base_domain(_SETTINGS["server"]["base_domain"])
 DATA_DIR = data_dir_default()
 DB = DATA_DIR / "workbench.sqlite3"
 HOST = _SETTINGS["server"]["host"] or "127.0.0.1"
@@ -102,6 +106,8 @@ def initialize():
         plans.migrate(db)
         license.migrate(db)
         portal.migrate(db)
+        domains.migrate(db)
+        domains.invalidate()
 
 class Notice(Exception):
     def __init__(self, status, message):
@@ -387,6 +393,91 @@ def portal_manage(db, user, path, data):
     releases.audit(db, None, user["login"], "门户配置", path)
 
 
+def manage_domains(db, user, path, data):
+    """企业管理员：二级域名（本平台根域下）与独立域名（付费客户绑定）。"""
+    if not user or user["role"] != "admin":
+        raise Notice(403, "仅企业管理员可管理门户域名。")
+    company = user["company"]
+    if path == "/company-slug":
+        if not BASE_DOMAIN:
+            raise Notice(400, "平台未开启企业二级域名（config [server] base_domain）。")
+        try:
+            slug = domains.set_slug(db, company, data.get("slug", ""), BASE_DOMAIN)
+        except domains.DomainError as exc:
+            raise Notice(exc.status, str(exc))
+        releases.audit(db, company, user["login"], "设置二级域名", slug or "（清除）")
+        return
+    if path == "/company-domain":
+        try:
+            domains.add_domain(db, company, data.get("domain", ""), BASE_DOMAIN)
+        except domains.DomainError as exc:
+            raise Notice(exc.status, str(exc))
+        releases.audit(db, company, user["login"], "添加独立域名", hosts.hostname(data.get("domain", "")))
+        return
+    name = hosts.hostname(data.get("domain", ""))
+    if path == "/company-domain-verify":
+        try:
+            domains.verify(db, company, name)
+        except domains.DomainError as exc:
+            raise Notice(exc.status, str(exc))
+        releases.audit(db, company, user["login"], "验证独立域名", name)
+        return
+    if path == "/company-domain-remove":
+        domains.remove_domain(db, company, name)
+        releases.audit(db, company, user["login"], "移除独立域名", name)
+        return
+    raise Notice(404, "页面不存在。")
+
+
+def domains_page(db, user):
+    """企业管理员看到的「门户域名」页：二级域名 + 独立域名与验证指引。"""
+    company = user["company"]
+    slug = domains.slug_of(db, company)
+    rows = domains.domains_of(db, company)
+    verified = sum(1 for r in rows if r["verified"])
+    body = ui.section("概览", ui.pills([
+        ("二级域名", slug or "未设置"),
+        ("独立域名", f"{verified} 已验证 / {len(rows)} 个"),
+    ]), cls="lead")
+    if BASE_DOMAIN:
+        address = f"https://{slug}.{BASE_DOMAIN}/" if slug else "（未设置）"
+        body += ui.details("企业二级域名", ui.hint(f"当前访问地址：{address}；形如 <简称>.{BASE_DOMAIN}")
+                           + form("company-slug",
+                                  ui.input_box("slug", "英文简称（2–32 位小写字母、数字或横线）", limit=32),
+                                  "保存简称")
+                           + ui.hint("留空保存即清除。保留名与已被占用的简称不能用。"))
+    else:
+        body += ui.section("企业二级域名",
+                           ui.hint("平台没有开启二级域名：需在 config 的 [server] base_domain 配置根域。"))
+    cards = []
+    for row in rows:
+        if row["verified"]:
+            cards.append(ui.card(f'<b>{escape(row["domain"])}</b> · 已验证'
+                                 + ui.actions(ui.btn("打开", f'https://{row["domain"]}/', ghost=True))
+                                 + form("company-domain-remove",
+                                        f'<input type="hidden" name="domain" value="{escape(row["domain"])}">',
+                                        "移除")))
+        else:
+            cards.append(ui.card(
+                f'<b>{escape(row["domain"])}</b> · 待验证'
+                + ui.hint(f'把下面这行令牌放到 https://{row["domain"]}{domains.VERIFY_PATH}'
+                          f'（域名要先解析到本服务器）')
+                + f'<p><code>{escape(row["token"])}</code></p>'
+                + form("company-domain-verify",
+                       f'<input type="hidden" name="domain" value="{escape(row["domain"])}">', "立即验证")
+                + form("company-domain-remove",
+                       f'<input type="hidden" name="domain" value="{escape(row["domain"])}">', "移除")))
+    body += ui.section("独立域名（付费客户专用）",
+                       ui.grid(cards, 2) if cards else ui.hint("还没有绑定独立域名。"))
+    body += ui.details("绑定一个新的独立域名",
+                       form("company-domain",
+                            ui.input_box("domain", "域名，例如 showroom.yourcompany.com", limit=253),
+                            "添加并取得验证令牌")
+                       + ui.hint("添加后需要在域名根放一个验证文件；验证通过之前不会生效。"))
+    body += ui.actions(ui.btn("返回工作台", "/", ghost=True))
+    return body
+
+
 def home(db, user):
     if not user:
         return section("登录展厅", form("login", input_box("login", "账号", limit=48)
@@ -516,6 +607,8 @@ def home(db, user):
     body += ui.advanced("更多（会员与账号运维）", [
         ui.details("企业会员", "<p>" + ("、".join(escape(r["login"]) for r in members) or "暂无普通会员") + "</p>"
                    + form("member", account_fields(), "添加普通会员")),
+        ui.details("门户域名", ui.hint("设置企业二级域名，或绑定自己的独立域名（付费客户）。")
+                   + ui.actions(ui.btn("管理门户域名", "/domain"))),
         operations_panel(db, user),
     ], hint="日常布展不需要用到这些。")
     return body
@@ -536,6 +629,14 @@ def create_record(db, user, action, data):
                 raise Notice(409, f'已达许可证的企业上限（{state["max_companies"]} 家）。')
         cid = db.execute("insert into companies(name) values(?)", (field(data, "name"),)).lastrowid
         add_user(db, field(data, "login", 48), data.get("password", ""), "admin", cid)
+        slug = (data.get("slug") or "").strip()
+        if slug:
+            if not BASE_DOMAIN:
+                raise Notice(400, "平台未开启企业二级域名（config [server] base_domain）。")
+            try:
+                domains.set_slug(db, cid, slug, BASE_DOMAIN)
+            except domains.DomainError as exc:
+                raise Notice(exc.status, str(exc))
         releases.audit(db,cid,user["login"],"开通企业",data["name"])
     elif action == "member":
         limits = plans.limits(db, user["company"])
@@ -733,8 +834,6 @@ class Handler(BaseHTTPRequestHandler):
     def handle_request(self, post):
         external = getattr(self.server, "external_origin", None)
         port = self.server.server_port
-        # A local run answers to both loopback spellings; a published server answers to its origin only.
-        allowed = {external.lower()} if external else {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
         host = self.headers.get("Host", "")
         sent = self.headers.get("Origin", "")
         # Browsers serialise an opaque origin as the word "null": they do that
@@ -744,9 +843,20 @@ class Handler(BaseHTTPRequestHandler):
         # is SameSite=Strict, so it cannot act for a visitor of another site;
         # a request that declares itself cross-site is refused all the same.
         opaque = sent.lower() == "null" and self.headers.get("Sec-Fetch-Site", "").lower() != "cross-site"
-        # Host and Origin hold a scheme/host pair, which is case-insensitive; proxies may not lowercase it.
-        if (not any(urlsplit(o).netloc.lower() == host.lower() for o in allowed)
-                or (post and sent.lower() not in allowed and not opaque)):
+        # Which of our names is this request aimed at? A published server answers to its
+        # canonical address, the bare/www base domain, tenant subdomains and verified
+        # custom domains; a local run answers to both loopback spellings, port included.
+        kind, value = (hosts.shape(host, external, BASE_DOMAIN) if external
+                       else hosts.shape_local(host, port))
+        tenant = None
+        if kind == "domain":
+            # 不是规范地址、也不在根域下：只有当它是某个已通过验证的独立域名时才放行。
+            with database() as lookup:
+                tenant = domains.company_by_domain(lookup, value)
+            kind = "tenant" if tenant else "reject"
+        # A form post must come from the very host it is aimed at (compared as sent, port included).
+        same_origin = hosts.same_origin(sent, host, external or "")
+        if kind == "reject" or (post and not opaque and not same_origin):
             # The operator needs to see what actually arrived; the visitor only gets a hint.
             self.log_error("Rejected request: Host=%s Origin=%s FetchSite=%s", host or "(none)",
                            sent or "(none)", self.headers.get("Sec-Fetch-Site", "") or "(none)")
@@ -756,6 +866,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise Notice(403, f"浏览器没有发送来源信息（Origin），通常是用 IE 内核或兼容模式浏览器打开造成的。"
                                   f"请改用 Chrome 或 Edge 打开 http://127.0.0.1:{port} 。")
             raise Notice(403, f"请求来源不正确，请从 http://127.0.0.1:{port} 或 http://localhost:{port} 打开。")
+        if kind == "unknown":
+            raise Notice(404, "这个地址还没有对应的企业：请检查二级域名拼写，或回到行业门户浏览。")
+        self.host_kind, self.host_value = kind, value
+        self.tenant = tenant
         if not post and self.path == "/health":
             return self.reply(200, BUILD_ID)
         if not post and self.path == "/favicon.ico":
@@ -781,6 +895,11 @@ class Handler(BaseHTTPRequestHandler):
             user = db.execute("""select u.* from sessions s join users u on u.id=s.user
                                  left join companies c on c.id=u.company where s.token=? and s.expires>?
                                  and u.enabled=1 and (u.company is null or c.enabled=1)""", (token, time.time())).fetchone()
+            if self.host_kind == "slug":
+                tenant = domains.company_by_slug(db, self.host_value)
+                if not tenant:
+                    raise Notice(404, "这个地址还没有对应的企业：请检查二级域名拼写，或回到行业门户浏览。")
+                self.tenant = tenant
             if self.path == "/portal" or self.path.startswith("/portal/"):
                 return portal.handle(self, db, user, post)
             if not post and self.path == "/portal-admin":
@@ -788,6 +907,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise Notice(403, "仅平台管理员可配置行业门户。")
                 return self.reply(200, ui.page_header("行业门户配置", form("logout", "", "退出"))
                                   + portal.admin_page(db))
+            if not post and self.path == "/domain":
+                if not user or user["role"] != "admin":
+                    raise Notice(403, "仅企业管理员可管理门户域名。")
+                return self.reply(200, ui.page_header("门户域名", form("logout", "", "退出"))
+                                  + domains_page(db, user))
             if self.path.startswith(("/scene/","/assets/")):
                 return scene.handle(self,db,studio.scene_actor(db,user,self.path),post)
             if not post and self.path.startswith("/media/"):
@@ -811,6 +935,12 @@ class Handler(BaseHTTPRequestHandler):
             if not post:
                 if self.path != "/":
                     raise Notice(404, "页面不存在。")
+                if self.tenant:
+                    # 企业自己的域名/子域名：打开的是它的专属门户。
+                    return self.reply(200, portal.tenant_page(db, self.tenant, user), body_class="portal")
+                if self.host_kind == "portal" and not user:
+                    # 裸域与 www：匿名访客看到行业门户。
+                    return self.reply(200, portal.entrance_page(db, user), body_class="portal")
                 titles = {"platform": BRAND["platform_name"], "admin": BRAND["workbench_name"],
                           "member": BRAND["hall_name"]}
                 title = titles[user["role"]] if user else BRAND["hall_name"]
@@ -855,6 +985,8 @@ class Handler(BaseHTTPRequestHandler):
                 administrate(db,user,self.path,data)
             elif self.path.startswith("/portal-"):
                 portal_manage(db,user,self.path,data)
+            elif self.path.startswith("/company-"):
+                manage_domains(db,user,self.path,data)
             else:
                 create_record(db,user,self.path[1:],data)
         self.reply(303, "", cookie)

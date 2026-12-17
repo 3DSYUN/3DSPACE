@@ -15,7 +15,9 @@ from urllib.parse import urlencode
 
 import workbench as w
 import maintenance
+import domains
 import ed25519
+import hosts
 import license
 import plans
 import portal
@@ -776,6 +778,219 @@ class PortalTest(PilotServer):
         self.assertNotIn("Acme", self.request("portal/c/robot", "")[1])
         # 门户资料字段上限
         self.request("portal-profile", root, {"company": "1", "summary": "x" * 601}, 400)
+
+
+class HostsTest(unittest.TestCase):
+    """Host 解析：一个部署多个域名时，请求到底属于谁。"""
+
+    def test_shape_on_a_published_server(self):
+        canonical, base = "https://3d.abc.com", "abc.com"
+        self.assertEqual(hosts.shape("3d.abc.com", canonical, base), ("platform", None))
+        self.assertEqual(hosts.shape("3D.ABC.COM:8443", canonical, base), ("platform", None))
+        self.assertEqual(hosts.shape("abc.com", canonical, base), ("portal", None))
+        self.assertEqual(hosts.shape("www.abc.com", canonical, base), ("portal", None))
+        self.assertEqual(hosts.shape("acme.abc.com", canonical, base), ("slug", "acme"))
+        self.assertEqual(hosts.shape("a.b.abc.com", canonical, base), ("unknown", None))
+        self.assertEqual(hosts.shape("portal.abc.com", canonical, base), ("unknown", None))
+        # 不在根域下的一律先当作「可能是独立域名」，由调用方查库确认
+        self.assertEqual(hosts.shape("evil.example.com", canonical, base), ("domain", "evil.example.com"))
+        self.assertEqual(hosts.shape("evil.example.com", canonical, ""), ("domain", "evil.example.com"))
+
+    def test_shape_without_a_base_domain(self):
+        canonical = "https://showroom.example.test"
+        self.assertEqual(hosts.shape("showroom.example.test", canonical, ""), ("platform", None))
+        self.assertEqual(hosts.shape("127.0.0.1:8092", canonical, ""), ("domain", "127.0.0.1"))
+        self.assertEqual(hosts.shape("", canonical, ""), ("reject", None))
+
+    def test_local_shape_keeps_the_port(self):
+        self.assertEqual(hosts.shape_local("127.0.0.1:8092", 8092), ("platform", None))
+        self.assertEqual(hosts.shape_local("localhost:8092", 8092), ("platform", None))
+        self.assertEqual(hosts.shape_local("localhost:8093", 8092), ("reject", None))
+        self.assertEqual(hosts.shape_local("acme.abc.com", 8092), ("reject", None))
+
+    def test_slug_and_domain_validation(self):
+        for good in ("acme", "acme-2", "a1", "Acme"):
+            self.assertTrue(hosts.valid_slug(good), good)
+        for bad in ("www", "portal", "assets", "a", "-acme", "acme-", "ac me", "ac_me", ""):
+            self.assertFalse(hosts.valid_slug(bad), bad)
+        self.assertTrue(hosts.valid_public_domain("showroom.acme.com"))
+        self.assertTrue(hosts.valid_public_domain("SHOWROOM.ACME.COM"))
+        for bad in ("localhost", "127.0.0.1", "internal", "a.b", "x" * 70 + ".com", "", "www"):
+            self.assertFalse(hosts.valid_public_domain(bad), bad)
+
+    def test_same_origin_compares_as_sent(self):
+        self.assertTrue(hosts.same_origin("https://acme.abc.com", "acme.abc.com", "https://3d.abc.com"))
+        self.assertTrue(hosts.same_origin("https://ACME.abc.com", "ACME.abc.com", "https://3d.abc.com"))
+        # 端口与协议不一致就拒绝——与单域名时代的严格程度一致
+        self.assertFalse(hosts.same_origin("http://acme.abc.com", "acme.abc.com", "https://3d.abc.com"))
+        self.assertFalse(hosts.same_origin("http://203.0.113.10:8092", "203.0.113.10", "http://203.0.113.10"))
+        self.assertFalse(hosts.same_origin("", "acme.abc.com", "https://3d.abc.com"))
+        self.assertFalse(hosts.same_origin("null", "acme.abc.com", "https://3d.abc.com"))
+        self.assertTrue(hosts.same_origin("http://localhost:8092", "localhost:8092", ""))
+
+
+class DomainsTest(unittest.TestCase):
+    """二级域名与独立域名：校验、唯一性、验证流程与 SSRF 防护。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=w.ROOT)
+        self.addCleanup(tmp.cleanup)
+        old = w.DB
+        w.DB = Path(tmp.name) / "domains.sqlite3"
+        self.addCleanup(setattr, w, "DB", old)
+        w.initialize()
+        self.addCleanup(domains.invalidate)
+        with w.database() as db:
+            db.execute("insert into companies(name,enabled) values('Acme',1)")
+            db.execute("insert into companies(name,enabled) values('Beta',1)")
+
+    def test_slug_is_validated_and_unique(self):
+        with w.database() as db:
+            self.assertEqual(domains.set_slug(db, 1, "ACME", "abc.com"), "acme")
+            self.assertEqual(domains.company_by_slug(db, "acme"), 1)
+            for bad in ("acme", "www", "a", "abc.com"):
+                with self.assertRaises(domains.DomainError, msg=bad):
+                    domains.set_slug(db, 2, bad, "abc.com")
+            self.assertEqual(domains.set_slug(db, 1, "", "abc.com"), "")
+            self.assertIsNone(domains.company_by_slug(db, "acme"))
+            # 停用的企业不解析
+            domains.set_slug(db, 2, "beta", "abc.com")
+            db.execute("update companies set enabled=0 where id=2")
+            self.assertIsNone(domains.company_by_slug(db, "beta"))
+
+    def test_custom_domain_lifecycle(self):
+        with w.database() as db:
+            token = domains.add_domain(db, 1, "Showroom.Acme.Test", "abc.com")
+            self.assertEqual(len(token), 32)
+            self.assertIsNone(domains.company_by_domain(db, "showroom.acme.test"))   # 还没有验证
+            with self.assertRaises(domains.DomainError):
+                domains.verify(db, 1, "showroom.acme.test", fetch=lambda d: "wrong", resolve=lambda d: True)
+            with self.assertRaises(domains.DomainError):
+                domains.verify(db, 1, "showroom.acme.test", fetch=lambda d: token, resolve=lambda d: False)
+            with self.assertRaises(domains.DomainError):
+                domains.verify(db, 2, "showroom.acme.test", fetch=lambda d: token, resolve=lambda d: True)
+            self.assertTrue(domains.verify(db, 1, "showroom.acme.test",
+                                           fetch=lambda d: token, resolve=lambda d: True))
+            self.assertEqual(domains.company_by_domain(db, "showroom.acme.test"), 1)
+            self.assertTrue(domains.verify(db, 1, "showroom.acme.test"))             # 已验证则直接通过
+            domains.remove_domain(db, 1, "showroom.acme.test")
+            self.assertIsNone(domains.company_by_domain(db, "showroom.acme.test"))
+
+    def test_custom_domain_rejects_unsafe_input(self):
+        with w.database() as db:
+            for bad in ("localhost", "127.0.0.1", "internal", "abc.com", "acme.abc.com",
+                        "x" * 70 + ".com"):
+                with self.assertRaises(domains.DomainError, msg=bad):
+                    domains.add_domain(db, 1, bad, "abc.com")
+            domains.add_domain(db, 1, "ok.example.com", "abc.com")
+            with self.assertRaises(domains.DomainError):
+                domains.add_domain(db, 1, "ok.example.com", "abc.com")
+
+    def test_private_addresses_are_never_fetched(self):
+        self.assertFalse(domains._resolvable_public("127.0.0.1"))
+        self.assertFalse(domains._resolvable_public("localhost"))
+        self.assertFalse(domains._resolvable_public("no-such-host.invalid"))
+
+
+class DomainTest(PilotServer):
+    """多域名的端到端行为：裸域/子域名/独立域名/规范地址各看到什么。"""
+
+    def setUp(self):
+        super().setUp()
+        self.base = mock.patch.object(w, "BASE_DOMAIN", "abc.com")
+        self.base.start()
+        self.addCleanup(self.base.stop)
+        self.addCleanup(domains.invalidate)
+        self.server.external_origin = "https://3d.abc.com"
+
+    def req(self, path, cookie="", data=None, status=200, host="3d.abc.com", **kwargs):
+        return self.request(path, cookie, data, status, origin=f"https://{host}",
+                            headers={"Host": host, **(kwargs.pop("headers", None) or {})}, **kwargs)
+
+    def seed(self):
+        with w.database() as db:
+            db.execute("insert into companies(name,enabled) values('Acme',1)")
+            domains.set_slug(db, 1, "acme")
+            db.execute("insert into templates(name,description,config) values('T','t','{}')")
+            db.execute("insert into halls(id,company,template,name,draft) values(9,1,1,'Acme Hall','{}')")
+            db.execute("insert into hall_state(hall,revision,live_revision,live_config) values(9,1,1,'{}')")
+            portal.set_hall_portal(db, 9, True)
+
+    def test_canonical_host_is_the_workbench(self):
+        self.seed()
+        _, page = self.req("")
+        self.assertIn("登录展厅", page)          # 规范地址上是工作台登录页
+        self.assertNotIn("portalData", page)     # 不是行业门户
+
+    def test_base_and_www_show_the_industry_portal(self):
+        self.seed()
+        self.assertIn("portalData", self.req("", host="abc.com")[1])
+        self.assertIn("portalData", self.req("", host="www.abc.com")[1])
+
+    def test_tenant_subdomain_shows_its_own_portal(self):
+        self.seed()
+        _, page = self.req("", host="acme.abc.com")
+        self.assertIn("Acme", page)
+        self.assertIn("/portal/hall/9", page)
+
+    def test_unknown_and_foreign_hosts(self):
+        self.seed()
+        self.req("", status=404, host="nope.abc.com")       # 根域下但没这家企业
+        self.req("", status=404, host="a.b.abc.com")        # 多级子域名
+        self.req("", status=403, host="evil.example.com")   # 完全不是我们的域名
+        self.req("", status=403, host="127.0.0.1")
+
+    def test_verified_custom_domain_resolves_the_tenant(self):
+        self.seed()
+        with w.database() as db:
+            token = domains.add_domain(db, 1, "showroom.acme.test", "abc.com")
+        self.req("", status=403, host="showroom.acme.test")           # 未验证 -> 不是我们的域名
+        with w.database() as db:
+            domains.verify(db, 1, "showroom.acme.test",
+                           fetch=lambda d: token, resolve=lambda d: True)
+        self.assertIn("Acme", self.req("", host="showroom.acme.test")[1])
+
+    def test_tenant_admin_changes_the_subdomain(self):
+        self.seed()
+        with w.database() as db:
+            w.add_user(db, "acme", self.password, "admin", 1)
+        root = self.req("login", data={"login": "acme", "password": self.password}, status=303)[0]
+        _, page = self.req("domain", root, host="acme.abc.com")
+        self.assertIn("门户域名", page)
+        self.assertIn("acme.abc.com", page)
+        self.req("company-slug", root, {"slug": "acme-cn"}, 303, host="acme.abc.com")
+        self.req("", host="acme-cn.abc.com")                 # 新地址生效
+        self.req("", status=404, host="acme.abc.com")         # 旧地址失效
+        self.req("company-slug", root, {"slug": "www"}, 400, host="acme-cn.abc.com")  # 保留名
+        self.req("domain", "", status=403, host="acme-cn.abc.com")                    # 需登录
+
+    def test_platform_sets_the_subdomain_when_opening_a_company(self):
+        root = self.req("login", data={"login": "platform", "password": self.password}, status=303)[0]
+        self.req("company", root, {"name": "Acme", "login": "acme", "password": self.password,
+                                   "slug": "acme"}, 303)
+        self.req("", host="acme.abc.com")
+        # 简称重复要整笔回滚：Beta 不能被建出来
+        self.req("company", root, {"name": "Beta", "login": "beta", "password": self.password,
+                                   "slug": "acme"}, 409)
+        with w.database() as db:
+            self.assertEqual(db.execute("select count(*) from companies where id>0").fetchone()[0], 1)
+
+    def test_custom_domain_flow_over_http(self):
+        self.seed()
+        with w.database() as db:
+            w.add_user(db, "acme", self.password, "admin", 1)
+        root = self.req("login", data={"login": "acme", "password": self.password}, status=303)[0]
+        self.req("company-domain", root, {"domain": "showroom.acme.test"}, 303, host="acme.abc.com")
+        _, page = self.req("domain", root, host="acme.abc.com")
+        self.assertIn("showroom.acme.test", page)
+        self.assertIn("待验证", page)
+        with w.database() as db:
+            self.assertIn("showroom.acme.test", {r["domain"] for r in domains.domains_of(db, 1)})
+        # 根域下的地址不能当独立域名
+        self.req("company-domain", root, {"domain": "acme.abc.com"}, 400, host="acme.abc.com")
+        self.req("company-domain-remove", root, {"domain": "showroom.acme.test"}, 303, host="acme.abc.com")
+        with w.database() as db:
+            self.assertEqual(domains.domains_of(db, 1), [])
 
 
 class CommercialTest(unittest.TestCase):

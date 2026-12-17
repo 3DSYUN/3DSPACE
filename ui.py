@@ -116,6 +116,8 @@ footer{
   font-size:14px;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;
 }
 small,.muted{color:var(--muted)}
+code{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#eef3f7;
+  padding:2px 6px;border-radius:6px;word-break:break-all}
 
 @media(max-width:560px){
   main{padding-top:14px;padding-bottom:40px}

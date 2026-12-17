@@ -15,6 +15,13 @@
 # 服务器示例：https://showroom.客户域名.com   或   http://203.0.113.10
 origin =
 
+# 【可选】企业二级域名的根域，例如 abc.com。填了它才会开启多域名：
+#   abc.com / www.abc.com  -> 行业门户
+#   <企业简称>.abc.com      -> 该企业的专属门户
+# 需要 DNS 里给 abc.com 与 *.abc.com 都加 A 记录，并准备通配符证书（*.abc.com）。
+# 留空 = 关闭多域名，只有上面的 origin 可用（与旧版行为一致）。
+base_domain =
+
 # 后端监听地址。由 Nginx / 宝塔反向代理时保持 127.0.0.1，不要对外暴露。
 host = 127.0.0.1
 

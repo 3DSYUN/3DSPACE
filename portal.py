@@ -11,10 +11,13 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 import scene
+import settings
 import ui
 
 ROOT = Path(__file__).resolve().parent
 escape = ui.escape
+# 工作台在规范地址上；二级域名打开时「进入工作台」要跳回那里，不能让用户原地打转。
+WORKBENCH = (settings.load()["server"]["origin"] or "").rstrip("/") or "/"
 
 SCHEMA = """
 create table if not exists industries(
@@ -403,8 +406,62 @@ def _company_cards(db, rows):
 
 
 def _nav(user):
-    """A signed-in visitor always gets a way back to the workbench."""
-    return ui.actions(ui.btn("进入工作台", "/", ghost=True)) if user else ""
+    """A signed-in visitor always gets a way back to the workbench (canonical host)."""
+    return ui.actions(ui.btn("进入工作台", WORKBENCH, ghost=True)) if user else ""
+
+
+def _company_view(db, row, prof, user=None, back="/portal"):
+    """Shared body for an enterprise page: the directory version and its own subdomain both use it."""
+    bits = []
+    if prof and prof["region"]:
+        bits.append("地区：" + region_label(db, prof["region"]))
+    if prof and prof["site"]:
+        bits.append("网址：" + prof["site"])
+    if prof and prof["phone"]:
+        bits.append("电话：" + prof["phone"])
+    names = [r[0] for r in db.execute("""select s.name from company_scenarios cs join scenarios s on s.id=cs.scenario
+                                         where cs.company=? order by s.sort,s.name""", (row["id"],))]
+    cat = None
+    if prof and prof["category"]:
+        cat = db.execute("select name,slug from categories where id=?", (prof["category"],)).fetchone()
+    halls = published_halls(db, row["id"])
+    summary = (f'<p>{escape(prof["summary"])}</p>' if prof and prof["summary"]
+               else ui.hint("这家企业还没有填写简介。"))
+    body = (ui.page_header(row["name"], _nav(user))
+            + ui.section("关于我们", summary
+                         + (f'<p class="muted">{" · ".join(escape(b) for b in bits)}</p>' if bits else "")
+                         + ('<p class="pills">' + "".join(ui.pill(n) for n in names) + "</p>" if names else "")
+                         + (ui.actions(ui.btn(f'所在分类：{cat["name"]}', f'/portal/c/{cat["slug"]}',
+                                              ghost=True)) if cat else ""),
+                         cls="lead")
+            + ui.section("展厅",
+                         ui.grid([ui.card(f'<b>{escape(h["name"])}</b>'
+                                          + ui.actions(ui.btn("进入 3D 展厅", f'/portal/hall/{h["id"]}')))
+                                  for h in halls], 3) if halls
+                         else ui.hint("这家企业暂未公开展厅。")))
+    if back != "/portal":
+        body += ui.actions(ui.btn("浏览行业门户", "/portal", ghost=True))
+    return body
+
+
+def company_page(db, company, user=None):
+    row = db.execute("select id,name,enabled from companies where id=?", (company,)).fetchone()
+    prof = profile(db, company)
+    if not row or not prof or not prof["portal"] or not row["enabled"]:
+        raise PortalError(404, "企业未公开或不存在。")
+    return _company_view(db, row, prof, user, back=f'/portal/c/{prof["category"] or ""}')
+
+
+def tenant_page(db, company, user=None):
+    """企业专属门户：二级域名（acme.abc.com）或已验证的独立域名打开时看到的就是这一页。
+
+    与目录里的企业页不同：这里**不要求**企业先「发布到门户」——客户用自己的域名访问，
+    看到自家的门面是应该的；只有公开展厅仍然遵守各自的发布开关。
+    """
+    row = db.execute("select id,name,enabled from companies where id=?", (company,)).fetchone()
+    if not row or not row["enabled"]:
+        raise PortalError(404, "企业不存在或已停用。")
+    return _company_view(db, row, profile(db, company), user)
 
 
 def entrance_page(db, user=None):
@@ -440,37 +497,6 @@ def category_page(db, slug, query, user=None):
             + ui.section(f"共 {len(rows)} 家企业",
                          ui.grid(_company_cards(db, rows), 3) if rows
                          else ui.hint("没有匹配的企业。试试放宽筛选条件。"))
-            + ui.actions(ui.btn("返回门户", "/portal", ghost=True)))
-    return body
-
-
-def company_page(db, company, user=None):
-    row = db.execute("select id,name,enabled from companies where id=?", (company,)).fetchone()
-    prof = profile(db, company)
-    if not row or not prof or not prof["portal"] or not row["enabled"]:
-        raise PortalError(404, "企业未公开或不存在。")
-    bits = []
-    if prof["region"]:
-        bits.append("地区：" + region_label(db, prof["region"]))
-    if prof["site"]:
-        bits.append("网址：" + prof["site"])
-    if prof["phone"]:
-        bits.append("电话：" + prof["phone"])
-    names = [r[0] for r in db.execute("""select s.name from company_scenarios cs join scenarios s on s.id=cs.scenario
-                                         where cs.company=? order by s.sort,s.name""", (company,))]
-    cat = db.execute("select name,slug from categories where id=?", (prof["category"],)).fetchone() if prof["category"] else None
-    halls = published_halls(db, company)
-    body = (ui.page_header(row["name"], _nav(user))
-            + ui.section("企业简介", (f'<p>{escape(prof["summary"])}</p>' if prof["summary"] else ui.hint("暂无简介。"))
-                         + (f'<p class="muted">{" · ".join(escape(b) for b in bits)}</p>' if bits else "")
-                         + ('<p class="pills">' + "".join(ui.pill(n) for n in names) + "</p>" if names else "")
-                         + (ui.actions(ui.btn("返回分类", f'/portal/c/{cat["slug"]}', ghost=True)) if cat else ""),
-                         cls="lead")
-            + ui.section("企业展厅",
-                         ui.grid([ui.card(f'<b>{escape(h["name"])}</b>'
-                                          + ui.actions(ui.btn("进入 3D 展厅", f'/portal/hall/{h["id"]}')))
-                                  for h in halls], 3) if halls
-                         else ui.hint("该企业暂未公开展厅。"))
             + ui.actions(ui.btn("返回门户", "/portal", ghost=True)))
     return body
 
