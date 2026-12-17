@@ -11,6 +11,7 @@
 约定：所有输出都经过 ``escape``，任何进入页面的用户数据都必须先转义。
 """
 import html
+import json
 
 
 def escape(value):
@@ -234,8 +235,27 @@ def hint(text):
 # --------------------------------------------------------------------------
 # 文档
 # --------------------------------------------------------------------------
-def document(body, *, title, theme_color, product_name, footer="", scripts=("/app.js",),
-             body_class=""):
+def document(body, *, title="", theme_color="#155679", product_name="企业展厅", footer="",
+             scripts=("/app.js",), body_class="", description="", canonical="", jsonld=(), robots=""):
+    """Full HTML document. SEO fields are optional; every page gets Open Graph defaults."""
+    title = title or product_name
+    meta = [f"<title>{escape(title)}</title>"]
+    if robots:
+        meta.append(f'<meta name="robots" content="{escape(robots)}">')
+    if description:
+        meta.append(f'<meta name="description" content="{escape(description)}">')
+    if canonical:
+        meta.append(f'<link rel="canonical" href="{escape(canonical)}">')
+    meta.append(f'<meta property="og:title" content="{escape(title)}">')
+    meta.append('<meta property="og:type" content="website">')
+    meta.append(f'<meta property="og:site_name" content="{escape(product_name)}">')
+    if description:
+        meta.append(f'<meta property="og:description" content="{escape(description)}">')
+    if canonical:
+        meta.append(f'<meta property="og:url" content="{escape(canonical)}">')
+    for block in jsonld:
+        payload = json.dumps(block, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+        meta.append('<script type="application/ld+json">' + payload + "</script>")
     head = (
         '<!doctype html><html lang="zh-CN">'
         '<meta charset="utf-8">'
@@ -244,8 +264,8 @@ def document(body, *, title, theme_color, product_name, footer="", scripts=("/ap
         f'<meta name="theme-color" content="{escape(theme_color)}">'
         '<meta name="apple-mobile-web-app-capable" content="yes">'
         f'<meta name="apple-mobile-web-app-title" content="{escape(product_name)}">'
-        f"<title>{escape(product_name)}</title>"
-        '<link rel="manifest" href="/manifest.webmanifest">'
+        + "".join(meta)
+        + '<link rel="manifest" href="/manifest.webmanifest">'
         '<link rel="apple-touch-icon" href="/icon-192.png">'
         '<link rel="stylesheet" href="/app.css">'
     )

@@ -19,8 +19,10 @@ import domains
 import ed25519
 import hosts
 import license
+import metrics
 import plans
 import portal
+import seo
 import subprocess
 import sqlite3
 from contextlib import closing
@@ -639,11 +641,10 @@ class PortalModelTest(unittest.TestCase):
         self.assertIsNone(portal.public_asset_path("/portal/assets/ktx2/build/three-bridge.js"))
 
 
-class PortalTest(PilotServer):
-    """行业门户：匿名可读、展厅需登录、资源白名单、后台配置。"""
+class PortalSeedMixin:
+    """One published company with one portal-published hall, plus a member account."""
 
     def seed_portal(self):
-        """One published company with one portal-published hall, plus a member account."""
         with w.database() as db:
             portal.save_industry(db, "智能装备", 0)
             portal.save_category(db, 1, "工业机器人", "robot", "#155679", 0)
@@ -659,7 +660,12 @@ class PortalTest(PilotServer):
             db.execute("insert into halls(id,company,template,name,draft) values(10,1,1,'Private Hall','{}')")
             db.execute("insert into hall_state(hall,revision,live_revision,live_config) values(10,1,1,'{}')")
             w.add_user(db, "acme", self.password, "member", 1)
+            w.add_user(db, "boss", self.password, "admin", 1)
         return 9
+
+
+class PortalTest(PortalSeedMixin, PilotServer):
+    """行业门户：匿名可读、展厅匿名可进、资源白名单、后台配置。"""
 
     def test_entrance_is_anonymous_and_carries_the_3d_payload(self):
         self.seed_portal()
@@ -991,6 +997,175 @@ class DomainTest(PilotServer):
         self.req("company-domain-remove", root, {"domain": "showroom.acme.test"}, 303, host="acme.abc.com")
         with w.database() as db:
             self.assertEqual(domains.domains_of(db, 1), [])
+
+
+class SeoTest(PortalSeedMixin, PilotServer):
+    """SEO：标题与描述、canonical、结构化数据、robots.txt、sitemap.xml。"""
+
+    def test_portal_pages_have_titles_descriptions_and_jsonld(self):
+        self.seed_portal()
+        _, home = self.request("portal", "")
+        self.assertIn("<title>", home)
+        self.assertIn('name="description"', home)
+        self.assertIn('rel="canonical"', home)
+        self.assertIn("application/ld+json", home)
+        self.assertIn('"@type":"WebSite"', home)
+        _, category = self.request("portal/c/robot", "")
+        self.assertIn('"@type":"CollectionPage"', category)
+        self.assertIn("/portal/company/1", category)
+        _, company = self.request("portal/company/1", "")
+        self.assertIn('"@type":"Organization"', company)
+        self.assertIn('"telephone":"0755"', company)
+        self.assertIn('"@type":"ItemList"', company)
+        self.assertNotIn("application/ld+json", self.request("portal/company/2", status=404)[1])
+
+    def test_search_results_and_workbench_are_noindex(self):
+        self.seed_portal()
+        self.assertIn('content="noindex,follow"', self.request("portal/c/robot?q=x", "")[1])
+        self.assertNotIn("noindex", self.request("portal/c/robot", "")[1])
+        self.assertIn("noindex,nofollow", self.request("")[1])          # 工作台登录页
+        root = self.login("platform")
+        self.assertIn("noindex,nofollow", self.request("portal-admin", root)[1])
+        self.assertIn("noindex,nofollow", self.request("domain", self.login("boss"))[1])
+
+    def test_robots_txt_by_host(self):
+        self.seed_portal()
+        _, platform = self.request("robots.txt")
+        self.assertIn("Disallow: /", platform)
+        self.assertNotIn("Allow: /", platform)
+        with mock.patch.object(w, "BASE_DOMAIN", "abc.com"):
+            self.server.external_origin = "https://3d.abc.com"
+            _, portal = self.request("robots.txt", "", headers={"Host": "abc.com"})
+        self.assertIn("Allow: /", portal)
+        self.assertIn("Disallow: /portal-admin", portal)
+        self.assertIn("Disallow: /media/", portal)
+
+    def test_sitemap_lists_every_public_page(self):
+        self.seed_portal()
+        _, xml = self.request("sitemap.xml", "")
+        self.assertIn("<urlset", xml)
+        self.assertIn("/portal</loc>", xml)
+        self.assertIn("/portal/c/robot</loc>", xml)
+        self.assertIn("/portal/company/1</loc>", xml)
+        self.assertIn("/portal/hall/9</loc>", xml)
+        self.assertNotIn("/portal/hall/10</loc>", xml)      # 未发布到门户
+        self.assertNotIn("/portal/company/2</loc>", xml)    # 未公开企业
+
+    def test_sitemap_uses_the_portal_base_domain(self):
+        self.seed_portal()
+        with mock.patch.object(w, "BASE_DOMAIN", "abc.com"):
+            self.server.external_origin = "https://3d.abc.com"
+            headers = {"Host": "abc.com"}
+            _, xml = self.request("sitemap.xml", "", headers=headers)
+            _, robots = self.request("robots.txt", "", headers=headers)
+        self.assertIn("https://abc.com/portal</loc>", xml)
+        self.assertIn("Sitemap: https://abc.com/sitemap.xml", robots)
+
+
+class MetricsModelTest(unittest.TestCase):
+    """访问统计的聚合、爬虫过滤与清理。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=w.ROOT)
+        self.addCleanup(tmp.cleanup)
+        old = w.DB
+        w.DB = Path(tmp.name) / "metrics.sqlite3"
+        self.addCleanup(setattr, w, "DB", old)
+        w.initialize()
+
+    def test_records_aggregate_per_day(self):
+        with w.database() as db:
+            for _ in range(3):
+                metrics.record(db, "portal")
+            metrics.record(db, "company", 7)
+            metrics.record(db, "hall", 9)
+            self.assertEqual(metrics.totals(db, 30),
+                             {"portal": 3, "category": 0, "company": 1, "hall": 1})
+            self.assertEqual(metrics.top(db, "hall")[0]["target"], "9")
+            with self.assertRaises(ValueError):
+                metrics.record(db, "bogus")
+
+    def test_bot_filter(self):
+        self.assertTrue(metrics.is_bot("Mozilla/5.0 (compatible; Googlebot/2.1)"))
+        self.assertTrue(metrics.is_bot("curl/8.0"))
+        self.assertFalse(metrics.is_bot("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0)"))
+        self.assertFalse(metrics.is_bot(""))
+
+    def test_series_fills_missing_days(self):
+        with w.database() as db:
+            metrics.record(db, "portal")
+            days, counts = metrics.series(db, 5, "portal")
+            self.assertEqual(len(days), 5)
+            self.assertEqual(sum(counts), 1)
+            self.assertEqual(counts[-1], 1)
+
+    def test_prune_drops_old_rows(self):
+        with w.database() as db:
+            metrics.record(db, "portal", day="2000-01-01")
+            metrics.record(db, "portal")
+            metrics.prune(db)
+            self.assertEqual(metrics.totals(db, 30)["portal"], 1)
+
+    def test_company_totals_and_series(self):
+        with w.database() as db:
+            db.execute("insert into companies(name,enabled) values('Acme',1)")
+            db.execute("insert into templates(name,description,config) values('T','t','{}')")
+            db.execute("insert into halls(id,company,template,name,draft) values(9,1,1,'H','{}')")
+            metrics.record(db, "company", 1)
+            metrics.record(db, "hall", 9)
+            metrics.record(db, "hall", 9)
+            data = metrics.for_company(db, 1, 30)
+            self.assertEqual((data["total"], data["company"], data["halls"][9]), (3, 1, 2))
+            days, counts = metrics.for_company_series(db, 1, 3)
+            self.assertEqual((len(days), sum(counts)), (3, 3))
+
+
+class MetricsTest(PortalSeedMixin, PilotServer):
+    """流量看板：计数、爬虫不过数、企业与平台各看各的。"""
+
+    def test_public_views_are_counted_but_crawlers_are_not(self):
+        self.seed_portal()
+        self.request("portal", "")
+        self.request("portal", "")
+        self.request("portal", "", headers={"User-Agent": "Googlebot/2.1"})
+        self.request("portal/c/robot", "")
+        self.request("portal/company/1", "")
+        self.request("portal/hall/9", "")
+        with w.database() as db:
+            totals = metrics.totals(db, 30)
+            self.assertEqual(totals["portal"], 2)          # 爬虫那一次不算
+            self.assertEqual(totals["category"], 1)
+            self.assertEqual(totals["company"], 1)
+            self.assertEqual(totals["hall"], 1)
+            data = metrics.for_company(db, 1, 30)
+            self.assertEqual((data["company"], data["halls"][9]), (1, 1))
+
+    def test_tenant_sees_only_its_own_numbers(self):
+        self.seed_portal()
+        with w.database() as db:
+            db.execute("insert into companies(name,enabled) values('Other',1)")
+            metrics.record(db, "company", 2)
+            metrics.record(db, "company", 1)
+        self.request("stats", "", status=403)               # 匿名
+        self.request("stats", self.login("acme"), status=403)   # 会员也不行
+        _, page = self.request("stats", self.login("boss"))
+        self.assertIn("门户流量", page)
+        self.assertIn("Acme Hall", page)                     # 自己的展厅列表
+        self.assertNotIn("Other", page)
+
+    def test_platform_dashboard_shows_the_portal_totals(self):
+        self.seed_portal()
+        with w.database() as db:
+            for _ in range(4):
+                metrics.record(db, "portal")
+            metrics.record(db, "category", "robot")
+            metrics.record(db, "hall", 9)
+        root = self.login("platform")
+        _, page = self.request("portal-admin", root)
+        self.assertIn("访问统计（门户）", page)
+        self.assertIn("4", page)                             # 门户首页次数
+        self.assertIn("工业机器人", page)                     # 分类按名称显示
+        self.assertIn("Acme Hall", page)
 
 
 class CommercialTest(unittest.TestCase):

@@ -25,6 +25,7 @@ import library
 import license
 import domains
 import hosts
+import metrics
 import plans
 import portal
 import releases
@@ -108,6 +109,7 @@ def initialize():
         portal.migrate(db)
         domains.migrate(db)
         domains.invalidate()
+        metrics.migrate(db)
 
 class Notice(Exception):
     def __init__(self, status, message):
@@ -478,6 +480,57 @@ def domains_page(db, user):
     return body
 
 
+def stats_page(db, user):
+    """企业管理员：自己企业在门户上的流量。"""
+    company = user["company"]
+    data = metrics.for_company(db, company, 30)
+    week = metrics.for_company(db, company, 7)
+    names = {r["id"]: r["name"] for r in db.execute("select id,name from halls where company=?", (company,))}
+    body = ui.section("概览", ui.pills([
+        ("30 天总浏览", str(data["total"])),
+        ("企业主页", f'{data["company"]}（7 天 {week["company"]}）'),
+        ("展厅合计", f'{sum(data["halls"].values())}（7 天 {sum(week["halls"].values())}）'),
+    ]), cls="lead")
+    if data["hall_ids"]:
+        body += ui.section("各展厅浏览", "".join(
+            f'<p>{escape(names.get(hid, str(hid)))} · {data["halls"].get(hid, 0)} 次</p>'
+            for hid in data["hall_ids"]))
+    else:
+        body += ui.section("各展厅浏览", ui.hint("还没有展厅。"))
+    days, counts = metrics.for_company_series(db, company, 14)
+    detail = "".join(f'<p>{day} · {count} 次</p>' for day, count in zip(days, counts) if count)
+    body += ui.details("最近 14 天明细", detail or ui.hint("最近 14 天没有访问。"))
+    body += ui.hint("只统计门户页面的公开访问（爬虫已过滤），不含登录后的工作台操作，也不记录 IP 与浏览器信息。")
+    body += ui.actions(ui.btn("返回工作台", "/", ghost=True))
+    return body
+
+
+def stats_section(db):
+    """平台：门户整体流量看板（放在行业门户配置页里）。"""
+    totals = metrics.totals(db, 30)
+    week = metrics.totals(db, 7)
+    pills = ui.pills([(metrics.LABELS[kind], f'{week[kind]} / {totals[kind]}（7 天 / 30 天）')
+                      for kind in metrics.KINDS])
+
+    def label(kind, target):
+        if kind == "category":
+            row = db.execute("select name from categories where slug=?", (target,)).fetchone()
+            return row[0] if row else target
+        table = "companies" if kind == "company" else "halls"
+        row = db.execute(f"select name from {table} where id=?", (target,)).fetchone()
+        return row[0] if row else target
+
+    blocks = []
+    for kind in ("category", "company", "hall"):
+        rows = metrics.top(db, kind, 30, 10)
+        if rows:
+            blocks.append(ui.details(f'{metrics.LABELS[kind]} · 前 10', "".join(
+                f'<p>{escape(label(kind, r["target"]))} · {r["hits"]} 次</p>' for r in rows)))
+    return ui.section("访问统计（门户）",
+                      pills + ("".join(blocks) or ui.hint("最近 30 天还没有门户访问。"))
+                      + ui.hint("只统计公开门户页面，爬虫已过滤；数据保留 400 天，不记录 IP 与浏览器信息。"))
+
+
 def home(db, user):
     if not user:
         return section("登录展厅", form("login", input_box("login", "账号", limit=48)
@@ -607,8 +660,8 @@ def home(db, user):
     body += ui.advanced("更多（会员与账号运维）", [
         ui.details("企业会员", "<p>" + ("、".join(escape(r["login"]) for r in members) or "暂无普通会员") + "</p>"
                    + form("member", account_fields(), "添加普通会员")),
-        ui.details("门户域名", ui.hint("设置企业二级域名，或绑定自己的独立域名（付费客户）。")
-                   + ui.actions(ui.btn("管理门户域名", "/domain"))),
+        ui.details("门户域名与流量", ui.hint("设置企业二级域名、绑定自己的独立域名，并查看门户访问量。")
+                   + ui.actions(ui.btn("管理门户域名", "/domain"), ui.btn("查看门户流量", "/stats", ghost=True))),
         operations_panel(db, user),
     ], hint="日常布展不需要用到这些。")
     return body
@@ -801,14 +854,19 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
-    def reply(self, status, body, cookie=None, body_class=""):
+    def reply(self, status, body, cookie=None, body_class="", seo=None):
+        seo = seo or {}
         footer = ""
         if BRAND["footer"] or BRAND["powered_by"]:
             footer = ("<footer><span>" + escape(BRAND["footer"]) + "</span><span>"
                       + escape(BRAND["powered_by"]) + "</span></footer>")
-        page = ui.document(body, title=BRAND["product_name"], theme_color=BRAND["theme_color"],
-                           product_name=BRAND["product_name"], footer=footer,
-                           body_class=body_class).encode()
+        page = ui.document(body, title=seo.get("title") or BRAND["product_name"],
+                           theme_color=BRAND["theme_color"], product_name=BRAND["product_name"],
+                           footer=footer, body_class=body_class,
+                           description=seo.get("description", ""),
+                           canonical=seo.get("canonical", ""),
+                           jsonld=seo.get("jsonld", ()),
+                           robots=seo.get("robots", "")).encode()
         self.send_response(status)
         external = (getattr(self.server, "external_origin", None) or "").lower()
         if cookie:
@@ -901,17 +959,33 @@ class Handler(BaseHTTPRequestHandler):
                     raise Notice(404, "这个地址还没有对应的企业：请检查二级域名拼写，或回到行业门户浏览。")
                 self.tenant = tenant
             if self.path == "/portal" or self.path.startswith("/portal/"):
-                return portal.handle(self, db, user, post)
+                return portal.handle(self, db, user, post, BASE_DOMAIN)
             if not post and self.path == "/portal-admin":
                 if not user or user["role"] != "platform":
                     raise Notice(403, "仅平台管理员可配置行业门户。")
                 return self.reply(200, ui.page_header("行业门户配置", form("logout", "", "退出"))
-                                  + portal.admin_page(db))
+                                  + portal.admin_page(db) + stats_section(db),
+                                  seo={"robots": "noindex,nofollow"})
+            if not post and self.path == "/robots.txt":
+                return scene.send(self, portal.robots_text(
+                    db, self.host_kind, getattr(self.server, "external_origin", None) or "", BASE_DOMAIN
+                ).encode(), "text/plain; charset=utf-8", cache="public, max-age=3600")
+            if not post and self.path == "/sitemap.xml":
+                return scene.send(self, portal.sitemap(
+                    db, getattr(self.server, "external_origin", None) or "", BASE_DOMAIN
+                ), "application/xml; charset=utf-8", cache="public, max-age=3600")
+            if not post and self.path == "/stats":
+                if not user or user["role"] != "admin":
+                    raise Notice(403, "仅企业管理员可查看门户流量。")
+                return self.reply(200, ui.page_header("门户流量", form("logout", "", "退出"))
+                                  + stats_page(db, user),
+                                  seo={"robots": "noindex,nofollow"})
             if not post and self.path == "/domain":
                 if not user or user["role"] != "admin":
                     raise Notice(403, "仅企业管理员可管理门户域名。")
                 return self.reply(200, ui.page_header("门户域名", form("logout", "", "退出"))
-                                  + domains_page(db, user))
+                                  + domains_page(db, user),
+                                  seo={"robots": "noindex,nofollow"})
             if self.path.startswith(("/scene/","/assets/")):
                 return scene.handle(self,db,studio.scene_actor(db,user,self.path),post)
             if not post and self.path.startswith("/media/"):
@@ -937,15 +1011,20 @@ class Handler(BaseHTTPRequestHandler):
                     raise Notice(404, "页面不存在。")
                 if self.tenant:
                     # 企业自己的域名/子域名：打开的是它的专属门户。
-                    return self.reply(200, portal.tenant_page(db, self.tenant, user), body_class="portal")
+                    body, page_seo = portal.tenant_page_for(self, db, self.tenant, user)
+                    return self.reply(200, body, body_class="portal", seo=page_seo)
                 if self.host_kind == "portal" and not user:
                     # 裸域与 www：匿名访客看到行业门户。
-                    return self.reply(200, portal.entrance_page(db, user), body_class="portal")
+                    body, page_seo = portal.entrance_page(db, user)
+                    metrics.record_view(self, db, "portal")
+                    return self.reply(200, body, body_class="portal", seo=page_seo)
                 titles = {"platform": BRAND["platform_name"], "admin": BRAND["workbench_name"],
                           "member": BRAND["hall_name"]}
                 title = titles[user["role"]] if user else BRAND["hall_name"]
                 return self.reply(200, ui.page_header(title, form("logout", "", "退出") if user else "",
-                                                     brand_logo()) + home(db, user))
+                                                     brand_logo()) + home(db, user),
+                                  seo={"title": f"{title} · {BRAND['product_name']}",
+                                       "robots": "noindex,nofollow"})
             if self.headers.get_content_type() != "application/x-www-form-urlencoded":
                 raise Notice(415, "表单格式不正确。")
             size = self.headers.get("Content-Length", "")

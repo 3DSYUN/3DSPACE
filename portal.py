@@ -8,16 +8,59 @@
 import json
 import re
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
+import hosts
+import metrics
 import scene
+import seo
 import settings
 import ui
 
 ROOT = Path(__file__).resolve().parent
 escape = ui.escape
+BRAND = settings.brand(settings.load())
 # 工作台在规范地址上；二级域名打开时「进入工作台」要跳回那里，不能让用户原地打转。
 WORKBENCH = (settings.load()["server"]["origin"] or "").rstrip("/") or "/"
+
+
+def context(origin="", root=""):
+    """本次请求的门户上下文 -> (基地址, 根域)。
+
+    两者都由调用方从**正在运行的服务**传入（规范地址 + `BASE_DOMAIN`），
+    而不是重新读一遍配置——这样 sitemap 与 canonical 用的就是这台机器实际对外服务的地址。
+    """
+    values = settings.load()
+    root = hosts.base_domain(root or values["server"]["base_domain"])
+    origin = (origin or values["server"]["origin"] or "").rstrip("/")
+    if not origin:
+        return "", root
+    return (f"{urlsplit(origin).scheme}://{root}" if root else origin), root
+
+
+def public_base(origin="", root=""):
+    return context(origin, root)[0]
+
+
+def absolute(path, base=""):
+    base = base or context()[0]
+    return base + path if base else path
+
+
+def company_canonical(db, company, base="", root=""):
+    """企业页面的规范地址：有自己的域名就用它（自定义域名优先，其次二级域名），否则用门户里的企业页。
+
+    同一家企业可能同时能从门户地址和自有域名访问，canonical 必须唯一，否则搜索引擎会判重复内容。
+    """
+    root = hosts.base_domain(root or settings.load()["server"]["base_domain"])
+    row = db.execute("""select domain from company_domains where company=? and verified=1
+                        order by domain limit 1""", (company,)).fetchone()
+    if row:
+        return f"https://{row['domain']}/"
+    slug = db.execute("select slug from companies where id=?", (company,)).fetchone()
+    if root and slug and slug[0]:
+        return f"https://{slug[0]}.{root}/"
+    return absolute(f"/portal/company/{company}", base)
 
 SCHEMA = """
 create table if not exists industries(
@@ -410,7 +453,7 @@ def _nav(user):
     return ui.actions(ui.btn("进入工作台", WORKBENCH, ghost=True)) if user else ""
 
 
-def _company_view(db, row, prof, user=None, back="/portal"):
+def _company_view(db, row, prof, user=None, back="/portal", base="", root=""):
     """Shared body for an enterprise page: the directory version and its own subdomain both use it."""
     bits = []
     if prof and prof["region"]:
@@ -441,18 +484,33 @@ def _company_view(db, row, prof, user=None, back="/portal"):
                          else ui.hint("这家企业暂未公开展厅。")))
     if back != "/portal":
         body += ui.actions(ui.btn("浏览行业门户", "/portal", ghost=True))
-    return body
+    # 结构化数据：企业本体 + 展厅清单，让搜索引擎把企业当实体收录
+    region_names = region_label(db, prof["region"]).split(" / ") if prof and prof["region"] else []
+    url = company_canonical(db, row["id"], base, root)
+    description = (prof["summary"] if prof and prof["summary"]
+                   else f'{row["name"]} 的线上展厅与企业介绍。')
+    blocks = [seo.organization(row["name"], url, description=description,
+                              phone=(prof["phone"] if prof else ""),
+                              site=(prof["site"] if prof else ""),
+                              region=region_names)]
+    if halls:
+        blocks.append(seo.item_list([(h["name"], absolute(f'/portal/hall/{h["id"]}', base))
+                                     for h in halls]))
+    page_seo = {"title": f"{row['name']} · 企业展厅",
+                "description": description[:160], "canonical": url, "jsonld": blocks}
+    return body, page_seo
 
 
-def company_page(db, company, user=None):
+def company_page(db, company, user=None, base="", root=""):
     row = db.execute("select id,name,enabled from companies where id=?", (company,)).fetchone()
     prof = profile(db, company)
     if not row or not prof or not prof["portal"] or not row["enabled"]:
         raise PortalError(404, "企业未公开或不存在。")
-    return _company_view(db, row, prof, user, back=f'/portal/c/{prof["category"] or ""}')
+    return _company_view(db, row, prof, user,
+                         back=f'/portal/c/{prof["category"] or ""}', base=base, root=root)
 
 
-def tenant_page(db, company, user=None):
+def tenant_page(db, company, user=None, base="", root=""):
     """企业专属门户：二级域名（acme.abc.com）或已验证的独立域名打开时看到的就是这一页。
 
     与目录里的企业页不同：这里**不要求**企业先「发布到门户」——客户用自己的域名访问，
@@ -461,10 +519,10 @@ def tenant_page(db, company, user=None):
     row = db.execute("select id,name,enabled from companies where id=?", (company,)).fetchone()
     if not row or not row["enabled"]:
         raise PortalError(404, "企业不存在或已停用。")
-    return _company_view(db, row, profile(db, company), user)
+    return _company_view(db, row, profile(db, company), user, base=base, root=root)
 
 
-def entrance_page(db, user=None):
+def entrance_page(db, user=None, base=""):
     """3D 门厅 + 分类卡片列表（列表同时是无 WebGL 时的降级入口）。"""
     rows = categories(db, only_enabled=True)
     data = {"categories": [{"name": r["name"], "slug": r["slug"], "theme": r["theme"]} for r in rows]}
@@ -480,10 +538,17 @@ def entrance_page(db, user=None):
     body += '<script type="application/json" id="portalData">' + \
             json.dumps(data, ensure_ascii=False).replace("<", "\\u003c") + "</script>"
     body += '<script type="module" src="/portal.js"></script>'
-    return body
+    url = absolute("/portal", base)
+    blocks = [seo.website(BRAND["product_name"], url, "按行业与分类浏览企业展厅与 3D 展览馆。")]
+    if rows:
+        blocks.append(seo.item_list([(r["name"], absolute(f'/portal/c/{r["slug"]}', base)) for r in rows]))
+    page_seo = {"title": f'{BRAND["product_name"]} · 行业门户',
+                "description": "按行业与分类浏览企业展厅：3D 展览馆入口、企业主页与线上展厅。",
+                "canonical": url, "jsonld": blocks}
+    return body, page_seo
 
 
-def category_page(db, slug, query, user=None):
+def category_page(db, slug, query, user=None, base="", root=""):
     row = category_by_slug(db, slug)
     if not row or not row["enabled"]:
         raise PortalError(404, "分类不存在。")
@@ -492,33 +557,85 @@ def category_page(db, slug, query, user=None):
              "category": query.get("category", "") or row["id"]}
     rows = search(db, q=state["q"], industry=state["industry"], category=state["category"],
                   scenario=state["scenario"], region=state["region"])
-    body = (ui.page_header(row["industry_name"] + " / " + row["name"], _nav(user))
+    shown = bool(state["q"] or state["industry"] or state["scenario"] or state["region"])
+    title = f'{row["industry_name"]} / {row["name"]}'
+    body = (ui.page_header(title, _nav(user))
             + ui.section("搜索企业", _search_form(db, f"/portal/c/{slug}", state), cls="lead")
             + ui.section(f"共 {len(rows)} 家企业",
                          ui.grid(_company_cards(db, rows), 3) if rows
                          else ui.hint("没有匹配的企业。试试放宽筛选条件。"))
             + ui.actions(ui.btn("返回门户", "/portal", ghost=True)))
-    return body
+    url = absolute(f"/portal/c/{slug}", base)
+    blocks = seo.collection(title, url,
+                            [(r["name"], company_canonical(db, r["id"], base, root)) for r in rows],
+                            f'{row["industry_name"]} 的 {row["name"]} 分类下共 {len(rows)} 家企业。')
+    page_seo = {"title": f"{title} · 企业展厅",
+                "description": f'{row["industry_name"]} / {row["name"]} 分类下的企业列表与线上展厅入口。',
+                "canonical": url,
+                # 搜索结果页不要被收录成规范内容
+                "robots": "noindex,follow" if shown else "",
+                "jsonld": blocks}
+    return body, page_seo
 
 
-def handle(h, db, user, post):
+def handle(h, db, user, post, root=""):
     if post:
         raise PortalError(404, "页面不存在。")
+    base, root = context(getattr(h.server, "external_origin", None) or "", root)
     path = h.path.split("?", 1)[0]
     if path == "/portal":
-        return h.reply(200, entrance_page(db, user), body_class="portal")
+        body, page_seo = entrance_page(db, user, base)
+        metrics.record_view(h, db, "portal")
+        return h.reply(200, body, body_class="portal", seo=page_seo)
     match = re.fullmatch(r"/portal/c/([a-z0-9-]{1,48})", path)
     if match:
-        return h.reply(200, category_page(db, match[1], _query(h.path), user), body_class="portal")
+        body, page_seo = category_page(db, match[1], _query(h.path), user, base, root)
+        metrics.record_view(h, db, "category", match[1])
+        return h.reply(200, body, body_class="portal", seo=page_seo)
     match = re.fullmatch(r"/portal/company/([1-9]\d{0,14})", path)
     if match:
-        return h.reply(200, company_page(db, int(match[1]), user), body_class="portal")
+        company = int(match[1])
+        body, page_seo = company_page(db, company, user, base, root)
+        metrics.record_view(h, db, "company", company)
+        return h.reply(200, body, body_class="portal", seo=page_seo)
     match = re.fullmatch(r"/portal/hall/([1-9]\d{0,14})", path)
     if match:
         # 匿名可读：只有企业显式「发布到门户」的展厅才会渲染，其余 404。
         # 引擎资源由 /portal/assets/ 白名单提供，展厅里的素材由 /media/ 的公开规则提供。
-        return scene.public_hall(h, db, int(match[1]))
+        hid = int(match[1])
+        metrics.record_view(h, db, "hall", hid)
+        return scene.public_hall(h, db, hid)
     raise PortalError(404, "页面不存在。")
+
+
+def tenant_page_for(h, db, company, user=None, root=""):
+    """企业域名/子域名上的首页：把访问算到这家企业的「企业主页」上。"""
+    base, root = context(getattr(h.server, "external_origin", None) or "", root)
+    body, page_seo = tenant_page(db, company, user, base, root)
+    metrics.record_view(h, db, "company", company)
+    return body, page_seo
+
+
+# ----------------------------------------------------- SEO：robots / sitemap -
+
+def robots_text(db, host_kind, origin="", root=""):
+    return seo.robots(host_kind, public_base(origin, root))
+
+
+def sitemap(db, origin="", root=""):
+    """门户里所有可公开收录的地址：首页、分类、企业主页、已公开展厅。"""
+    base, root = context(origin, root)
+    entries = [(f"{base}/portal", "1.0", "daily")]
+    for row in categories(db, only_enabled=True):
+        entries.append((f"{base}/portal/c/{row['slug']}", "0.8", "weekly"))
+    for row in db.execute("""select c.id from companies c join company_profiles p on p.company=c.id
+                             where p.portal=1 and c.enabled=1 order by c.id"""):
+        entries.append((company_canonical(db, row["id"], base, root), "0.7", "weekly"))
+    for row in db.execute("""select h.id from halls h join hall_portal hp on hp.hall=h.id
+                             join hall_state s on s.hall=h.id
+                             where hp.published=1 and s.live_revision is not null order by h.id"""):
+        entries.append((f"{base}/portal/hall/{row['id']}", "0.6", "weekly"))
+    return seo.urlset(entries)
 
 
 # -------------------------------------------------------- 后台配置页 -
