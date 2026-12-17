@@ -24,6 +24,7 @@ import scene
 import library
 import license
 import plans
+import portal
 import releases
 import settings
 import templates as studio
@@ -100,6 +101,7 @@ def initialize():
         studio.migrate(db)
         plans.migrate(db)
         license.migrate(db)
+        portal.migrate(db)
 
 class Notice(Exception):
     def __init__(self, status, message):
@@ -338,6 +340,53 @@ def administrate(db, user, path, data):
     releases.audit(db, None, user["login"], "保存套餐", f"{code} / {name}")
 
 
+def portal_manage(db, user, path, data):
+    """Platform-only: 行业门户配置（行业 / 分类 / 场景 / 地区 / 企业归类 / 展厅公开）。"""
+    if not user or user["role"] != "platform":
+        raise Notice(403, "仅平台管理员可配置行业门户。")
+    raw = (data.get("id") or "").strip()
+    ident = int(raw) if re.fullmatch(r"[1-9]\d{0,14}", raw) else None
+
+    def chosen(key):
+        value = (data.get(key) or "").strip()
+        return int(value) if re.fullmatch(r"[1-9]\d{0,14}", value) else 0
+
+    if path == "/portal-industry":
+        portal.save_industry(db, field(data, "name", 40), integer(data, "sort", 0, 9999, "排序"),
+                             bool(data.get("enabled")), ident)
+    elif path == "/portal-category":
+        slug = (data.get("slug") or "").strip().lower()
+        theme = (data.get("theme") or "").strip()
+        if not portal.SLUG.fullmatch(slug):
+            raise Notice(400, "地址标识需为 1–48 位小写字母、数字或横线。")
+        if not portal.THEME.fullmatch(theme):
+            raise Notice(400, "主题色需形如 #155679。")
+        portal.save_category(db, number(data, "industry"), field(data, "name", 60), slug, theme.lower(),
+                             integer(data, "sort", 0, 9999, "排序"), bool(data.get("enabled")), ident)
+    elif path == "/portal-scenario":
+        portal.save_scenario(db, field(data, "name", 40), integer(data, "sort", 0, 9999, "排序"),
+                             bool(data.get("enabled")), ident)
+    elif path == "/portal-region":
+        portal.add_region(db, field(data, "name", 40), chosen("parent") or None)
+    elif path == "/portal-profile":
+        company = number(data, "company")
+        portal.save_profile(db, company, chosen("industry"), chosen("category"), chosen("region"),
+                            (data.get("summary") or "").strip(), (data.get("site") or "").strip(),
+                            (data.get("phone") or "").strip(), bool(data.get("portal")))
+        portal.set_scenarios(db, company,
+                             [int(k[2:]) for k in data if k.startswith("sc") and k[2:].isdigit() and data[k]])
+    elif path == "/portal-hall":
+        hall = number(data, "hall")
+        if not db.execute("select 1 from halls where id=? and company>0", (hall,)).fetchone():
+            raise Notice(404, "展厅不存在。")
+        portal.set_hall_portal(db, hall, data.get("published") == "1")
+    elif path == "/portal-demo":
+        portal.load_demo(db)
+    else:
+        raise Notice(404, "页面不存在。")
+    releases.audit(db, None, user["login"], "门户配置", path)
+
+
 def home(db, user):
     if not user:
         return section("登录展厅", form("login", input_box("login", "账号", limit=48)
@@ -362,7 +411,9 @@ def home(db, user):
             ("模板", f"{len(templates)} 个 · 已发布 {len(published)}"),
             ("素材占用", f"{used_total/library.MIB:.2f} MiB"),
             ("授权", {"valid": "有效", "expired": "已过期", "invalid": "无效", "none": "未安装"}[state["state"]]),
-        ]) + ui.actions(ui.btn("平台模板素材库", "/library")), cls="lead")
+        ]) + ui.actions(ui.btn("平台模板素材库", "/library"),
+                        ui.btn("行业门户配置", "/portal-admin", ghost=True),
+                        ui.btn("预览门户", "/portal", ghost=True)), cls="lead")
 
         # 主要工作对象：平台模板
         if templates:
@@ -649,13 +700,14 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
-    def reply(self, status, body, cookie=None):
+    def reply(self, status, body, cookie=None, body_class=""):
         footer = ""
         if BRAND["footer"] or BRAND["powered_by"]:
             footer = ("<footer><span>" + escape(BRAND["footer"]) + "</span><span>"
                       + escape(BRAND["powered_by"]) + "</span></footer>")
         page = ui.document(body, title=BRAND["product_name"], theme_color=BRAND["theme_color"],
-                           product_name=BRAND["product_name"], footer=footer).encode()
+                           product_name=BRAND["product_name"], footer=footer,
+                           body_class=body_class).encode()
         self.send_response(status)
         external = (getattr(self.server, "external_origin", None) or "").lower()
         if cookie:
@@ -714,6 +766,8 @@ class Handler(BaseHTTPRequestHandler):
         if not post and (self.path in ("/app.js", "/sw.js", "/manifest.webmanifest")
                          or re.fullmatch(r"/icon-(192|512)\.png", self.path)):
             return brand_asset(self, self.path)
+        if not post and (self.path == "/portal.js" or self.path.startswith("/portal/asset/")):
+            return portal.static(self, self.path)
         if not post and self.path == "/app.css":
             css = stylesheet()
             return scene.send(self, css, "text/css; charset=utf-8", cache="private, max-age=604800",
@@ -726,6 +780,13 @@ class Handler(BaseHTTPRequestHandler):
             user = db.execute("""select u.* from sessions s join users u on u.id=s.user
                                  left join companies c on c.id=u.company where s.token=? and s.expires>?
                                  and u.enabled=1 and (u.company is null or c.enabled=1)""", (token, time.time())).fetchone()
+            if self.path == "/portal" or self.path.startswith("/portal/"):
+                return portal.handle(self, db, user, post)
+            if not post and self.path == "/portal-admin":
+                if not user or user["role"] != "platform":
+                    raise Notice(403, "仅平台管理员可配置行业门户。")
+                return self.reply(200, ui.page_header("行业门户配置", form("logout", "", "退出"))
+                                  + portal.admin_page(db))
             if self.path.startswith(("/scene/","/assets/")):
                 return scene.handle(self,db,studio.scene_actor(db,user,self.path),post)
             if not post and self.path.startswith("/media/"):
@@ -756,7 +817,7 @@ class Handler(BaseHTTPRequestHandler):
             if not size.isdecimal() or len(size)>7 or int(size)>1_000_000:
                 raise Notice(413, "表单过大。")
             try:
-                data = dict((k,v[0]) for k,v in parse_qs(self.read_body(int(size)).decode(), max_num_fields=12).items())
+                data = dict((k,v[0]) for k,v in parse_qs(self.read_body(int(size)).decode(), max_num_fields=64).items())
             except ValueError:
                 raise Notice(400, "表单格式不正确。") from None
             if self.path == "/login":
@@ -787,6 +848,8 @@ class Handler(BaseHTTPRequestHandler):
                 operate(db,user,self.path,data)
             elif self.path in ("/license","/plan","/assign-plan"):
                 administrate(db,user,self.path,data)
+            elif self.path.startswith("/portal-"):
+                portal_manage(db,user,self.path,data)
             else:
                 create_record(db,user,self.path[1:],data)
         self.reply(303, "", cookie)
@@ -795,7 +858,7 @@ class Handler(BaseHTTPRequestHandler):
         self._body_read = 0
         try:
             self.handle_request(post)
-        except (Notice,scene.SceneError,library.LibraryError) as e:
+        except (Notice,scene.SceneError,library.LibraryError,portal.PortalError) as e:
             self.fail(post, e.status, section("操作未完成", escape(e) + ' <a href="/">返回工作台</a>'))
         except sqlite3.IntegrityError:
             self.fail(post, 409, section("无法保存", '名称或账号重复，或所选项目已不存在。<a href="/">返回</a>'))

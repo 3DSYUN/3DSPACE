@@ -118,7 +118,7 @@ def runtime():
     return before, script, end, bridge
 
 
-def scene_page(h, row, mode, assets=(), *, studio=False):
+def scene_page(h, row, mode, assets=(), *, studio=False, portal=False):
     live = mode == "live"
     logo = row["live_logo"] if live else row["logo"]
     state = {"id":row["id"], "name":row["name"], "mode":mode,"templateDesign":studio and mode=="edit","studio":studio,
@@ -133,7 +133,8 @@ def scene_page(h, row, mode, assets=(), *, studio=False):
            'box-shadow:0 2px 12px #0002;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;'
            'max-width:96vw;width:max-content;font:14px/1.3 system-ui}#v2bar button,#v2bar a{font:inherit;color:#145581;cursor:pointer;min-height:44px;display:inline-flex;align-items:center;padding:0 6px}'
            'body.roaming #v2bar{display:none}@media(max-width:700px){#v2bar{top:auto;bottom:calc(80px + env(safe-area-inset-bottom,0px));font-size:13px;padding:6px 10px;gap:6px}}</style>'
-           '<nav id="v2bar"><a href="/">工作台</a><b>'+html.escape(row["name"])+'</b>')
+           '<nav id="v2bar">' + ('<a href="/portal">返回门户</a>' if portal else '<a href="/">工作台</a>')
+           + '<b>'+html.escape(row["name"])+'</b>')
     if mode == "edit":
         bar += ('<style>body.v2editing #views{display:flex!important;top:64px}#views>:not([data-v]):not(#roamBtn),#expCfg,#impCfg,#expAll,#exp,#gdLogoFile,[data-gd=logo]{display:none!important}'
                 '#v2resources{max-width:min(360px,92vw);position:absolute;top:100%;background:white;padding:12px;border-radius:8px}#v2resources select{max-width:100%;display:block;margin:6px 0}</style>'
@@ -156,6 +157,24 @@ def scene_page(h, row, mode, assets=(), *, studio=False):
            "style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: data:; "
            "worker-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
     send(h, data, "text/html; charset=utf-8", csp)
+
+def public_hall(h, db, hid):
+    """Read-only view of a hall its owner published to the portal (login still required:
+    /assets/* stays session-protected, so the engine only loads for signed-in visitors)."""
+    row = db.execute("""select h.id,h.name,h.draft,coalesce(s.revision,0) as revision,
+                        s.live_revision,s.live_config,
+                        (select m.data from placements p join media m on m.id=p.asset
+                         where p.hall=h.id and p.slot='logo' and p.version='live') live_logo
+                        from halls h join hall_portal hp on hp.hall=h.id
+                        left join hall_state s on s.hall=h.id
+                        where h.id=? and hp.published=1 and s.live_revision is not null""", (hid,)).fetchone()
+    if not row:
+        raise SceneError(404, "展厅未公开或不存在。")
+    assets = [dict(x) for x in db.execute("""select distinct m.id,m.name,m.kind,m.size from media m
+                       join placements p on p.asset=m.id
+                       where p.hall=? and p.version='live' and p.slot!='logo'""", (hid,))]
+    return scene_page(h, row, "live", assets, portal=True)
+
 
 def model_preview(h,db,user,aid):
     a=db.execute("select id,name,size,kind from media where id=? and company=? and kind='model'",(aid,user["company"])).fetchone()

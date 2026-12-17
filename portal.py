@@ -1,0 +1,597 @@
+"""针对性行业门户：行业 -> 分类（3D 展览馆）-> 企业 -> 展厅。
+
+公开部分是**只读**的：门户页、分类页、企业主页与白名单运行时资源对匿名访客开放；
+企业上传的素材（/media/<id>）与编辑器（/scene/*）始终受会话保护。
+
+默认什么都不公开：企业要在后台归类并勾选「发布到门户」，展厅要单独勾选「发布到门户」。
+"""
+import json
+import re
+from pathlib import Path
+from urllib.parse import parse_qs
+
+import scene
+import ui
+
+ROOT = Path(__file__).resolve().parent
+escape = ui.escape
+
+SCHEMA = """
+create table if not exists industries(
+ id integer primary key autoincrement, name text unique not null,
+ sort integer not null default 0, enabled integer not null default 1);
+create table if not exists categories(
+ id integer primary key autoincrement, industry integer not null references industries on delete cascade,
+ name text not null, slug text unique not null, theme text not null default '#155679',
+ sort integer not null default 0, enabled integer not null default 1, unique(industry,name));
+create table if not exists scenarios(
+ id integer primary key autoincrement, name text unique not null,
+ sort integer not null default 0, enabled integer not null default 1);
+create table if not exists regions(
+ id integer primary key autoincrement, parent integer references regions on delete cascade,
+ name text not null, level integer not null check(level between 1 and 3), unique(parent,name));
+create table if not exists company_profiles(
+ company integer primary key references companies on delete cascade,
+ industry integer references industries, category integer references categories,
+ region integer references regions, summary text not null default '', site text not null default '',
+ phone text not null default '', portal integer not null default 0);
+create table if not exists company_scenarios(
+ company integer not null references companies on delete cascade,
+ scenario integer not null references scenarios on delete cascade, primary key(company,scenario));
+create table if not exists hall_portal(
+ hall integer primary key references halls on delete cascade,
+ published integer not null default 0, sort integer not null default 0);
+"""
+
+# 一级行政区（省 / 自治区 / 直辖市 / 特别行政区）。市、区由后台按需补充。
+PROVINCES = ("北京市", "天津市", "河北省", "山西省", "内蒙古自治区", "辽宁省", "吉林省", "黑龙江省",
+             "上海市", "江苏省", "浙江省", "安徽省", "福建省", "江西省", "山东省", "河南省",
+             "湖北省", "湖南省", "广东省", "广西壮族自治区", "海南省", "重庆市", "四川省",
+             "贵州省", "云南省", "西藏自治区", "陕西省", "甘肃省", "青海省", "宁夏回族自治区",
+             "新疆维吾尔自治区", "台湾省", "香港特别行政区", "澳门特别行政区")
+
+# 门户可以匿名加载的运行时资源（引擎与 HDRI）。企业素材不在其中。
+PUBLIC_PREFIXES = ("ktx2/build/three.module.js", "hdri/")
+
+SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
+THEME = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+
+
+class PortalError(Exception):
+    def __init__(self, status, message):
+        self.status = status
+        super().__init__(message)
+
+
+# ---------------------------------------------------------------- 迁移 -
+
+def migrate(db):
+    db.executescript(SCHEMA)
+    db.execute("begin immediate")
+    # parent 为 NULL 时 UNIQUE 不生效，所以一级地区要显式判重，避免重复迁移时插两遍。
+    for name in PROVINCES:
+        if not db.execute("select 1 from regions where parent is null and name=?", (name,)).fetchone():
+            db.execute("insert into regions(parent,name,level) values(null,?,1)", (name,))
+
+
+# ---------------------------------------------------------------- 查询 -
+
+def industries(db, only_enabled=False):
+    sql = "select * from industries" + (" where enabled=1" if only_enabled else "") + " order by sort, name"
+    return db.execute(sql).fetchall()
+
+
+def categories(db, industry=None, only_enabled=False):
+    where, params = [], []
+    if industry:
+        where.append("c.industry=?")
+        params.append(industry)
+    if only_enabled:
+        where.append("c.enabled=1")
+        where.append("i.enabled=1")
+    sql = ("select c.*,i.name as industry_name from categories c join industries i on i.id=c.industry"
+           + (" where " + " and ".join(where) if where else "")
+           + " order by i.sort, i.name, c.sort, c.name")
+    return db.execute(sql, params).fetchall()
+
+
+def category_by_slug(db, slug):
+    return db.execute("""select c.*,i.name as industry_name from categories c
+                         join industries i on i.id=c.industry where c.slug=?""", (slug,)).fetchone()
+
+
+def scenarios(db, only_enabled=False):
+    sql = "select * from scenarios" + (" where enabled=1" if only_enabled else "") + " order by sort, name"
+    return db.execute(sql).fetchall()
+
+
+def regions(db, level=None, parent=None):
+    where, params = [], []
+    if level:
+        where.append("level=?")
+        params.append(level)
+    if parent is not None:
+        where.append("parent=?")
+        params.append(parent)
+    sql = "select * from regions" + (" where " + " and ".join(where) if where else "") + " order by name"
+    return db.execute(sql, params).fetchall()
+
+
+def region_tree(db):
+    """Flat list with a depth prefix, ready for one <select>."""
+    out = []
+
+    def walk(parent, depth):
+        for row in db.execute("select * from regions where parent is ? order by name",
+                              (parent,)):
+            out.append({"id": row["id"], "label": ("　" * depth) + row["name"], "level": row["level"]})
+            walk(row["id"], depth + 1)
+
+    walk(None, 0)
+    return out
+
+
+def region_label(db, rid):
+    names = []
+    while rid:
+        row = db.execute("select parent,name from regions where id=?", (rid,)).fetchone()
+        if not row:
+            break
+        names.append(row["name"])
+        rid = row["parent"]
+    return " / ".join(reversed(names))
+
+
+def descendant_ids(db, rid):
+    """The region itself plus every descendant (三级树，最多三层)."""
+    ids, frontier = [int(rid)], [int(rid)]
+    while frontier:
+        marks = ",".join("?" * len(frontier))
+        rows = db.execute(f"select id from regions where parent in ({marks})", frontier).fetchall()
+        frontier = [r[0] for r in rows]
+        ids += frontier
+    return ids
+
+
+def profile(db, company):
+    return db.execute("select * from company_profiles where company=?", (company,)).fetchone()
+
+
+def company_scenarios(db, company):
+    return [r[0] for r in db.execute("select scenario from company_scenarios where company=?", (company,))]
+
+
+def hall_published(db, hall):
+    row = db.execute("select published from hall_portal where hall=?", (hall,)).fetchone()
+    return bool(row and row[0])
+
+
+def published_halls(db, company):
+    return db.execute("""select h.id,h.name from halls h join hall_portal hp on hp.hall=h.id
+                         join hall_state s on s.hall=h.id
+                         where h.company=? and hp.published=1 and s.live_revision is not null
+                         order by hp.sort, h.name""", (company,)).fetchall()
+
+
+def search(db, q="", industry="", category="", scenario="", region="", limit=80):
+    """Only companies with an enabled profile that is published to the portal."""
+    clauses = ["c.enabled=1", "p.portal=1"]
+    params = [int(scenario) if scenario else -1]
+    if q:
+        clauses.append("(c.name like ? or p.summary like ?)")
+        params += [f"%{q}%", f"%{q}%"]
+    if industry:
+        clauses.append("p.industry=?")
+        params.append(int(industry))
+    if category:
+        clauses.append("p.category=?")
+        params.append(int(category))
+    if scenario:
+        clauses.append("exists(select 1 from company_scenarios cs where cs.company=c.id and cs.scenario=?)")
+        params.append(int(scenario))
+    if region:
+        ids = descendant_ids(db, region) or [-1]
+        clauses.append("p.region in (" + ",".join("?" * len(ids)) + ")")
+        params += ids
+    sql = ("select c.id,c.name,p.summary,p.site,p.phone,p.industry,p.category,p.region,"
+           "(select group_concat(s.name,'、') from company_scenarios cs join scenarios s on s.id=cs.scenario"
+           " where cs.company=c.id) as scenario_names,"
+           "(select count(*) from company_scenarios cs where cs.company=c.id and cs.scenario=?) as hits,"
+           "(select count(*) from halls h join hall_portal hp on hp.hall=h.id join hall_state st on st.hall=h.id"
+           " where h.company=c.id and hp.published=1 and st.live_revision is not null) as halls "
+           "from companies c join company_profiles p on p.company=c.id where "
+           + " and ".join(clauses) + " order by hits desc, c.name limit ?")
+    params.append(max(1, min(int(limit), 200)))
+    return db.execute(sql, params).fetchall()
+
+
+# ---------------------------------------------------------------- 写入 -
+
+def save_industry(db, name, sort=0, enabled=True, ident=None):
+    if ident:
+        db.execute("update industries set name=?,sort=?,enabled=? where id=?",
+                   (name, sort, int(enabled), ident))
+        return ident
+    return db.execute("insert into industries(name,sort,enabled) values(?,?,?)",
+                      (name, sort, int(enabled))).lastrowid
+
+
+def save_category(db, industry, name, slug, theme, sort=0, enabled=True, ident=None):
+    if ident:
+        db.execute("update categories set industry=?,name=?,slug=?,theme=?,sort=?,enabled=? where id=?",
+                   (industry, name, slug, theme, sort, int(enabled), ident))
+        return ident
+    return db.execute("insert into categories(industry,name,slug,theme,sort,enabled) values(?,?,?,?,?,?)",
+                      (industry, name, slug, theme, sort, int(enabled))).lastrowid
+
+
+def save_scenario(db, name, sort=0, enabled=True, ident=None):
+    if ident:
+        db.execute("update scenarios set name=?,sort=?,enabled=? where id=?", (name, sort, int(enabled), ident))
+        return ident
+    return db.execute("insert into scenarios(name,sort,enabled) values(?,?,?)",
+                      (name, sort, int(enabled))).lastrowid
+
+
+def add_region(db, name, parent=None):
+    if parent:
+        row = db.execute("select level from regions where id=?", (parent,)).fetchone()
+        if not row:
+            raise PortalError(400, "上级地区不存在。")
+        level = row[0] + 1
+        if level > 3:
+            raise PortalError(400, "地区最多三级。")
+    else:
+        level = 1
+    return db.execute("insert into regions(parent,name,level) values(?,?,?)",
+                      (parent, name, level)).lastrowid
+
+
+def save_profile(db, company, industry, category, region, summary, site, phone, portal):
+    """Never let a company point at another company's category/industry."""
+    if not db.execute("select 1 from companies where id=? and id>0", (company,)).fetchone():
+        raise PortalError(404, "企业不存在。")
+    if category:
+        row = db.execute("select industry from categories where id=?", (category,)).fetchone()
+        if not row:
+            raise PortalError(400, "分类不存在。")
+        if industry and row[0] != industry:
+            raise PortalError(400, "分类与所选行业不一致。")
+        industry = row[0]
+    for label, value in (("站点", site), ("电话", phone)):
+        if len(value) > 120:
+            raise PortalError(400, f"{label}过长。")
+    if len(summary) > 600:
+        raise PortalError(400, "企业简介请控制在 600 字以内。")
+    db.execute("""insert into company_profiles(company,industry,category,region,summary,site,phone,portal)
+                  values(?,?,?,?,?,?,?,?) on conflict(company) do update set industry=excluded.industry,
+                  category=excluded.category,region=excluded.region,summary=excluded.summary,
+                  site=excluded.site,phone=excluded.phone,portal=excluded.portal""",
+               (company, industry or None, category or None, region or None, summary, site, phone, int(portal)))
+
+
+def set_scenarios(db, company, ids):
+    db.execute("delete from company_scenarios where company=?", (company,))
+    for sid in sorted({int(i) for i in ids}):
+        if db.execute("select 1 from scenarios where id=?", (sid,)).fetchone():
+            db.execute("insert into company_scenarios(company,scenario) values(?,?)", (company, sid))
+
+
+def set_hall_portal(db, hall, published):
+    db.execute("""insert into hall_portal(hall,published) values(?,?)
+                  on conflict(hall) do update set published=excluded.published""",
+               (hall, int(published)))
+
+
+DEMO_INDUSTRIES = (("智能装备", (("数控机床", "cnc"), ("工业机器人", "robot"), ("视觉检测", "vision"))),
+                   ("绿色建材", (("装配式构件", "prefab"), ("节能门窗", "window"))))
+DEMO_SCENARIOS = ("汽车产线", "3C 电子", "仓储物流", "新能源", "公共建筑")
+
+
+def load_demo(db):
+    """示例数据：只为试用 3D 效果，可在后台逐个删除。"""
+    for sort, (name, cats) in enumerate(DEMO_INDUSTRIES):
+        row = db.execute("select id from industries where name=?", (name,)).fetchone()
+        iid = row[0] if row else save_industry(db, name, sort)
+        for index, (cname, slug) in enumerate(cats):
+            if not db.execute("select 1 from categories where slug=?", (slug,)).fetchone():
+                save_category(db, iid, cname, slug, "#155679", index)
+    for sort, name in enumerate(DEMO_SCENARIOS):
+        if not db.execute("select 1 from scenarios where name=?", (name,)).fetchone():
+            save_scenario(db, name, sort)
+    return True
+
+
+# -------------------------------------------------------- 白名单资源 -
+
+def public_asset_path(path):
+    """Map /portal/asset/<rel> to a served runtime file, or None."""
+    if not path.startswith("/portal/asset/"):
+        return None
+    rel = path[len("/portal/asset/"):]
+    if not any(rel == p if p.endswith(".js") else rel.startswith(p) for p in PUBLIC_PREFIXES):
+        return None
+    if ".." in rel or rel.startswith("/"):
+        return None
+    return scene.ASSETS.get("/assets/" + rel)
+
+
+def static(h, path):
+    """Anonymous: the portal's own module and the whitelisted runtime files."""
+    if path == "/portal.js":
+        return scene.send(h, (ROOT / "portal.mjs").read_bytes(), "text/javascript", cache="no-store")
+    file = public_asset_path(path)
+    if file is None or not file.is_file():
+        raise PortalError(404, "资源不存在。")
+    key = "/assets/" + path[len("/portal/asset/"):]
+    raw, etag, packed, suffix = scene.static_asset(key)
+    mime = {".js": "text/javascript", ".json": "application/json"}.get(suffix, "application/octet-stream")
+    return scene.send(h, raw, mime, None, cache="public, max-age=604800", etag=etag, packed=packed or False)
+
+
+# ------------------------------------------------------------ 页面 -
+
+def _query(path):
+    raw = path.split("?", 1)[1] if "?" in path else ""
+    try:
+        return {k: v[0] for k, v in parse_qs(raw, max_num_fields=24).items()}
+    except ValueError:
+        return {}
+
+
+def _search_form(db, action, state):
+    def pick(name, label, options, current):
+        body = "".join(f'<option value="{value}"{" selected" if str(value) == str(current) else ""}>'
+                       f'{escape(label)}</option>' for value, label in options)
+        return f'<label>{escape(label)}<select name="{name}">{body}</select></label>'
+
+    industries_options = [("", "全部行业")] + [(r["id"], r["name"]) for r in industries(db, True)]
+    scenarios_options = [("", "全部场景")] + [(r["id"], r["name"]) for r in scenarios(db, True)]
+    regions_options = [("", "全部地区")] + [(r["id"], r["label"]) for r in region_tree(db)]
+    return ('<form method="get" action="' + escape(action) + '" class="toolbar">'
+            '<label>名称或关键词<input name="q" value="' + escape(state.get("q", "")) + '"></label>'
+            + pick("industry", "行业", industries_options, state.get("industry", ""))
+            + pick("scenario", "场景", scenarios_options, state.get("scenario", ""))
+            + pick("region", "地区", regions_options, state.get("region", ""))
+            + ui.select("category", "分类",
+                        "".join(f'<option value="{r["id"]}"'
+                                f'{" selected" if str(r["id"]) == str(state.get("category", "")) else ""}>'
+                                f'{escape(r["industry_name"])} / {escape(r["name"])}</option>'
+                                for r in categories(db, only_enabled=True)),
+                        required=False)
+            + "<button>搜索</button></form>")
+
+
+def _company_cards(db, rows):
+    cards = []
+    for row in rows:
+        bits = []
+        if row["region"]:
+            bits.append(escape(region_label(db, row["region"])))
+        if row["scenario_names"]:
+            bits.append(escape(row["scenario_names"]))
+        level = ui.pill("已发布展厅") if row["halls"] else ""
+        cards.append(ui.card(
+            f'<b>{escape(row["name"])}</b> {level}'
+            + (f'<p>{escape(row["summary"])}</p>' if row["summary"] else "")
+            + (f'<p class="muted">{" · ".join(bits)}</p>' if bits else "")
+            + ui.actions(ui.btn("查看企业", f'/portal/company/{row["id"]}', ghost=True))))
+    return cards
+
+
+def _nav(user):
+    """A signed-in visitor always gets a way back to the workbench."""
+    return ui.actions(ui.btn("进入工作台", "/", ghost=True)) if user else ""
+
+
+def entrance_page(db, user=None):
+    """3D 门厅 + 分类卡片列表（列表同时是无 WebGL 时的降级入口）。"""
+    rows = categories(db, only_enabled=True)
+    data = {"categories": [{"name": r["name"], "slug": r["slug"], "theme": r["theme"]} for r in rows]}
+    hero = ('<div class="hero"><div id="portal3d"></div>'
+            '<p class="hero-note" id="heroNote" hidden>无法启用 3D，请从下方分类进入。</p>'
+            '<p class="hero-hint" id="heroHint">拖动旋转 · 滚轮/双指缩放 · 点击展览馆进入分类</p></div>')
+    if rows:
+        links = [ui.card(f'<b>{escape(r["name"])}</b><p class="muted">{escape(r["industry_name"])}</p>'
+                         + ui.actions(ui.btn("进入展览馆", f'/portal/c/{r["slug"]}'))) for r in rows]
+        body = hero + _nav(user) + ui.section("分类导航", ui.grid(links, 3))
+    else:
+        body = hero + _nav(user) + ui.section("还没有分类", ui.hint("请平台管理员在后台配置行业与分类。"))
+    body += '<script type="application/json" id="portalData">' + \
+            json.dumps(data, ensure_ascii=False).replace("<", "\\u003c") + "</script>"
+    body += '<script type="module" src="/portal.js"></script>'
+    return body
+
+
+def category_page(db, slug, query, user=None):
+    row = category_by_slug(db, slug)
+    if not row or not row["enabled"]:
+        raise PortalError(404, "分类不存在。")
+    state = {"q": query.get("q", ""), "industry": query.get("industry", ""),
+             "scenario": query.get("scenario", ""), "region": query.get("region", ""),
+             "category": query.get("category", "") or row["id"]}
+    rows = search(db, q=state["q"], industry=state["industry"], category=state["category"],
+                  scenario=state["scenario"], region=state["region"])
+    body = (ui.page_header(row["industry_name"] + " / " + row["name"], _nav(user))
+            + ui.section("搜索企业", _search_form(db, f"/portal/c/{slug}", state), cls="lead")
+            + ui.section(f"共 {len(rows)} 家企业",
+                         ui.grid(_company_cards(db, rows), 3) if rows
+                         else ui.hint("没有匹配的企业。试试放宽筛选条件。"))
+            + ui.actions(ui.btn("返回门户", "/portal", ghost=True)))
+    return body
+
+
+def company_page(db, company, user=None):
+    row = db.execute("select id,name,enabled from companies where id=?", (company,)).fetchone()
+    prof = profile(db, company)
+    if not row or not prof or not prof["portal"] or not row["enabled"]:
+        raise PortalError(404, "企业未公开或不存在。")
+    bits = []
+    if prof["region"]:
+        bits.append("地区：" + region_label(db, prof["region"]))
+    if prof["site"]:
+        bits.append("网址：" + prof["site"])
+    if prof["phone"]:
+        bits.append("电话：" + prof["phone"])
+    names = [r[0] for r in db.execute("""select s.name from company_scenarios cs join scenarios s on s.id=cs.scenario
+                                         where cs.company=? order by s.sort,s.name""", (company,))]
+    cat = db.execute("select name,slug from categories where id=?", (prof["category"],)).fetchone() if prof["category"] else None
+    halls = published_halls(db, company)
+    body = (ui.page_header(row["name"], _nav(user))
+            + ui.section("企业简介", (f'<p>{escape(prof["summary"])}</p>' if prof["summary"] else ui.hint("暂无简介。"))
+                         + (f'<p class="muted">{" · ".join(escape(b) for b in bits)}</p>' if bits else "")
+                         + ('<p class="pills">' + "".join(ui.pill(n) for n in names) + "</p>" if names else "")
+                         + (ui.actions(ui.btn("返回分类", f'/portal/c/{cat["slug"]}', ghost=True)) if cat else ""),
+                         cls="lead")
+            + ui.section("企业展厅",
+                         ui.grid([ui.card(f'<b>{escape(h["name"])}</b>'
+                                          + ui.actions(ui.btn("进入 3D 展厅", f'/portal/hall/{h["id"]}')))
+                                  for h in halls], 3) if halls
+                         else ui.hint("该企业暂未公开展厅。"))
+            + ui.actions(ui.btn("返回门户", "/portal", ghost=True)))
+    return body
+
+
+def hall_notice(user=None):
+    return (ui.page_header("展厅登录可见", _nav(user))
+            + ui.section("需要登录", ui.hint("该展厅由企业发布到门户，登录企业账号后即可查看。")
+                         + ui.actions(ui.btn("登录", "/"), ui.btn("返回门户", "/portal", ghost=True))))
+
+
+def handle(h, db, user, post):
+    if post:
+        raise PortalError(404, "页面不存在。")
+    path = h.path.split("?", 1)[0]
+    if path == "/portal":
+        return h.reply(200, entrance_page(db, user), body_class="portal")
+    match = re.fullmatch(r"/portal/c/([a-z0-9-]{1,48})", path)
+    if match:
+        return h.reply(200, category_page(db, match[1], _query(h.path), user), body_class="portal")
+    match = re.fullmatch(r"/portal/company/([1-9]\d{0,14})", path)
+    if match:
+        return h.reply(200, company_page(db, int(match[1]), user), body_class="portal")
+    match = re.fullmatch(r"/portal/hall/([1-9]\d{0,14})", path)
+    if match:
+        hid = int(match[1])
+        if not hall_published(db, hid):
+            raise PortalError(404, "展厅未公开或不存在。")
+        if not user:
+            return h.reply(200, hall_notice(user), body_class="portal")
+        return scene.public_hall(h, db, hid)
+    raise PortalError(404, "页面不存在。")
+
+
+# -------------------------------------------------------- 后台配置页 -
+
+def _options(rows, label_key="name", current=None, blank=""):
+    out = f'<option value="">{escape(blank)}</option>' if blank is not None else ""
+    for row in rows:
+        mark = " selected" if current is not None and str(row["id"]) == str(current) else ""
+        out += f'<option value="{row["id"]}"{mark}>{escape(row[label_key])}</option>'
+    return out
+
+
+def _industry_form(row=None):
+    return (f'<input type="hidden" name="id" value="{row["id"] if row else ""}">'
+            + ui.input_box("name", "行业名称") + ui.input_box("sort", "排序", "number")
+            + f'<label class="check"><input type="checkbox" name="enabled" value="1"'
+              f'{" checked" if not row or row["enabled"] else ""}> 启用</label>'
+            + ui.form("portal-industry", "", "保存行业"))
+
+
+def _category_form(db, row=None):
+    inds = industries(db)
+    return (f'<input type="hidden" name="id" value="{row["id"] if row else ""}">'
+            + ui.select("industry", "所属行业", _options(inds, current=row["industry"] if row else None, blank=None))
+            + ui.input_box("name", "分类名称", limit=60)
+            + ui.input_box("slug", "地址标识（小写字母/数字/横线）", limit=48)
+            + ui.input_box("theme", "主题色 #RRGGBB", limit=9)
+            + ui.input_box("sort", "排序", "number")
+            + f'<label class="check"><input type="checkbox" name="enabled" value="1"'
+              f'{" checked" if not row or row["enabled"] else ""}> 启用</label>'
+            + ui.form("portal-category", "", "保存分类"))
+
+
+def _scenario_form(row=None):
+    return (f'<input type="hidden" name="id" value="{row["id"] if row else ""}">'
+            + ui.input_box("name", "场景名称", limit=40) + ui.input_box("sort", "排序", "number")
+            + f'<label class="check"><input type="checkbox" name="enabled" value="1"'
+              f'{" checked" if not row or row["enabled"] else ""}> 启用</label>'
+            + ui.form("portal-scenario", "", "保存场景"))
+
+
+def _region_form(db):
+    return (ui.select("parent", "上级地区（留空 = 新增一级）",
+                      _options(region_tree(db), "label", blank="（作为一级地区）"), required=False)
+            + ui.input_box("name", "地区名称", limit=40)
+            + ui.form("portal-region", "", "新增地区"))
+
+
+def _profile_form(db):
+    companies = db.execute("select id,name from companies where id>0 order by name").fetchall()
+    if not companies:
+        return ui.hint("还没有企业。先在首页「开通企业」。")
+    scs = scenarios(db, True)
+    boxes = "".join(ui.checkbox(f"sc{s['id']}", s["name"]) for s in scs) or ui.hint("还没有场景标签。")
+    return (ui.select("company", "企业", _options(companies, blank=None))
+            + ui.select("industry", "行业", _options(industries(db), blank="（不限）"), required=False)
+            + ui.select("category", "主分类",
+                        _options([{"id": r["id"], "name": r["industry_name"] + " / " + r["name"]}
+                                  for r in categories(db)], blank="（不限）"), required=False)
+            + ui.select("region", "地区", _options(region_tree(db), "label", blank="（不限）"), required=False)
+            + ui.textarea("summary", "企业简介（≤600 字）")
+            + ui.input_box("site", "网址", limit=120) + ui.input_box("phone", "电话", limit=120)
+            + ui.fieldset("应用场景", boxes)
+            + '<label class="check"><input type="checkbox" name="portal" value="1"> 发布到门户（公开可见）</label>'
+            + ui.form("portal-profile", "", "保存企业资料"))
+
+
+def _hall_form(db):
+    halls = db.execute("""select h.id,h.name,c.name as company_name,
+                          coalesce(hp.published,0) as published
+                          from halls h join companies c on c.id=h.company
+                          left join hall_portal hp on hp.hall=h.id
+                          where h.company>0 order by c.name,h.name""").fetchall()
+    if not halls:
+        return ui.hint("还没有企业展厅。")
+    rows = "".join(f'<p>{escape(r["company_name"])} / <b>{escape(r["name"])}</b> · '
+                   f'{"已发布" if r["published"] else "未发布"}</p>'
+                   + ui.form("portal-hall", f'<input type="hidden" name="hall" value="{r["id"]}">'
+                            + '<select name="published"><option value="1">发布到门户</option>'
+                              '<option value="0">取消发布</option></select>', "确认")
+                   for r in halls)
+    return rows
+
+
+def admin_page(db):
+    """Platform-only 行业门户 configuration."""
+    inds = industries(db)
+    cats = categories(db)
+    scs = scenarios(db)
+    body = ui.section("概览", ui.pills([("行业", str(len(inds))), ("分类", str(len(cats))),
+                                        ("场景", str(len(scs))),
+                                        ("一级地区", str(len(regions(db, level=1))))])
+                      + ui.actions(ui.btn("预览门户", "/portal"), ui.btn("返回工作台", "/", ghost=True)),
+                      cls="lead")
+    body += ui.section("行业", "".join(f'<p><b>{escape(r["name"])}</b> · 排序 {r["sort"]}'
+                                       f'{" · 已停用" if not r["enabled"] else ""}</p>' for r in inds)
+                       or ui.hint("还没有行业。"))
+    body += ui.details("新增 / 修改行业", _industry_form())
+    body += ui.section("分类（每个分类 = 一座 3D 展览馆）",
+                       "".join(f'<p><b>{escape(r["name"])}</b> · {escape(r["industry_name"])} · '
+                               f'<code>{escape(r["slug"])}</code> · {escape(r["theme"])}'
+                               f'{" · 已停用" if not r["enabled"] else ""}</p>' for r in cats)
+                       or ui.hint("还没有分类。"))
+    body += ui.details("新增 / 修改分类", _category_form(db))
+    body += ui.section("应用场景", "".join(f'<p>{escape(r["name"])}'
+                                           f'{" · 已停用" if not r["enabled"] else ""}</p>' for r in scs)
+                       or ui.hint("还没有场景标签。"))
+    body += ui.details("新增 / 修改场景", _scenario_form())
+    body += ui.details("地区（三级）", _region_form(db))
+    body += ui.advanced("更多（企业归类、展厅公开、示例数据）", [
+        ui.details("企业归类与公开", _profile_form(db)),
+        ui.details("展厅发布到门户", _hall_form(db)),
+        ui.details("载入示例行业与分类", ui.hint("仅用于试用 3D 效果；可逐个删除。")
+                   + ui.form("portal-demo", "", "载入示例数据")),
+    ], hint="配置一次就够，日常不需要展开。")
+    return body

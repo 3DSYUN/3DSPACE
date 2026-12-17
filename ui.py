@@ -123,6 +123,20 @@ small,.muted{color:var(--muted)}
   h1{gap:8px}
 }
 @media print{footer{display:none}details{break-inside:avoid}}
+
+/* 行业门户：3D 门厅、企业卡片与只读展厅 */
+.hero{position:relative;height:min(62vh,540px);min-height:320px;overflow:hidden;
+  border-radius:var(--radius);border:1px solid #0a1420;margin:14px 0;
+  background:linear-gradient(#0a1420,#15304a)}
+.hero canvas{display:block;width:100%;height:100%}
+#portal3d{position:absolute;inset:0}
+.hero-hint{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);margin:0;
+  padding:6px 12px;border-radius:999px;background:#08131caa;color:#cfe3f2;font-size:13px;
+  max-width:92%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hero-note{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);margin:0;
+  padding:0 20px;text-align:center;color:#cfe3f2}
+body.portal main{max-width:1180px}
+body.portal header.page a{min-height:44px;display:inline-flex;align-items:center}
 """
 
 
@@ -218,7 +232,8 @@ def hint(text):
 # --------------------------------------------------------------------------
 # 文档
 # --------------------------------------------------------------------------
-def document(body, *, title, theme_color, product_name, footer="", scripts=("/app.js",)):
+def document(body, *, title, theme_color, product_name, footer="", scripts=("/app.js",),
+             body_class=""):
     head = (
         '<!doctype html><html lang="zh-CN">'
         '<meta charset="utf-8">'
@@ -233,4 +248,5 @@ def document(body, *, title, theme_color, product_name, footer="", scripts=("/ap
         '<link rel="stylesheet" href="/app.css">'
     )
     tags = "".join(f'<script src="{escape(src)}" defer></script>' for src in scripts)
-    return f"{head}<body><main>{body}{footer}</main>{tags}</body></html>"
+    body_tag = f'<body class="{escape(body_class)}">' if body_class else "<body>"
+    return f"{head}{body_tag}<main>{body}{footer}</main>{tags}</body></html>"

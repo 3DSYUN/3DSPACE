@@ -18,6 +18,7 @@ import maintenance
 import ed25519
 import license
 import plans
+import portal
 import subprocess
 import sqlite3
 from contextlib import closing
@@ -579,6 +580,179 @@ class _StubUpload:
     def read_body(self, size):
         self._body_read += size
         return self.body
+
+
+class PortalModelTest(unittest.TestCase):
+    """门户的数据模型：地区树、示例数据幂等、搜索口径、资源白名单。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=w.ROOT)
+        self.addCleanup(tmp.cleanup)
+        old = w.DB
+        w.DB = Path(tmp.name) / "portal.sqlite3"
+        self.addCleanup(setattr, w, "DB", old)
+        w.initialize()
+
+    def test_regions_are_three_levels_and_inclusive(self):
+        with w.database() as db:
+            self.assertEqual(len(portal.regions(db, level=1)), 34)
+            gd = db.execute("select id from regions where name='广东省'").fetchone()[0]
+            sz = portal.add_region(db, "深圳市", gd)
+            ns = portal.add_region(db, "南山区", sz)
+            self.assertEqual(portal.region_label(db, ns), "广东省 / 深圳市 / 南山区")
+            self.assertEqual(sorted(portal.descendant_ids(db, gd)), sorted([gd, sz, ns]))
+            with self.assertRaises(portal.PortalError):
+                portal.add_region(db, "第四级", ns)
+
+    def test_demo_data_is_idempotent_and_regions_do_not_duplicate(self):
+        with w.database() as db:
+            portal.load_demo(db)
+            first = len(portal.categories(db))
+            portal.load_demo(db)
+            self.assertEqual(len(portal.categories(db)), first)
+            self.assertEqual(len(portal.industries(db)), 2)
+            self.assertEqual(len(portal.regions(db, level=1)), 34)
+
+    def test_search_hides_disabled_and_unpublished_companies(self):
+        with w.database() as db:
+            portal.save_industry(db, "I", 0)
+            portal.save_category(db, 1, "C", "c", "#155679", 0)
+            db.execute("insert into companies(name,enabled) values('On',1)")
+            db.execute("insert into companies(name,enabled) values('Off',0)")
+            portal.save_profile(db, 1, 1, 1, None, "s", "", "", True)
+            portal.save_profile(db, 2, 1, 1, None, "s", "", "", True)
+            self.assertEqual([r["name"] for r in portal.search(db)], ["On"])
+            portal.save_profile(db, 1, 1, 1, None, "s", "", "", False)
+            self.assertEqual(portal.search(db), [])
+            self.assertEqual([r["name"] for r in portal.search(db, q="nothing")], [])
+
+    def test_assets_are_a_whitelist(self):
+        self.assertIsNotNone(portal.public_asset_path("/portal/asset/hdri/manifest.json"))
+        self.assertIsNotNone(portal.public_asset_path("/portal/asset/ktx2/build/three.module.js"))
+        self.assertIsNone(portal.public_asset_path("/portal/asset/rocketbox/web/business-female-01.glb"))
+        self.assertIsNone(portal.public_asset_path("/media/1"))
+        self.assertIsNone(portal.public_asset_path("/portal/asset/hdri/../../secret"))
+
+
+class PortalTest(PilotServer):
+    """行业门户：匿名可读、展厅需登录、资源白名单、后台配置。"""
+
+    def seed_portal(self):
+        """One published company with one portal-published hall, plus a member account."""
+        with w.database() as db:
+            portal.save_industry(db, "智能装备", 0)
+            portal.save_category(db, 1, "工业机器人", "robot", "#155679", 0)
+            portal.save_scenario(db, "汽车产线", 0)
+            db.execute("insert into companies(name,enabled) values('Acme',1)")
+            db.execute("insert into companies(name,enabled) values('Hidden',1)")
+            portal.save_profile(db, 1, 1, 1, None, "做机器人的", "https://a.example", "0755", True)
+            portal.set_scenarios(db, 1, [1])
+            db.execute("insert into templates(name,description,config) values('T','t','{}')")
+            db.execute("insert into halls(id,company,template,name,draft) values(9,1,1,'Acme Hall','{}')")
+            db.execute("insert into hall_state(hall,revision,live_revision,live_config) values(9,1,1,'{}')")
+            portal.set_hall_portal(db, 9, True)
+            db.execute("insert into halls(id,company,template,name,draft) values(10,1,1,'Private Hall','{}')")
+            db.execute("insert into hall_state(hall,revision,live_revision,live_config) values(10,1,1,'{}')")
+            w.add_user(db, "acme", self.password, "member", 1)
+        return 9
+
+    def test_entrance_is_anonymous_and_carries_the_3d_payload(self):
+        self.seed_portal()
+        _, body = self.request("portal", "")
+        self.assertIn("工业机器人", body)
+        self.assertIn("/portal/c/robot", body)
+        self.assertIn('<script type="module" src="/portal.js">', body)
+        self.assertIn('id="portalData"', body)
+        self.assertIn('id="heroNote"', body)          # 无 WebGL 时的降级提示
+        self.assertIn("分类导航", body)                # 列表同时是降级入口
+
+    def test_category_and_company_pages_with_search(self):
+        self.seed_portal()
+        _, body = self.request("portal/c/robot", "")
+        self.assertIn("Acme", body)
+        self.assertNotIn("Hidden", body)             # 未发布到门户
+        _, filtered = self.request("portal/c/robot?q=zzz", "")
+        self.assertIn("没有匹配", filtered)
+        _, searched = self.request("portal/c/robot?scenario=1", "")
+        self.assertIn("Acme", searched)
+        _, company = self.request("portal/company/1", "")
+        self.assertIn("做机器人的", company)
+        self.assertIn("/portal/hall/9", company)
+        self.assertIn("汽车产线", company)
+        self.request("portal/company/2", status=404)   # 没有门户资料的隐藏企业
+
+    def test_public_hall_needs_login_but_not_membership(self):
+        self.seed_portal()
+        _, notice = self.request("portal/hall/9", "")
+        self.assertIn("登录", notice)
+        cookie = self.login("acme")
+        _, page = self.request("portal/hall/9", cookie)
+        self.assertIn("返回门户", page)                # 读者只会看到门户入口，不是工作台
+        self.request("portal/hall/10", "", status=404)  # 没勾选发布
+        self.request("portal/hall/999", "", status=404)
+
+    def test_portal_asset_whitelist_keeps_tenant_assets_private(self):
+        self.seed_portal()
+        _, three = self.request("portal/asset/ktx2/build/three.module.js", "")
+        self.assertIn("WebGLRenderer", three)
+        _, hdri = self.request("portal/asset/hdri/manifest.json", "")
+        self.assertIn("items", hdri)
+        self.request("portal/asset/rocketbox/web/business-male-01.glb", "", status=404)
+        self.request("portal/asset/../deploy/install.sh", "", status=404)
+        self.request("assets/ktx2/build/three.module.js", "", status=401)  # 引擎路径仍受会话保护
+
+    def test_portal_admin_page_is_platform_only(self):
+        self.request("portal-admin", "", status=403)
+        root = self.login("platform")
+        _, body = self.request("portal-admin", root)
+        self.assertIn("行业门户配置", body)
+        self.assertIn("分类（每个分类 = 一座 3D 展览馆）", body)
+
+    def test_platform_configures_the_portal_over_http(self):
+        root = self.login("platform")
+        self.request("portal-industry", root, {"name": "智能装备", "sort": "1", "enabled": "1"}, 303)
+        self.request("portal-category", root, {"industry": "1", "name": "工业机器人", "slug": "robot",
+                                               "theme": "#2b7fb8", "sort": "0", "enabled": "1"}, 303)
+        self.request("portal-scenario", root, {"name": "汽车产线", "sort": "0", "enabled": "1"}, 303)
+        self.request("portal-region", root, {"name": "深圳市"}, 303)
+        detail = self.request("portal-admin", root)[1]
+        self.assertIn("robot", detail)
+        self.assertIn("汽车产线", detail)
+        self.assertIn("深圳市", detail)
+        # 非法输入被拒绝
+        self.request("portal-category", root, {"industry": "1", "name": "X", "slug": "Bad Slug!",
+                                               "theme": "#2b7fb8"}, 400)
+        self.request("portal-category", root, {"industry": "1", "name": "X", "slug": "x",
+                                               "theme": "red"}, 400)
+        # 分类与行业不一致
+        with w.database() as db:
+            portal.save_industry(db, "绿色建材", 5)
+            portal.save_category(db, 2, "节能门窗", "window", "#155679", 0)
+            db.execute("insert into companies(name,enabled) values('Acme',1)")
+        self.request("portal-profile", root, {"company": "1", "industry": "1", "category": "2",
+                                              "portal": "1"}, 400)
+        # 载入示例数据
+        self.request("portal-demo", root, {}, 303)
+        self.assertIn("数控机床", self.request("portal-admin", root)[1])
+
+    def test_company_profile_publishes_and_powers_the_directory(self):
+        root = self.login("platform")
+        with w.database() as db:
+            portal.save_industry(db, "智能装备", 0)
+            portal.save_category(db, 1, "工业机器人", "robot", "#155679", 0)
+            portal.save_scenario(db, "汽车产线", 0)
+            db.execute("insert into companies(name,enabled) values('Acme',1)")
+        self.request("portal-profile", root, {"company": "1", "industry": "1", "category": "1",
+                                              "sc1": "1", "summary": "做机器人的",
+                                              "site": "https://a.example", "portal": "1"}, 303)
+        _, body = self.request("portal/c/robot", "")
+        self.assertIn("Acme", body)
+        self.assertIn("汽车产线", body)
+        # 取消「发布到门户」后立即从目录消失
+        self.request("portal-profile", root, {"company": "1", "industry": "1", "category": "1"}, 303)
+        self.assertNotIn("Acme", self.request("portal/c/robot", "")[1])
+        # 门户资料字段上限
+        self.request("portal-profile", root, {"company": "1", "summary": "x" * 601}, 400)
 
 
 class CommercialTest(unittest.TestCase):
