@@ -59,6 +59,9 @@ sync/_tmp/
 sync/out/
 sync/in/
 
+# ---- 设计样张（只为讨论用，不进版本库）----
+cover-samples/
+
 # ---- 许可证与密钥（绝不入库）----
 *.key
 *.pub
