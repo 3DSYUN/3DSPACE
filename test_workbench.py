@@ -631,6 +631,28 @@ class PortalModelTest(unittest.TestCase):
             self.assertEqual(portal.search(db), [])
             self.assertEqual([r["name"] for r in portal.search(db, q="nothing")], [])
 
+    def test_solutions_are_a_second_tag_dimension(self):
+        with w.database() as db:
+            portal.save_industry(db, "智能装备", 0)
+            portal.save_category(db, 1, "工业机器人", "robot", "#155679", 0)
+            portal.save_solution(db, "整线交付", 0)
+            portal.save_solution(db, "备件服务", 1)
+            portal.save_scenario(db, "汽车产线", 0)
+            db.execute("insert into companies(name,enabled) values('A',1)")
+            portal.save_profile(db, 1, 1, 1, None, "", "", "", True)
+            portal.set_solutions(db, 1, [1])
+            portal.set_scenarios(db, 1, [1])
+            self.assertEqual([r["name"] for r in portal.solutions(db)], ["整线交付", "备件服务"])
+            self.assertEqual(portal.company_solutions(db, 1), [1])
+            self.assertEqual([r["name"] for r in portal.search(db, solution=1)], ["A"])
+            self.assertEqual([r["name"] for r in portal.search(db, solution=2)], [])
+            # 两个维度互不影响，且能同时用
+            self.assertEqual([r["name"] for r in portal.search(db, scenario=1, solution=1)], ["A"])
+            self.assertEqual([r["name"] for r in portal.search(db, scenario=2)], [])
+            row = portal.search(db, solution=1)[0]
+            self.assertEqual(row["scenario_names"], "汽车产线")
+            self.assertEqual(row["solution_names"], "整线交付")
+
     def test_assets_are_a_whitelist(self):
         self.assertIsNotNone(portal.public_asset_path("/portal/assets/hdri/manifest.json"))
         self.assertIsNotNone(portal.public_asset_path("/portal/assets/ktx2/build/three.module.js"))
@@ -642,6 +664,12 @@ class PortalModelTest(unittest.TestCase):
         self.assertIsNone(portal.public_asset_path("/portal/assets/ktx2/build/three-bridge.js"))
 
 
+def sample_png(color="red", size=(8, 8)):
+    buffer = io.BytesIO()
+    Image.new("RGB", size, color).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
 class PortalSeedMixin:
     """One published company with one portal-published hall, plus a member account."""
 
@@ -650,16 +678,21 @@ class PortalSeedMixin:
             portal.save_industry(db, "智能装备", 0)
             portal.save_category(db, 1, "工业机器人", "robot", "#155679", 0)
             portal.save_scenario(db, "汽车产线", 0)
+            portal.save_solution(db, "整线交付", 0)
             db.execute("insert into companies(name,enabled) values('Acme',1)")
             db.execute("insert into companies(name,enabled) values('Hidden',1)")
             portal.save_profile(db, 1, 1, 1, None, "做机器人的", "https://a.example", "0755", True)
             portal.set_scenarios(db, 1, [1])
+            portal.set_solutions(db, 1, [1])
             db.execute("insert into templates(name,description,config) values('T','t','{}')")
             db.execute("insert into halls(id,company,template,name,draft) values(9,1,1,'Acme Hall','{}')")
             db.execute("insert into hall_state(hall,revision,live_revision,live_config) values(9,1,1,'{}')")
             portal.set_hall_portal(db, 9, True)
             db.execute("insert into halls(id,company,template,name,draft) values(10,1,1,'Private Hall','{}')")
             db.execute("insert into hall_state(hall,revision,live_revision,live_config) values(10,1,1,'{}')")
+            # 形象墙 Logo：Logo 墙直接用这个
+            logo = w.library.store(db, 1, "Logo.png", "image", "image/png", sample_png("red"))
+            w.library.place(db, 9, "live", "logo", logo)
             w.add_user(db, "acme", self.password, "member", 1)
             w.add_user(db, "boss", self.password, "admin", 1)
         return 9
@@ -732,6 +765,37 @@ class PortalTest(PortalSeedMixin, PilotServer):
         self.request("portal/assets/../deploy/install.sh", "", status=404)
         self.request("portal/assets/nope.js", "", status=404)
         self.request("assets/ktx2/build/three.module.js", "", status=401)  # 引擎路径仍受会话保护
+
+    def test_logo_wall_filters_and_shows_logos(self):
+        self.seed_portal()
+        _, page = self.request("portal/wall", "")
+        self.assertIn("Logo 墙", page)
+        self.assertIn('class="wall"', page)
+        self.assertIn('<img src="/portal/logo/1.png"', page)
+        self.assertIn("Acme", page)
+        self.assertNotIn("Hidden", page)                     # 未发布到门户的不出现
+        self.assertIn("整线交付", page)                       # 解决方案标签
+        self.assertIn('action="/portal/wall"', page)
+        # 按解决方案 / 场景 / 关键词筛选
+        self.assertIn("Acme", self.request("portal/wall?solution=1", "")[1])
+        self.assertNotIn("Acme", self.request("portal/wall?solution=9", "")[1])
+        self.assertIn("Acme", self.request("portal/wall?scenario=1", "")[1])
+        self.assertIn("Acme", self.request("portal/wall?category=1", "")[1])
+        self.assertNotIn("Acme", self.request("portal/wall?q=zzz", "")[1])
+        # 筛选后的页面不参与收录
+        self.assertIn("noindex,follow", self.request("portal/wall?solution=1", "")[1])
+        self.assertNotIn("noindex", self.request("portal/wall", "")[1])
+
+    def test_logo_endpoint_serves_the_uploaded_logo_or_a_monogram(self):
+        self.seed_portal()
+        _, uploaded = self.request("portal/logo/1.png", binary=True)
+        self.assertEqual(uploaded, sample_png("red"))        # 企业上传的形象墙 Logo
+        with w.database() as db:                             # 没有 Logo 的企业 -> 首字方块
+            db.execute("insert into companies(name,enabled) values('Gamma',1)")
+            portal.save_profile(db, 3, 1, 1, None, "", "", "", True)
+        _, mono = self.request("portal/logo/3.png", binary=True)
+        self.assertTrue(mono.startswith(b"\x89PNG\r\n\x1a\n"), mono[:8])
+        self.request("portal/logo/2.png", status=404)         # 未公开的企业不可枚举
 
     def test_portal_admin_page_is_platform_only(self):
         self.request("portal-admin", "", status=403)
@@ -1081,7 +1145,7 @@ class MetricsModelTest(unittest.TestCase):
             metrics.record(db, "company", 7)
             metrics.record(db, "hall", 9)
             self.assertEqual(metrics.totals(db, 30),
-                             {"portal": 3, "category": 0, "company": 1, "hall": 1})
+                             {"portal": 3, "category": 0, "company": 1, "hall": 1, "wall": 0})
             self.assertEqual(metrics.top(db, "hall")[0]["target"], "9")
             with self.assertRaises(ValueError):
                 metrics.record(db, "bogus")
@@ -1148,8 +1212,10 @@ class MetricsTest(PortalSeedMixin, PilotServer):
         self.request("portal/c/robot", "")
         self.request("portal/company/1", "")
         self.request("portal/hall/9", "")
-        totals, data = self.wait_views({"portal": 2, "category": 1, "company": 1, "hall": 1})
-        self.assertEqual(totals, {"portal": 2, "category": 1, "company": 1, "hall": 1})
+        self.request("portal/wall", "")
+        expected = {"portal": 2, "category": 1, "company": 1, "hall": 1, "wall": 1}
+        totals, data = self.wait_views(expected)
+        self.assertEqual(totals, expected)
         self.assertEqual((data["company"], data["halls"][9]), (1, 1))
 
     def test_tenant_sees_only_its_own_numbers(self):

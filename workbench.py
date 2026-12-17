@@ -374,6 +374,9 @@ def portal_manage(db, user, path, data):
     elif path == "/portal-scenario":
         portal.save_scenario(db, field(data, "name", 40), integer(data, "sort", 0, 9999, "排序"),
                              bool(data.get("enabled")), ident)
+    elif path == "/portal-solution":
+        portal.save_solution(db, field(data, "name", 40), integer(data, "sort", 0, 9999, "排序"),
+                             bool(data.get("enabled")), ident)
     elif path == "/portal-region":
         portal.add_region(db, field(data, "name", 40), chosen("parent") or None)
     elif path == "/portal-profile":
@@ -383,6 +386,8 @@ def portal_manage(db, user, path, data):
                             (data.get("phone") or "").strip(), bool(data.get("portal")))
         portal.set_scenarios(db, company,
                              [int(k[2:]) for k in data if k.startswith("sc") and k[2:].isdigit() and data[k]])
+        portal.set_solutions(db, company,
+                             [int(k[2:]) for k in data if k.startswith("so") and k[2:].isdigit() and data[k]])
     elif path == "/portal-hall":
         hall = number(data, "hall")
         if not db.execute("select 1 from halls where id=? and company>0", (hall,)).fetchone():

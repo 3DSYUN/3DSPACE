@@ -127,6 +127,23 @@ code{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;backgrou
 }
 @media print{footer{display:none}details{break-inside:avoid}}
 
+/* Logo 墙：一屏看完一批企业 */
+.wall{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.wall-item{display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px;
+  background:#fff;border:1px solid var(--line);border-radius:var(--radius);
+  text-decoration:none;color:inherit;text-align:center;transition:transform .12s ease}
+.wall-item:hover{border-color:var(--brand);box-shadow:0 2px 12px #1020301f;transform:translateY(-2px)}
+.wall-item img{width:100%;height:auto;aspect-ratio:1/1;object-fit:contain;border-radius:10px;
+  background:#f7fafc;border:1px solid var(--line)}
+.wall-item b{font-size:15px;line-height:1.3}
+.wall-item small{color:var(--muted);font-size:12px;line-height:1.35}
+@media(max-width:560px){
+  .wall{grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:10px}
+  .wall-item{padding:10px;gap:6px}
+  .wall-item b{font-size:14px}
+  .wall-item small{font-size:11px}
+}
+
 /* 行业门户：3D 门厅、企业卡片与只读展厅 */
 .hero{position:relative;height:min(62vh,560px);min-height:320px;overflow:hidden;
   border-radius:var(--radius);border:1px solid #d5e2ec;margin:14px 0;

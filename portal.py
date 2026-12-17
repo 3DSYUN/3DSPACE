@@ -5,6 +5,7 @@
 
 默认什么都不公开：企业要在后台归类并勾选「发布到门户」，展厅要单独勾选「发布到门户」。
 """
+import io
 import json
 import re
 from pathlib import Path
@@ -19,6 +20,7 @@ import ui
 
 ROOT = Path(__file__).resolve().parent
 escape = ui.escape
+FONT_PATH = ROOT / "runtime" / "fonts" / "wqy-microhei.ttc"
 BRAND = settings.brand(settings.load())
 # 工作台在规范地址上；二级域名打开时「进入工作台」要跳回那里，不能让用户原地打转。
 WORKBENCH = (settings.load()["server"]["origin"] or "").rstrip("/") or "/"
@@ -73,6 +75,12 @@ create table if not exists categories(
 create table if not exists scenarios(
  id integer primary key autoincrement, name text unique not null,
  sort integer not null default 0, enabled integer not null default 1);
+create table if not exists solutions(
+ id integer primary key autoincrement, name text unique not null,
+ sort integer not null default 0, enabled integer not null default 1);
+create table if not exists company_solutions(
+ company integer not null references companies on delete cascade,
+ solution integer not null references solutions on delete cascade, primary key(company,solution));
 create table if not exists regions(
  id integer primary key autoincrement, parent integer references regions on delete cascade,
  name text not null, level integer not null check(level between 1 and 3), unique(parent,name));
@@ -154,6 +162,105 @@ def scenarios(db, only_enabled=False):
     return db.execute(sql).fetchall()
 
 
+def solutions(db, only_enabled=False):
+    sql = "select * from solutions" + (" where enabled=1" if only_enabled else "") + " order by sort, name"
+    return db.execute(sql).fetchall()
+
+
+def save_solution(db, name, sort=0, enabled=True, ident=None):
+    if ident:
+        db.execute("update solutions set name=?,sort=?,enabled=? where id=?", (name, sort, int(enabled), ident))
+        return ident
+    return db.execute("insert into solutions(name,sort,enabled) values(?,?,?)",
+                      (name, sort, int(enabled))).lastrowid
+
+
+def set_solutions(db, company, ids):
+    db.execute("delete from company_solutions where company=?", (company,))
+    for sid in sorted({int(i) for i in ids}):
+        if db.execute("select 1 from solutions where id=?", (sid,)).fetchone():
+            db.execute("insert into company_solutions(company,solution) values(?,?)", (company, sid))
+
+
+def company_solutions(db, company):
+    return [r[0] for r in db.execute("select solution from company_solutions where company=?", (company,))]
+
+
+# ------------------------------------------------- 企业 Logo（Logo 墙用）-
+
+_MONOGRAM = {}
+# 没有上传 Logo 时的首字底色（都够深，白字清晰）
+MONOGRAM_COLORS = ("#155679", "#0f6e5c", "#8a5a12", "#7a2f4f", "#2f5aa8",
+                   "#4b6b2f", "#6b4b8a", "#1f6b8a", "#8a3b2f", "#3f5b8a")
+
+
+def logo_bytes(db, company):
+    """企业形象墙的 Logo：优先线上版，其次草稿；都没有则 None。"""
+    for version in ("live", None):
+        sql = """select m.data from placements p join media m on m.id=p.asset
+                 where p.slot='logo' and p.hall in (select id from halls where company=?)"""
+        params = [company]
+        if version:
+            sql += " and p.version=?"
+            params.append(version)
+        else:
+            sql += " and p.version<>'live'"
+        sql += " limit 1"
+        row = db.execute(sql, params).fetchone()
+        if row and row[0]:
+            return row[0]
+    return None
+
+
+def monogram_bytes(name, color, size=256):
+    """没 Logo 时的首字方块：颜色稳定（同一家企业永远同一个色）。"""
+    key = ((name or "?")[:1], color, size)
+    if key in _MONOGRAM:
+        return _MONOGRAM[key]
+    from PIL import Image, ImageDraw, ImageFont
+    raw = color.lstrip("#")
+    if len(raw) == 3:
+        raw = "".join(ch * 2 for ch in raw)
+    image = Image.new("RGB", (size, size), tuple(int(raw[i:i + 2], 16) for i in (0, 2, 4)))
+    draw = ImageDraw.Draw(image)
+    char = (name or "?").strip()[:1] or "?"
+    font = None
+    if FONT_PATH.is_file():
+        try:
+            font = ImageFont.truetype(str(FONT_PATH), int(size * 0.5))
+        except OSError:
+            font = None
+    if font is not None:
+        box = draw.textbbox((0, 0), char, font=font)
+        draw.text(((size - (box[2] - box[0])) / 2 - box[0], (size - (box[3] - box[1])) / 2 - box[1]),
+                  char, font=font, fill=(255, 255, 255))
+    data = io.BytesIO()
+    image.save(data, "PNG")
+    _MONOGRAM[key] = payload = data.getvalue()
+    return payload
+
+
+def brand_logo(db, company):
+    """Logo 墙用的方形图：企业上传的 Logo，或按名字生成的首字方块。
+
+    只缓存生成出来的首字方块（按「首字 + 颜色」做内容寻址），上传的 Logo 每次现查，
+    这样企业换了 Logo 立刻生效。
+    """
+    row = db.execute("select name from companies where id=?", (company,)).fetchone()
+    name = row[0] if row else ""
+    data = logo_bytes(db, company)
+    if data:
+        return data, "image/png"
+    theme = None
+    prof = profile(db, company)
+    if prof and prof["category"]:
+        cat = db.execute("select theme from categories where id=?", (prof["category"],)).fetchone()
+        theme = cat[0] if cat else None
+    color = theme if theme and THEME.fullmatch(theme) else \
+        MONOGRAM_COLORS[sum(name.encode("utf-8")) % len(MONOGRAM_COLORS)]
+    return monogram_bytes(name, color), "image/png"
+
+
 def regions(db, level=None, parent=None):
     where, params = [], []
     if level:
@@ -222,7 +329,7 @@ def published_halls(db, company):
                          order by hp.sort, h.name""", (company,)).fetchall()
 
 
-def search(db, q="", industry="", category="", scenario="", region="", limit=80):
+def search(db, q="", industry="", category="", scenario="", solution="", region="", limit=80):
     """Only companies with an enabled profile that is published to the portal."""
     clauses = ["c.enabled=1", "p.portal=1"]
     params = [int(scenario) if scenario else -1]
@@ -238,6 +345,9 @@ def search(db, q="", industry="", category="", scenario="", region="", limit=80)
     if scenario:
         clauses.append("exists(select 1 from company_scenarios cs where cs.company=c.id and cs.scenario=?)")
         params.append(int(scenario))
+    if solution:
+        clauses.append("exists(select 1 from company_solutions cs where cs.company=c.id and cs.solution=?)")
+        params.append(int(solution))
     if region:
         ids = descendant_ids(db, region) or [-1]
         clauses.append("p.region in (" + ",".join("?" * len(ids)) + ")")
@@ -245,6 +355,8 @@ def search(db, q="", industry="", category="", scenario="", region="", limit=80)
     sql = ("select c.id,c.name,p.summary,p.site,p.phone,p.industry,p.category,p.region,"
            "(select group_concat(s.name,'、') from company_scenarios cs join scenarios s on s.id=cs.scenario"
            " where cs.company=c.id) as scenario_names,"
+           "(select group_concat(s.name,'、') from company_solutions cs join solutions s on s.id=cs.solution"
+           " where cs.company=c.id) as solution_names,"
            "(select count(*) from company_scenarios cs where cs.company=c.id and cs.scenario=?) as hits,"
            "(select count(*) from halls h join hall_portal hp on hp.hall=h.id join hall_state st on st.hall=h.id"
            " where h.company=c.id and hp.published=1 and st.live_revision is not null) as halls "
@@ -416,11 +528,13 @@ def _search_form(db, action, state):
 
     industries_options = [("", "全部行业")] + [(r["id"], r["name"]) for r in industries(db, True)]
     scenarios_options = [("", "全部场景")] + [(r["id"], r["name"]) for r in scenarios(db, True)]
+    solutions_options = [("", "全部解决方案")] + [(r["id"], r["name"]) for r in solutions(db, True)]
     regions_options = [("", "全部地区")] + [(r["id"], r["label"]) for r in region_tree(db)]
     return ('<form method="get" action="' + escape(action) + '" class="toolbar">'
             '<label>名称或关键词<input name="q" value="' + escape(state.get("q", "")) + '"></label>'
             + pick("industry", "行业", industries_options, state.get("industry", ""))
             + pick("scenario", "场景", scenarios_options, state.get("scenario", ""))
+            + pick("solution", "解决方案", solutions_options, state.get("solution", ""))
             + pick("region", "地区", regions_options, state.get("region", ""))
             + ui.select("category", "分类",
                         "".join(f'<option value="{r["id"]}"'
@@ -428,7 +542,7 @@ def _search_form(db, action, state):
                                 f'{escape(r["industry_name"])} / {escape(r["name"])}</option>'
                                 for r in categories(db, only_enabled=True)),
                         required=False)
-            + "<button>搜索</button></form>")
+            + "<button>筛选</button></form>")
 
 
 def _company_cards(db, rows):
@@ -522,6 +636,61 @@ def tenant_page(db, company, user=None, base="", root=""):
     return _company_view(db, row, profile(db, company), user, base=base, root=root)
 
 
+def _wall_items(db, rows):
+    """Logo 墙的每一格：整格可点，方形 Logo + 企业名 + 分类/地区 + 标签。"""
+    items = []
+    for row in rows:
+        cat = db.execute("select name from categories where id=?", (row["category"],)).fetchone() \
+            if row["category"] else None
+        bits = [b for b in ((cat[0] if cat else ""),
+                            region_label(db, row["region"]) if row["region"] else "") if b]
+        tags = "、".join(t for t in (row["scenario_names"], row["solution_names"]) if t)
+        items.append(
+            f'<a class="wall-item" href="/portal/company/{row["id"]}">'
+            f'<img src="/portal/logo/{row["id"]}.png" alt="{escape(row["name"])}" loading="lazy"'
+            f' width="256" height="256">'
+            f'<b>{escape(row["name"])}</b>'
+            + (f'<small>{escape(" · ".join(bits))}</small>' if bits else "")
+            + (f'<small>{escape(tags)}</small>' if tags else "")
+            + "</a>")
+    return "".join(items)
+
+
+def wall_page(db, query, user=None, base="", root=""):
+    """Logo 墙：一屏看完一批企业，可按 行业/分类/场景/解决方案/地区/关键词 过滤。"""
+    state = {"q": query.get("q", ""), "industry": query.get("industry", ""),
+             "category": query.get("category", ""), "scenario": query.get("scenario", ""),
+             "solution": query.get("solution", ""), "region": query.get("region", "")}
+    rows = search(db, q=state["q"], industry=state["industry"], category=state["category"],
+                  scenario=state["scenario"], solution=state["solution"], region=state["region"],
+                  limit=200)
+    filtered = any(state.values())
+    body = (ui.page_header("企业 Logo 墙", _nav(user))
+            + ui.section("筛选", _search_form(db, "/portal/wall", state), cls="lead")
+            + ui.section(f"共 {len(rows)} 家企业",
+                         ('<div class="wall">' + _wall_items(db, rows) + "</div>") if rows
+                         else ui.hint("没有匹配的企业。试试放宽筛选条件。"))
+            + ui.actions(ui.btn("返回门户", "/portal", ghost=True)))
+    url = absolute("/portal/wall", base)
+    page_seo = {"title": "企业 Logo 墙 · 行业门户",
+                "description": "按行业、分类、场景、解决方案与地区筛选企业，一屏看完。",
+                "canonical": url,
+                "robots": "noindex,follow" if filtered else "",
+                "jsonld": seo.collection(
+                    "企业 Logo 墙", url,
+                    [(r["name"], company_canonical(db, r["id"], base, root)) for r in rows][:60])}
+    return body, page_seo
+
+
+def wall_logo(db, company):
+    """Logo 墙用的图：只放行已发布到门户的企业，避免被拿来枚举私有企业。"""
+    row = db.execute("""select 1 from companies c join company_profiles p on p.company=c.id
+                        where c.id=? and c.enabled=1 and p.portal=1""", (company,)).fetchone()
+    if not row:
+        raise PortalError(404, "企业未公开。")
+    return brand_logo(db, company)
+
+
 def entrance_page(db, user=None, base=""):
     """3D 门厅（等距上帝视角的展馆街区）+ 分类卡片列表（无 WebGL 时的降级入口）。
 
@@ -542,7 +711,8 @@ def entrance_page(db, user=None, base=""):
     if rows:
         links = [ui.card(f'<b>{escape(r["name"])}</b><p class="muted">{escape(r["industry_name"])}</p>'
                          + ui.actions(ui.btn("进入展览馆", f'/portal/c/{r["slug"]}'))) for r in rows]
-        body = hero + _nav(user) + ui.section("分类导航", ui.grid(links, 3))
+        body = hero + _nav(user) + ui.actions(ui.btn("企业 Logo 墙", "/portal/wall")) \
+            + ui.section("分类导航", ui.grid(links, 3))
     else:
         body = hero + _nav(user) + ui.section("还没有分类", ui.hint("请平台管理员在后台配置行业与分类。"))
     body += '<script type="application/json" id="portalData">' + \
@@ -563,18 +733,20 @@ def category_page(db, slug, query, user=None, base="", root=""):
     if not row or not row["enabled"]:
         raise PortalError(404, "分类不存在。")
     state = {"q": query.get("q", ""), "industry": query.get("industry", ""),
-             "scenario": query.get("scenario", ""), "region": query.get("region", ""),
-             "category": query.get("category", "") or row["id"]}
+             "scenario": query.get("scenario", ""), "solution": query.get("solution", ""),
+             "region": query.get("region", ""), "category": query.get("category", "") or row["id"]}
     rows = search(db, q=state["q"], industry=state["industry"], category=state["category"],
-                  scenario=state["scenario"], region=state["region"])
-    shown = bool(state["q"] or state["industry"] or state["scenario"] or state["region"])
+                  scenario=state["scenario"], solution=state["solution"], region=state["region"])
+    shown = bool(state["q"] or state["industry"] or state["scenario"] or state["solution"]
+                 or state["region"])
     title = f'{row["industry_name"]} / {row["name"]}'
     body = (ui.page_header(title, _nav(user))
-            + ui.section("搜索企业", _search_form(db, f"/portal/c/{slug}", state), cls="lead")
+            + ui.section("筛选企业", _search_form(db, f"/portal/c/{slug}", state), cls="lead")
             + ui.section(f"共 {len(rows)} 家企业",
                          ui.grid(_company_cards(db, rows), 3) if rows
                          else ui.hint("没有匹配的企业。试试放宽筛选条件。"))
-            + ui.actions(ui.btn("返回门户", "/portal", ghost=True)))
+            + ui.actions(ui.btn("看本分类的 Logo 墙", f'/portal/wall?category={row["id"]}'),
+                         ui.btn("返回门户", "/portal", ghost=True)))
     url = absolute(f"/portal/c/{slug}", base)
     blocks = seo.collection(title, url,
                             [(r["name"], company_canonical(db, r["id"], base, root)) for r in rows],
@@ -597,6 +769,14 @@ def handle(h, db, user, post, root=""):
         body, page_seo = entrance_page(db, user, base)
         metrics.record_view(h, db, "portal")
         return h.reply(200, body, body_class="portal", seo=page_seo)
+    if path == "/portal/wall":
+        body, page_seo = wall_page(db, _query(h.path), user, base, root)
+        metrics.record_view(h, db, "wall")
+        return h.reply(200, body, body_class="portal", seo=page_seo)
+    match = re.fullmatch(r"/portal/logo/([1-9]\d{0,14})\.png", path)
+    if match:
+        data, mime = wall_logo(db, int(match[1]))
+        return scene.send(h, data, mime, None, cache="public, max-age=3600")
     match = re.fullmatch(r"/portal/c/([a-z0-9-]{1,48})", path)
     if match:
         body, page_seo = category_page(db, match[1], _query(h.path), user, base, root)
@@ -687,6 +867,14 @@ def _scenario_form(row=None):
             + ui.form("portal-scenario", "", "保存场景"))
 
 
+def _solution_form(row=None):
+    return (f'<input type="hidden" name="id" value="{row["id"] if row else ""}">'
+            + ui.input_box("name", "解决方案名称", limit=40) + ui.input_box("sort", "排序", "number")
+            + f'<label class="check"><input type="checkbox" name="enabled" value="1"'
+              f'{" checked" if not row or row["enabled"] else ""}> 启用</label>'
+            + ui.form("portal-solution", "", "保存解决方案"))
+
+
 def _region_form(db):
     return (ui.select("parent", "上级地区（留空 = 新增一级）",
                       _options(region_tree(db), "label", blank="（作为一级地区）"), required=False)
@@ -699,7 +887,9 @@ def _profile_form(db):
     if not companies:
         return ui.hint("还没有企业。先在首页「开通企业」。")
     scs = scenarios(db, True)
-    boxes = "".join(ui.checkbox(f"sc{s['id']}", s["name"]) for s in scs) or ui.hint("还没有场景标签。")
+    sols = solutions(db, True)
+    sc_boxes = "".join(ui.checkbox(f"sc{s['id']}", s["name"]) for s in scs) or ui.hint("还没有场景标签。")
+    so_boxes = "".join(ui.checkbox(f"so{s['id']}", s["name"]) for s in sols) or ui.hint("还没有解决方案。")
     return (ui.select("company", "企业", _options(companies, blank=None))
             + ui.select("industry", "行业", _options(industries(db), blank="（不限）"), required=False)
             + ui.select("category", "主分类",
@@ -708,7 +898,8 @@ def _profile_form(db):
             + ui.select("region", "地区", _options(region_tree(db), "label", blank="（不限）"), required=False)
             + ui.textarea("summary", "企业简介（≤600 字）")
             + ui.input_box("site", "网址", limit=120) + ui.input_box("phone", "电话", limit=120)
-            + ui.fieldset("应用场景", boxes)
+            + ui.fieldset("应用场景", sc_boxes)
+            + ui.fieldset("解决方案", so_boxes)
             + '<label class="check"><input type="checkbox" name="portal" value="1"> 发布到门户（公开可见）</label>'
             + ui.form("portal-profile", "", "保存企业资料"))
 
@@ -735,10 +926,13 @@ def admin_page(db):
     inds = industries(db)
     cats = categories(db)
     scs = scenarios(db)
+    sols = solutions(db)
     body = ui.section("概览", ui.pills([("行业", str(len(inds))), ("分类", str(len(cats))),
-                                        ("场景", str(len(scs))),
+                                        ("场景", str(len(scs))), ("解决方案", str(len(sols))),
                                         ("一级地区", str(len(regions(db, level=1))))])
-                      + ui.actions(ui.btn("预览门户", "/portal"), ui.btn("返回工作台", "/", ghost=True)),
+                      + ui.actions(ui.btn("预览门户", "/portal"),
+                                   ui.btn("预览 Logo 墙", "/portal/wall"),
+                                   ui.btn("返回工作台", "/", ghost=True)),
                       cls="lead")
     body += ui.section("行业", "".join(f'<p><b>{escape(r["name"])}</b> · 排序 {r["sort"]}'
                                        f'{" · 已停用" if not r["enabled"] else ""}</p>' for r in inds)
@@ -754,6 +948,10 @@ def admin_page(db):
                                            f'{" · 已停用" if not r["enabled"] else ""}</p>' for r in scs)
                        or ui.hint("还没有场景标签。"))
     body += ui.details("新增 / 修改场景", _scenario_form())
+    body += ui.section("解决方案", "".join(f'<p>{escape(r["name"])}'
+                                           f'{" · 已停用" if not r["enabled"] else ""}</p>' for r in sols)
+                       or ui.hint("还没有解决方案。"))
+    body += ui.details("新增 / 修改解决方案", _solution_form())
     body += ui.details("地区（三级）", _region_form(db))
     body += ui.advanced("更多（企业归类、展厅公开、示例数据）", [
         ui.details("企业归类与公开", _profile_form(db)),

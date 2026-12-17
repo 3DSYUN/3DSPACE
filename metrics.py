@@ -14,9 +14,10 @@ create table if not exists portal_views(
 create index if not exists portal_views_kind on portal_views(kind, target);
 """
 
-# 页面类别：门户首页 / 分类页 / 企业主页 / 展厅
-KINDS = ("portal", "category", "company", "hall")
-LABELS = {"portal": "门户首页", "category": "分类页", "company": "企业主页", "hall": "展厅"}
+# 页面类别：门户首页 / 分类页 / 企业主页 / 展厅 / Logo 墙
+KINDS = ("portal", "category", "company", "hall", "wall")
+LABELS = {"portal": "门户首页", "category": "分类页", "company": "企业主页",
+          "hall": "展厅", "wall": "Logo 墙"}
 
 KEEP_DAYS = 400
 
