@@ -23,6 +23,7 @@ ORIGIN=""
 RESTORE=""
 PANEL_MODE=auto
 PIP_INDEX=""
+CONFIG_FILE=""
 
 usage() {
   cat <<'EOF'
@@ -34,6 +35,7 @@ usage() {
   --with-nginx          即使检测到宝塔也强制安装系统 Nginx（一般不需要）
   --listen <端口>       没有面板时 Nginx 的对外端口，默认 80
   --pip-index <地址>    安装 Python 依赖用的镜像，例如 https://pypi.tuna.tsinghua.edu.cn/simple
+  --config <文件>       可选。安装单一配置文件到 /etc/showroom/showroom.ini（域名/端口/品牌）
   --app-dir <目录>      程序目录，默认 /opt/showroom
   --data-dir <目录>     数据目录，默认 /var/lib/showroom
   --backup-dir <目录>   备份目录，默认 /var/backups/showroom
@@ -47,6 +49,7 @@ while [ $# -gt 0 ]; do
     --listen) LISTEN_PORT="${2:-}"; shift 2 ;;
     --restore) RESTORE="${2:-}"; shift 2 ;;
     --pip-index) PIP_INDEX="${2:-}"; shift 2 ;;
+    --config) CONFIG_FILE="${2:-}"; shift 2 ;;
     --app-dir) APP_DIR="${2:-}"; shift 2 ;;
     --data-dir) DATA_DIR="${2:-}"; shift 2 ;;
     --backup-dir) BACKUP_DIR="${2:-}"; shift 2 ;;
@@ -127,6 +130,7 @@ install -d -m 750 /etc/showroom
 step "3/9 复制程序到 $APP_DIR"
 if [ "$SRC_DIR" != "$APP_DIR" ]; then
   rsync -a --delete --exclude '__pycache__' --exclude '*.pyc' --exclude '.git' --exclude '/venv' \
+        --exclude '/config/showroom.ini' \
         "$SRC_DIR"/ "$APP_DIR"/
 fi
 chown -R root:root "$APP_DIR"
@@ -147,6 +151,14 @@ fi
 chown -R root:root "$APP_DIR/venv"
 
 step "5/9 写入配置 $ENV_FILE"
+# 可选的单一配置文件：域名/端口/品牌都放在一个文件里，环境变量仍可覆盖其中各项。
+CONFIG_LINE=""
+if [ -n "$CONFIG_FILE" ]; then
+  [ -f "$CONFIG_FILE" ] || { echo "找不到配置文件：$CONFIG_FILE"; exit 1; }
+  install -m 640 -o root -g showroom "$CONFIG_FILE" /etc/showroom/showroom.ini
+  CONFIG_LINE="SHOWROOM_CONFIG=/etc/showroom/showroom.ini"
+  echo "已安装单一配置文件：/etc/showroom/showroom.ini"
+fi
 cat > "$ENV_FILE" <<EOF
 # 由 deploy/install.sh 生成；修改后执行 sudo systemctl restart showroom
 SHOWROOM_DATA_DIR=$DATA_DIR
@@ -156,6 +168,7 @@ SHOWROOM_ORIGIN=$ORIGIN
 SHOWROOM_NO_BROWSER=1
 SHOWROOM_BACKUP_DIR=$BACKUP_DIR
 SHOWROOM_BACKUP_KEEP_DAYS=14
+$CONFIG_LINE
 EOF
 # 属主 root、属组 showroom：服务账号和备份任务都能读到配置，其他系统用户读不到。
 chown root:showroom "$ENV_FILE"

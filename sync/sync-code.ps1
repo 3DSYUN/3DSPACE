@@ -36,6 +36,7 @@ Write-Host "=== 打包 $project ===" -ForegroundColor Cyan
 tar -czf $tar `
   --exclude="$name/.git" `
   --exclude="$name/venv" `
+  --exclude="$name/config/showroom.ini" `
   --exclude='*__pycache__*' `
   --exclude='*.pyc' `
   --exclude='*.sqlite3' `

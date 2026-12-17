@@ -6,6 +6,7 @@ import getpass
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -54,7 +55,12 @@ def copy_verified(source,destination):
             dest.execute("delete from sessions")
             dest.commit()
         # Publish only a fully verified, closed SQLite file. Never overwrite another job.
-        os.link(stage,destination)
+        # Hard links are unavailable on exFAT and some network/cloud volumes (WinError 1),
+        # so fall back to a plain copy: the file is already verified and still unpublished.
+        try:
+            os.link(stage,destination)
+        except OSError:
+            shutil.copyfile(stage,destination)
     return counts
 
 def deployment_check():

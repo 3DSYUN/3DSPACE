@@ -65,6 +65,29 @@ class PilotServer(unittest.TestCase):
 
 
 class PilotTest(PilotServer):
+    def test_brand_shell_and_pwa_assets(self):
+        _, home = self.request("")
+        self.assertIn('/manifest.webmanifest', home)
+        self.assertIn('name="theme-color"', home)
+        self.assertIn('<script src="/app.js"', home)
+        _, manifest = self.request("manifest.webmanifest")
+        self.assertIn('"theme_color": "#155679"', manifest)
+        _, app = self.request("app.js")
+        self.assertIn("serviceWorker", app)
+        _, sw = self.request("sw.js")
+        self.assertIn("fetch", sw)
+        _, icon = self.request("icon-192.png", binary=True)
+        self.assertTrue(icon.startswith(b"\x89PNG\r\n\x1a\n"), icon[:8])
+
+    def test_brand_footer_and_theme_follow_the_config(self):
+        original = dict(w.BRAND)
+        self.addCleanup(w.BRAND.update, original)
+        w.BRAND.update(footer="© 示例公司", powered_by="技术支持：示例科技", theme_color="#0a7d4f")
+        _, body = self.request("")
+        self.assertIn("© 示例公司", body)
+        self.assertIn("技术支持：示例科技", body)
+        self.assertIn("--brand:#0a7d4f", body)
+
     def test_company_boundary_and_snapshot(self):
         root = self.login("platform")
         for name in ("alpha","bravo"):
@@ -446,10 +469,47 @@ class DeployConfigTest(unittest.TestCase):
         self.assertIsNone(w.check_origin("HTTP://203.0.113.10", https_only=True))
 
     def test_data_dir_default(self):
-        with mock.patch.dict(os.environ, {"SHOWROOM_DATA_DIR": "/var/lib/showroom"}, clear=True):
+        # Point SHOWROOM_CONFIG at a missing file so a developer's own config/showroom.ini
+        # cannot change what these defaults resolve to.
+        missing = str(w.ROOT / "config" / ".absent-for-tests.ini")
+        with mock.patch.dict(os.environ, {"SHOWROOM_DATA_DIR": "/var/lib/showroom",
+                                          "SHOWROOM_CONFIG": missing}, clear=True):
             self.assertEqual(w.data_dir_default(), Path("/var/lib/showroom"))
-        with mock.patch.dict(os.environ, {"LOCALAPPDATA": "/tmp/local"}, clear=True):
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": "/tmp/local", "SHOWROOM_CONFIG": missing},
+                             clear=True):
             self.assertEqual(w.data_dir_default(), Path("/tmp/local") / "ShowroomV2")
+
+    def test_config_file_and_environment_precedence(self):
+        with tempfile.TemporaryDirectory(dir=w.ROOT) as tmp:
+            path = Path(tmp) / "showroom.ini"
+            path.write_text("[server]\nport = 9100\norigin = https://Brand.Example.com\n"
+                            "[brand]\nproduct_name = 客户展厅\ntheme_color = #ABCDEF\nfooter = © 客户公司\n",
+                            encoding="utf-8")
+            with mock.patch.dict(os.environ, {"SHOWROOM_CONFIG": str(path)}, clear=True):
+                values = w.config()
+                self.assertEqual(values["server"]["port"], "9100")
+                self.assertEqual(values["server"]["origin"], "https://Brand.Example.com")
+                brand = w.settings.brand(values)
+                self.assertEqual(brand["product_name"], "客户展厅")
+                self.assertEqual(brand["theme_color"], "#abcdef")
+                self.assertEqual(brand["footer"], "© 客户公司")
+            # Environment variables must beat the file (systemd / CI overrides).
+            with mock.patch.dict(os.environ, {"SHOWROOM_CONFIG": str(path), "SHOWROOM_PORT": "9200",
+                                              "SHOWROOM_PRODUCT_NAME": "环境展厅"}, clear=True):
+                values = w.config()
+                self.assertEqual(values["server"]["port"], "9200")
+                self.assertEqual(w.settings.brand(values)["product_name"], "环境展厅")
+
+    def test_brand_rejects_unsafe_values(self):
+        values = {"brand": dict(w.settings.DEFAULTS["brand"], theme_color="javascript:alert(1)",
+                                logo_url="javascript:alert(1)", product_name="   ")}
+        brand = w.settings.brand(values)
+        self.assertEqual(brand["theme_color"], "#155679")
+        self.assertEqual(brand["logo_url"], "")
+        self.assertEqual(brand["product_name"], "企业展厅")
+        good = w.settings.brand({"brand": dict(w.settings.DEFAULTS["brand"],
+                                               logo_url="https://cdn.example.com/logo.png")})
+        self.assertEqual(good["logo_url"], "https://cdn.example.com/logo.png")
 
     def test_create_platform_admin_once(self):
         tmp = tempfile.TemporaryDirectory(dir=w.ROOT)

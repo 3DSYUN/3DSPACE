@@ -4,6 +4,7 @@ import getpass
 import hashlib
 import hmac
 import html
+import io
 import http.cookies
 import json
 import os
@@ -22,6 +23,7 @@ from urllib.request import urlopen
 import scene
 import library
 import releases
+import settings
 import templates as studio
 from urllib.parse import urlsplit
 
@@ -29,24 +31,16 @@ ROOT = Path(__file__).resolve().parent
 ORIGIN_PATTERN = re.compile(r"(https?)://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(?::([1-9]\d{0,4}))?", re.I)
 MAX_DRAIN = 64 * 1024 * 1024  # matches the largest upload the workbench accepts
 
+def config():
+    """Resolve deployment settings each call: config file, then SHOWROOM_* overrides."""
+    return settings.load()
+
 def data_dir_default():
-    """Windows keeps %LOCALAPPDATA%\\ShowroomV2; servers set SHOWROOM_DATA_DIR."""
-    override = os.environ.get("SHOWROOM_DATA_DIR", "").strip()
-    if override:
-        return Path(override).expanduser()
-    base = os.environ.get("LOCALAPPDATA", "").strip()
-    if not base:
-        try:
-            base = str(Path.home())
-        except RuntimeError:
-            raise SystemExit("无法确定数据目录，请设置 SHOWROOM_DATA_DIR 环境变量。") from None
-    return Path(base) / "ShowroomV2"
+    """SHOWROOM_DATA_DIR (or the config file) wins; otherwise %LOCALAPPDATA%\\ShowroomV2."""
+    return settings.data_dir(config()["server"]["data_dir"])
 
 def port_default():
-    raw = os.environ.get("SHOWROOM_PORT", "").strip() or "8092"
-    if not re.fullmatch(r"[1-9]\d{0,4}", raw) or int(raw) > 65535:
-        raise SystemExit("SHOWROOM_PORT 必须是 1–65535 的端口号。")
-    return int(raw)
+    return settings.port(config()["server"]["port"])
 
 def check_origin(value, https_only=False):
     """Accept only scheme://host[:port] without path, query or credentials.
@@ -59,9 +53,11 @@ def check_origin(value, https_only=False):
         return None
     return m[0].lower()
 
+_SETTINGS = config()
+BRAND = settings.brand(_SETTINGS)
 DATA_DIR = data_dir_default()
 DB = DATA_DIR / "workbench.sqlite3"
-HOST = os.environ.get("SHOWROOM_HOST", "").strip() or "127.0.0.1"
+HOST = _SETTINGS["server"]["host"] or "127.0.0.1"
 PORT = port_default()
 BUILD_ID = "showroom-v3.2-20261216"
 URL = f"http://127.0.0.1:{PORT}"
@@ -338,6 +334,112 @@ def create_record(db, user, action, data):
     else:
         studio.clone(db,user["company"],number(data,"template"),field(data,"name"))
 
+# ---- 白标外壳：品牌、响应式样式与 PWA 资源 ---------------------------------
+SHELL_CSS = (
+    "*{box-sizing:border-box}"
+    "html{-webkit-text-size-adjust:100%}"
+    "body{margin:0;background:var(--bg);color:var(--ink);"
+    "font:16px/1.6 system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,'Noto Sans SC',sans-serif}"
+    "main{max-width:1100px;margin:0 auto;padding:20px max(16px,env(safe-area-inset-right)) 48px max(16px,env(safe-area-inset-left))}"
+    "header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:6px 0}"
+    "h1{font-size:clamp(20px,4vw,26px);margin:0;display:flex;align-items:center;gap:10px}"
+    "h2{font-size:clamp(17px,3vw,20px);margin-top:0}"
+    "section,details{padding:16px;margin:14px 0;background:#fff;border-radius:12px;border:1px solid var(--line)}"
+    "summary{cursor:pointer;font-weight:700}"
+    "label{display:block;margin:10px 0}"
+    "input,select,textarea,button{display:block;padding:11px;font:inherit;border:1px solid #aebcc6;"
+    "border-radius:8px;max-width:100%;min-height:44px}"
+    "input,textarea{width:100%}"
+    "button{background:var(--brand);border-color:var(--brand);color:#fff;cursor:pointer}"
+    "button:hover{filter:brightness(1.08)}"
+    "a{color:var(--brand)}"
+    "small{color:var(--muted)}"
+    "article+article{border-top:1px solid var(--line);margin-top:16px;padding-top:16px}"
+    "footer{margin:26px 0 0;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);"
+    "font-size:14px;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between}"
+    ".cols{display:grid;gap:14px;grid-template-columns:1fr}"
+    "@media(min-width:820px){.cols{grid-template-columns:1fr 1fr}}"
+    "@media(max-width:560px){main{padding-top:14px;padding-bottom:40px}section,details{padding:14px}}"
+    "@media print{footer{display:none}}"
+)
+
+APP_JS = ('if("serviceWorker" in navigator){addEventListener("load",()=>'
+          'navigator.serviceWorker.register("/sw.js").catch(()=>{}))}')
+# 极简 Service Worker：只为“添加到主屏幕”，不缓存任何内容，避免影响 3D 展厅与视频拖动。
+SW_JS = ("self.addEventListener('install',()=>self.skipWaiting());\n"
+         "self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));\n"
+         "self.addEventListener('fetch',()=>{});\n")
+
+_ICONS = {}
+
+
+def shell_css():
+    return (":root{--brand:%s;--bg:#f4f7f9;--ink:#162c3c;--line:#dfe6eb;--muted:#526570}"
+            % BRAND["theme_color"]) + SHELL_CSS
+
+
+def brand_logo(height=28):
+    if not BRAND["logo_url"]:
+        return ""
+    return (f'<img src="{escape(BRAND["logo_url"])}" alt="" height="{height}" '
+            f'style="height:{height}px;width:auto">')
+
+
+def brand_icon(size):
+    """Branded PNG icon rendered with Pillow and cached; works without any font installed."""
+    key = (size, BRAND["theme_color"], BRAND["product_name"])
+    cached = _ICONS.get(key)
+    if cached is not None:
+        return cached
+    from PIL import Image, ImageDraw, ImageFont
+    raw = BRAND["theme_color"].lstrip("#")
+    if len(raw) == 3:
+        raw = "".join(ch * 2 for ch in raw)
+    rgb = tuple(int(raw[i:i + 2], 16) for i in (0, 2, 4))
+    canvas = Image.new("RGBA", (size, size), rgb + (255,))
+    draw = ImageDraw.Draw(canvas)
+    initial = next((ch for ch in BRAND["product_name"] if ch.isascii() and ch.isalnum()), "")
+    font = None
+    if initial:
+        try:
+            font = ImageFont.load_default(size=int(size * 0.52))
+        except Exception:
+            font = None
+    if font is not None:
+        box = draw.textbbox((0, 0), initial, font=font)
+        draw.text(((size - (box[2] - box[0])) / 2 - box[0], (size - (box[3] - box[1])) / 2 - box[1]),
+                  initial, font=font, fill=(255, 255, 255, 255))
+    else:
+        pad = size // 4
+        draw.rounded_rectangle([pad, pad, size - pad, size - pad], radius=size // 12,
+                               outline=(255, 255, 255, 255), width=max(2, size // 28))
+    buffer = io.BytesIO()
+    canvas.save(buffer, "PNG")
+    data = _ICONS[key] = buffer.getvalue()
+    return data
+
+
+def brand_asset(h, path):
+    """Public brand-derived assets: PWA manifest, icons and the tiny app/service scripts."""
+    if path == "/app.js":
+        return scene.send(h, APP_JS.encode(), "text/javascript", cache="no-store")
+    if path == "/sw.js":
+        return scene.send(h, SW_JS.encode(), "text/javascript", cache="no-store")
+    if path == "/manifest.webmanifest":
+        manifest = {"name": BRAND["product_name"], "short_name": BRAND["product_name"][:12],
+                    "start_url": "/", "scope": "/", "display": "standalone",
+                    "background_color": "#f4f7f9", "theme_color": BRAND["theme_color"],
+                    "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
+                              {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png",
+                               "purpose": "any maskable"}]}
+        return scene.send(h, json.dumps(manifest, ensure_ascii=False).encode(),
+                          "application/manifest+json", cache="no-store")
+    match = re.fullmatch(r"/icon-(192|512)\.png", path)
+    if match:
+        return scene.send(h, brand_icon(int(match[1])), "image/png", cache="no-store")
+    raise Notice(404, "页面不存在。")
+
+
 class Handler(BaseHTTPRequestHandler):
     def read_body(self, size):
         """Read request bytes and remember how many were taken.
@@ -378,13 +480,22 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
     def reply(self, status, body, cookie=None):
-        page = ('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-                '<title>企业展厅工作台</title><style>*{box-sizing:border-box}body{margin:0;background:#f4f7f9;color:#162c3c;font:16px/1.6 system-ui,sans-serif}'
-                'main{max-width:760px;margin:6vh auto;padding:0 20px}header{display:flex;align-items:center;justify-content:space-between}h1{font-size:24px}h2{font-size:19px;margin-top:0}'
-                'section,details{padding:20px;margin:16px 0;background:white;border-radius:12px;border:1px solid #dfe6eb}summary{cursor:pointer;font-weight:bold}'
-                'label{display:block;margin:10px 0}input,select,textarea,button{display:block;padding:9px;font:inherit;border:1px solid #aebcc6;border-radius:6px;max-width:100%}'
-                'input,textarea{width:100%}button{background:#155679;color:white;cursor:pointer}small{color:#526570}article+article{border-top:1px solid #ddd;margin-top:16px;padding-top:16px}</style>'
-                '<main>' + body + '</main></html>').encode()
+        footer = ""
+        if BRAND["footer"] or BRAND["powered_by"]:
+            footer = ("<footer><span>" + escape(BRAND["footer"]) + "</span><span>"
+                      + escape(BRAND["powered_by"]) + "</span></footer>")
+        page = ('<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
+                '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
+                '<meta name="color-scheme" content="light">'
+                f'<meta name="theme-color" content="{escape(BRAND["theme_color"])}">'
+                '<meta name="apple-mobile-web-app-capable" content="yes">'
+                f'<meta name="apple-mobile-web-app-title" content="{escape(BRAND["product_name"])}">'
+                f'<title>{escape(BRAND["product_name"])}</title>'
+                '<link rel="manifest" href="/manifest.webmanifest">'
+                '<link rel="apple-touch-icon" href="/icon-192.png">'
+                f'<style>{shell_css()}</style>'
+                '<main>' + body + footer + '</main>'
+                '<script src="/app.js" defer></script></html>').encode()
         self.send_response(status)
         external = (getattr(self.server, "external_origin", None) or "").lower()
         if cookie:
@@ -398,8 +509,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         if external.startswith("https://"):
             self.send_header("Strict-Transport-Security", "max-age=31536000")
-        scripts = "; script-src 'self'" if self.path == "/library" and status == 200 else ""
-        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" + scripts + ("; connect-src 'self'; img-src 'self'; media-src 'self'" if scripts else ""))
+        self.send_header("Content-Security-Policy",
+                         "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                         "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' blob: data:; "
+                         "manifest-src 'self'; worker-src 'self'; form-action 'self'; "
+                         "frame-ancestors 'none'; base-uri 'none'")
         self.send_header("Content-Length", str(len(page)))
         self.end_headers()
         self.wfile.write(page)
@@ -437,6 +551,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "max-age=604800")
             self.end_headers()
             return
+        if not post and (self.path in ("/app.js", "/sw.js", "/manifest.webmanifest")
+                         or re.fullmatch(r"/icon-(192|512)\.png", self.path)):
+            return brand_asset(self, self.path)
         jar = http.cookies.SimpleCookie()
         jar.load(self.headers.get("Cookie", ""))
         token = hashlib.sha256((jar["sid"].value if "sid" in jar else "").encode()).hexdigest()
@@ -464,8 +581,12 @@ class Handler(BaseHTTPRequestHandler):
             if not post:
                 if self.path != "/":
                     raise Notice(404, "页面不存在。")
-                title = "企业展厅" if not user else {"platform":"平台管理","admin":"企业工作台","member":"企业展厅"}[user["role"]]
-                return self.reply(200, f"<header><h1>{title}</h1>" + (form("logout", "", "退出") if user else "") + "</header>" + home(db, user))
+                titles = {"platform": BRAND["platform_name"], "admin": BRAND["workbench_name"],
+                          "member": BRAND["hall_name"]}
+                title = titles[user["role"]] if user else BRAND["hall_name"]
+                return self.reply(200, f"<header><h1>{brand_logo()}{escape(title)}</h1>"
+                                       + (form("logout", "", "退出") if user else "")
+                                       + "</header>" + home(db, user))
             if self.headers.get_content_type() != "application/x-www-form-urlencoded":
                 raise Notice(415, "表单格式不正确。")
             size = self.headers.get("Content-Length", "")
@@ -537,7 +658,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def open_browser(url):
     """Servers have no desktop; never block or fail on a missing browser."""
-    if os.environ.get("SHOWROOM_NO_BROWSER", "").strip().lower() not in ("", "0", "no", "false"):
+    if settings.as_bool(config()["server"]["no_browser"]):
         return
     if sys.platform != "win32" and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         return
@@ -628,7 +749,7 @@ if __name__ == "__main__":
             DB=args.data_dir.resolve()/"workbench.sqlite3"
         if args.origin and args.https_origin:
             parser.error("--origin 与 --https-origin 只能用一个")
-        raw=(args.origin or args.https_origin or os.environ.get("SHOWROOM_ORIGIN","")).strip()
+        raw=(args.origin or args.https_origin or config()["server"]["origin"]).strip()
         origin=check_origin(raw,https_only=bool(args.https_origin)) if raw else None
         if raw and not origin:
             parser.error("外部地址格式应为 https://域名 或 http://IP[:端口]，不含路径")
