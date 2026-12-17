@@ -255,8 +255,8 @@ def feature_boxes():
                        "".join(ui.checkbox(key, label) for key, label in plans.FEATURES.items()))
 
 
-def plans_section(db):
-    """Platform-only: licence status, tenant plan assignment and the plan catalogue."""
+def plans_panel(db):
+    """Platform-only licence + plan panels, returned as collapsible blocks for the 「更多」 drawer."""
     state = licence(db)
     info = [f'<p>{escape(state["message"])}</p>']
     if state["state"] in ("valid", "expired"):
@@ -265,33 +265,36 @@ def plans_section(db):
                     + (f'（剩余 {state["days"]} 天）' if state["days"] is not None else "") + "</p>")
         if state["max_companies"] is not None:
             info.append(f'<p>企业上限：{state["max_companies"]} 家</p>')
-    install = ('<details><summary>安装 / 更新许可证</summary>'
-               + form("license", '<label>许可证令牌<textarea name="token" rows="4"></textarea></label>', "保存许可证")
-               + form("license", '<input type="hidden" name="token" value="">', "移除许可证（回到不限制）")
-               + "</details>")
+    licence_block = ui.details(
+        "许可证：安装与状态",
+        "".join(info)
+        + form("license", ui.textarea("token", "许可证令牌", rows=4), "保存许可证")
+        + form("license", '<input type="hidden" name="token" value="">', "移除许可证（回到不限制）"))
     companies = db.execute("select id,name from companies where id>0 order by name").fetchall()
     assigned = "".join(f'<p>{escape(r["name"])} · {escape(plans.limits(db, r["id"])["name"])}</p>'
                        for r in companies)
     pick = "".join(f'<option value="{p["code"]}">{escape(p["name"])}（{p["quota_mib"]} MiB）</option>'
                    for p in plans.catalog(db))
-    assign = (form("assign-plan", options("company", "企业", companies)
-                   + '<label>套餐<select name="code"><option value="">不限制（取消套餐）</option>'
-                   + pick + "</select></label>", "分配套餐") if companies else "")
+    assign_block = ui.details(
+        "套餐：给企业分配",
+        (assigned or "暂无企业")
+        + (form("assign-plan", options("company", "企业", companies)
+                + '<label>套餐<select name="code"><option value="">不限制（取消套餐）</option>'
+                + pick + "</select></label>", "分配套餐") if companies else ""))
     catalogue = "".join(
         f'<p>{escape(p["name"])}（{p["code"]}）· 空间 {p["quota_mib"]} MiB · 展厅 {p["max_halls"]} · '
         f'会员 {p["max_members"]} · 功能：'
         + escape("、".join(plans.FEATURES.get(f, f) for f in json.loads(p["features"])) or "仅图片") + "</p>"
         for p in plans.catalog(db))
-    editor = ('<details><summary>新增 / 修改档位</summary>'
-              + form("plan", input_box("code", "档位代码（小写字母/数字）", limit=24)
-                     + input_box("name", "档位名称")
-                     + input_box("quota_mib", "空间（MiB）", "number")
-                     + input_box("max_halls", "展厅上限", "number")
-                     + input_box("max_members", "会员上限", "number")
-                     + feature_boxes(), "保存档位") + "</details>")
-    return section("商业授权与套餐", "".join(info) + install
-                   + "<details><summary>各企业套餐</summary>" + (assigned or "暂无企业") + assign + "</details>"
-                   + "<details><summary>档位目录</summary>" + catalogue + "</details>" + editor)
+    catalogue_block = ui.details("套餐：档位目录", catalogue)
+    editor_block = ui.details("套餐：新增 / 修改档位", form(
+        "plan", input_box("code", "档位代码（小写字母/数字）", limit=24)
+        + input_box("name", "档位名称")
+        + input_box("quota_mib", "空间（MiB）", "number")
+        + input_box("max_halls", "展厅上限", "number")
+        + input_box("max_members", "会员上限", "number")
+        + feature_boxes(), "保存档位"))
+    return [licence_block, assign_block, catalogue_block, editor_block]
 
 
 def administrate(db, user, path, data):
@@ -341,66 +344,130 @@ def home(db, user):
                                        + input_box("password", "密码", "password", 128), "登录"))
     if user["role"] == "member":
         rows = db.execute("""select h.id,h.name from halls h join hall_state s on s.hall=h.id
-                            where company=? and live_revision is not null order by h.id desc""",(user["company"],))
-        return section("我的展厅", "".join(f'<p><a href="/scene/{r["id"]}-live">{escape(r["name"])} · 进入展厅</a></p>' for r in rows)
-                       or "<p>暂无已发布展厅。企业发布后，将在这里展示。</p>")
+                            where company=? and live_revision is not null order by h.id desc""",(user["company"],)).fetchall()
+        cards = [ui.card(f'<b>{escape(r["name"])}</b>'
+                         + ui.actions(ui.btn("进入展厅", f'/scene/{r["id"]}-live'))) for r in rows]
+        return ui.section("我的展厅", ui.grid(cards, 2) if cards
+                          else ui.hint("暂无已发布展厅。企业发布后，将在这里展示。"))
     if user["role"] == "platform":
         companies = db.execute("select id,name from companies where id>0 order by name").fetchall()
         templates = db.execute("""select t.id,t.name,t.description,d.hall,s.live_revision,s.revision from templates t
             join template_designs d on d.template=t.id join hall_state s on s.hall=d.hall order by t.name""").fetchall()
         published = [r for r in templates if r["live_revision"] is not None]
-        rows = db.execute("""select c.name,group_concat(t.name,'、') as names from companies c
-            left join grants g on g.company=c.id left join templates t on t.id=g.template where c.id>0 group by c.id order by c.name""")
-        body = section("企业与授权", "".join(f'<p><b>{escape(r["name"])}</b> · {escape(r["names"] or "暂无模板")}</p>'
-                                            for r in rows) or "<p>先开通一家企业，再为它分配模板。</p>")
-        body += "<details><summary>开通企业</summary>" + form("company", input_box("name", "企业名称") + account_fields(), "创建企业和管理员") + "</details>"
-        body += "<details><summary>制作模板</summary>" + form("template", input_box("name", "模板名称")
-            + input_box("description", "模板简介", limit=240)
-            + '<label>配置来源<select name="source"><option value="standard">RC5 标准配置</option><option value="custom">粘贴 RC5 配置 JSON</option></select></label>'
-            + '<label>自定义配置（选标准时无需填写）<textarea name="config"></textarea></label>', "创建模板草稿") + "</details>"
-        body += section("模板设计室", '<p><a href="/library">打开平台模板素材库</a></p><p>先编辑模板，在预览中发布后，再授权给企业。已创建的企业副本不随模板变更。</p>')
+        state = licence(db)
+        used_total = sum(library.usage(db, co["id"])[0] for co in companies)
+        # 第一屏只放一眼要看懂的状态，其余按重要度往下排
+        body = ui.section("概览", ui.pills([
+            ("企业", f"{len(companies)} 家"),
+            ("模板", f"{len(templates)} 个 · 已发布 {len(published)}"),
+            ("素材占用", f"{used_total/library.MIB:.2f} MiB"),
+            ("授权", {"valid": "有效", "expired": "已过期", "invalid": "无效", "none": "未安装"}[state["state"]]),
+        ]) + ui.actions(ui.btn("平台模板素材库", "/library")), cls="lead")
+
+        # 主要工作对象：平台模板
         if templates:
-            cards = [ui.card(f'<b>{escape(r["name"])}</b> · '+
-                             ('未发布' if r["live_revision"] is None else '已发布' if r["live_revision"]==r["revision"] else '有未发布修改')+
-                             f'<p>{escape(r["description"])}</p><a href="/scene/{r["hall"]}-edit">设计模板</a> · '
-                             f'<a href="/scene/{r["hall"]}-preview">预览与发布</a>') for r in templates]
-            body += section("平台模板", ui.grid(cards, 2))
+            cards = [ui.card(f'<b>{escape(r["name"])}</b> · '
+                             + ('未发布' if r["live_revision"] is None else
+                                '已发布' if r["live_revision"] == r["revision"] else '有未发布修改')
+                             + f'<p>{escape(r["description"])}</p>'
+                             + ui.actions(ui.btn("设计模板", f'/scene/{r["hall"]}-edit'),
+                                          ui.btn("预览与发布", f'/scene/{r["hall"]}-preview', ghost=True)))
+                     for r in templates]
+            body += ui.section("平台模板", ui.grid(cards, 2))
+        else:
+            body += ui.section("平台模板", ui.hint("还没有模板。用下面的「制作模板」创建一个，再设计并发布给企业。"))
+
+        # 常用动作只留最简单的表单；带参数的复杂选项在「更多」里
+        body += ui.details("制作模板", ui.hint("默认使用 RC5 标准配置；创建后在 3D 场景里设计空间与布展。")
+                           + form("template", input_box("name", "模板名称")
+                                  + input_box("description", "模板简介", limit=240)
+                                  + '<input type="hidden" name="source" value="standard">', "创建模板草稿"))
+
+        # 企业与授权：企业、模板授权、套餐、空间用量合并成一行一家
+        granted = db.execute("""select c.id,c.name,group_concat(t.name,'、') as names from companies c
+            left join grants g on g.company=c.id left join templates t on t.id=g.template
+            where c.id>0 group by c.id order by c.name""").fetchall()
+        lines = []
+        for co in granted:
+            used, limit = library.usage(db, co["id"])
+            lines.append(f'<p><b>{escape(co["name"])}</b> · {escape(co["names"] or "暂无模板")}'
+                         f' · {escape(plans.limits(db, co["id"])["name"])}'
+                         f' · {used/library.MIB:.2f} / {limit/library.MIB:g} MiB</p>')
+        body += ui.section("企业与授权", "".join(lines) or ui.hint("先开通一家企业，再为它分配模板。"))
+        body += ui.details("开通企业", ui.hint("创建企业时会同时生成该企业的管理员账号。")
+                           + form("company", input_box("name", "企业名称") + account_fields(), "创建企业和管理员"))
         if companies and published:
-            body += section("分配模板", form("grant", options("company", "企业", companies)
+            body += ui.section("分配模板", form("grant", options("company", "企业", companies)
                 + options("template", "模板", published)
                 + '<label>操作<select name="mode"><option value="allow">授权使用</option><option value="deny">撤销授权</option></select></label>', "确认"))
+
+        # 复杂与低频功能：全部收进一个「更多」抽屉
+        more = [ui.details("制作模板（自定义配置 JSON）", form("template", input_box("name", "模板名称")
+                    + input_box("description", "模板简介", limit=240)
+                    + '<label>配置来源<select name="source"><option value="standard">RC5 标准配置</option>'
+                      '<option value="custom">粘贴 RC5 配置 JSON</option></select></label>'
+                    + '<label>自定义配置（选标准时无需填写）<textarea name="config"></textarea></label>',
+                    "创建模板草稿"))]
         if companies:
             stats = []
             for co in companies:
-                used,limit = library.usage(db,co["id"])
+                used, limit = library.usage(db, co["id"])
                 stats.append(f'<p>{escape(co["name"])}：{used/library.MIB:.2f} / {limit/library.MIB:g} MiB</p>')
-            body += '<details><summary>企业空间配额</summary>' + "".join(stats) + form("quota",options("company","企业",companies)
-                    +input_box("mib","配额（MiB；0 表示停止新增）","number"),"保存配额")+"</details>"
-        return body + plans_section(db) + operations_panel(db, user)
+            more.append(ui.details("企业空间配额（手动覆盖套餐）", "".join(stats)
+                                   + form("quota", options("company", "企业", companies)
+                                          + input_box("mib", "配额（MiB；0 表示停止新增）", "number"), "保存配额")))
+        more += plans_panel(db)
+        more.append(operations_panel(db, user))
+        body += ui.advanced("更多（高级设置与运维）", more,
+                            hint="需要填参数或很少用到的功能都在这里，日常使用不必展开。")
+        return body
+
+    # 企业工作台
     c = user["company"]
     halls = db.execute("""select h.id,h.name,t.name as source,s.live_revision from halls h join templates t on t.id=h.template
-                         left join hall_state s on s.hall=h.id where h.company=? order by h.id desc""", (c,))
-    body = section("我的展厅", "".join(f'<p><b>{escape(h["name"])}</b> · <a href="/scene/{h["id"]}-edit">编辑草稿</a> · '
-                           + (f'<a href="/scene/{h["id"]}-live">查看已发布版</a>' if h["live_revision"] is not None else '未发布')
-                           + f' <small>来自 {escape(h["source"])}</small></p>'+releases.controls(db,h["id"]) for h in halls)
-                   or "<p>还没有展厅，从下方选择模板开始。</p>")
-    templates = db.execute("""select t.* from templates t join grants g on g.template=t.id
-        join template_designs d on d.template=t.id join hall_state s on s.hall=d.hall
-        where company=? and s.live_revision is not null order by t.name""", (c,))
-    cards = [ui.card(f'<b>{escape(t["name"])}</b><p>{escape(t["description"])}</p>' +
-                     form("hall", f'<input type="hidden" name="template" value="{t["id"]}">'
-                            + input_box("name", "新展厅名称"), "创建草稿")) for t in templates]
-    used,limit=library.usage(db,c)
-    body += section("素材", f'<a href="/library">打开企业素材库</a> · {used/library.MIB:.2f} / {limit/library.MIB:g} MiB')
-    body += section("可用模板", ui.grid(cards, 2) if cards else "<p>暂无可用模板，请联系平台管理员。</p>")
+                         left join hall_state s on s.hall=h.id where h.company=? order by h.id desc""", (c,)).fetchall()
     limits = plans.limits(db, c)
     counts = plans.used(db, c)
-    body += section("服务套餐", f'<p>{escape(limits["name"])} · 展厅 {counts["halls"]}/'
-                    + ("不限" if limits["max_halls"] is None else str(limits["max_halls"]))
-                    + f' · 会员 {counts["members"]}/'
-                    + ("不限" if limits["max_members"] is None else str(limits["max_members"])) + "</p>")
-    members = db.execute("select login from users where company=? and role='member' order by login", (c,))
-    return body + "<details><summary>企业会员</summary><p>" + ("、".join(escape(r["login"]) for r in members) or "暂无普通会员") + "</p>" + form("member", account_fields(), "添加普通会员") + "</details>"+operations_panel(db,user)
+    used, limit = library.usage(db, c)
+
+    def cap(value):
+        return "不限" if value is None else str(value)
+
+    body = ui.section("概览", ui.pills([
+        ("展厅", f'{counts["halls"]}/{cap(limits["max_halls"])}'),
+        ("套餐", limits["name"]),
+        ("素材", f"{used/library.MIB:.2f} / {limit/library.MIB:g} MiB"),
+        ("会员", f'{counts["members"]}/{cap(limits["max_members"])}'),
+    ]) + ui.actions(ui.btn("打开企业素材库", "/library")), cls="lead")
+
+    # 主要工作对象：本企业的展厅
+    cards = []
+    for h in halls:
+        buttons = ui.btn("编辑草稿", f'/scene/{h["id"]}-edit')
+        if h["live_revision"] is not None:
+            buttons += ui.btn("查看已发布版", f'/scene/{h["id"]}-live', ghost=True)
+        mark = "" if h["live_revision"] is not None else ' <span class="pill">未发布</span>'
+        cards.append(ui.card(f'<b>{escape(h["name"])}</b> <small>来自 {escape(h["source"])}</small>{mark}'
+                             + ui.actions(buttons) + releases.controls(db, h["id"])))
+    body += ui.section("我的展厅", ui.grid(cards, 2) if cards
+                       else ui.hint("还没有展厅，从下方「可用模板」创建第一个。"))
+
+    templates = db.execute("""select t.* from templates t join grants g on g.template=t.id
+        join template_designs d on d.template=t.id join hall_state s on s.hall=d.hall
+        where company=? and s.live_revision is not null order by t.name""", (c,)).fetchall()
+    cards = [ui.card(f'<b>{escape(t["name"])}</b><p>{escape(t["description"])}</p>'
+                     + form("hall", f'<input type="hidden" name="template" value="{t["id"]}">'
+                            + input_box("name", "新展厅名称"), "创建草稿")) for t in templates]
+    body += ui.section("可用模板", ui.grid(cards, 2) if cards else ui.hint("暂无可用模板，请联系平台管理员。"))
+
+    # 辅助信息与运维：折叠起来
+    members = db.execute("select login from users where company=? and role='member' order by login", (c,)).fetchall()
+    body += ui.advanced("更多（会员与账号运维）", [
+        ui.details("企业会员", "<p>" + ("、".join(escape(r["login"]) for r in members) or "暂无普通会员") + "</p>"
+                   + form("member", account_fields(), "添加普通会员")),
+        operations_panel(db, user),
+    ], hint="日常布展不需要用到这些。")
+    return body
 
 def create_record(db, user, action, data):
     required = {"company": "platform", "template": "platform", "grant": "platform", "member": "admin", "hall": "admin"}

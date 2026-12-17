@@ -159,7 +159,7 @@ def library_page(db,c,platform=False):
     groupnew = ui.details("新建资源组", '<form method="post" action="/library/group">'
                           '<label>资源组名称<input required name="name" maxlength="80"></label>'
                           '<button>创建</button></form>')
-    filters = ('<section><h2>筛选与排序</h2><div class="toolbar">'
+    filters = ui.details("筛选与排序", '<div class="toolbar">'
                '<label>分类<select id="kind"><option value="">全部分类</option>'
                + "".join(f'<option value="{k}">{v}</option>' for k, v in KINDS.items())
                + '</select></label><label>资源组<select id="grp"><option value="">全部资源组</option>'
@@ -167,7 +167,7 @@ def library_page(db,c,platform=False):
                '<label>排序<select id="sort"><option value="id">最新上传</option>'
                '<option value="size">空间占用最大</option></select></label>'
                '<label class="check"><input id="unused" type="checkbox"> 仅看未引用</label>'
-               '</div></section>')
+               '</div>')
     return (header + space + upload + groupnew + filters
             + '<div id="files" class="grid cols-2">'
             + ("".join(cards) or '<p class="muted">尚无素材。</p>')

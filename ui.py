@@ -94,6 +94,21 @@ button.ghost{background:#fff;color:var(--brand)}
 .list>p{margin:8px 0}
 .stack>*+*{margin-top:10px}
 .pill{display:inline-block;padding:2px 10px;border-radius:999px;background:#eaf1f6;color:var(--brand);font-size:13px;font-weight:600}
+.pill b{font-weight:700}
+
+/* 概览：优先展示重要信息与主要动作 */
+section.lead{border-color:#c9dbe8;box-shadow:0 2px 10px #1020301a}
+.pills{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
+.actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0 0}
+a.btn{
+  display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:11px 18px;
+  border-radius:8px;background:var(--brand);color:var(--brand-ink);text-decoration:none;font-weight:600;
+}
+a.btn.ghost{background:#fff;color:var(--brand);border:1px solid var(--brand)}
+
+/* 「更多」抽屉：区分于普通折叠面板 */
+details.advanced{margin:22px 0 0;border-style:dashed}
+details.advanced>summary{color:var(--muted)}
 
 /* 页脚 */
 footer{
@@ -172,6 +187,28 @@ def fieldset(legend, content):
 
 def pill(text):
     return f'<span class="pill">{escape(text)}</span>'
+
+
+def pills(pairs):
+    """概览用的关键指标胶囊：[(标签, 值), ...]"""
+    return '<p class="pills">' + "".join(
+        f'<span class="pill"><b>{escape(label)}</b> {escape(value)}</span>' for label, value in pairs) + "</p>"
+
+
+def btn(label, href, ghost=False):
+    return f'<a class="btn{" ghost" if ghost else ""}" href="{escape(href)}">{escape(label)}</a>'
+
+
+def actions(*items):
+    body = "".join(item for item in items if item)
+    return f'<p class="actions">{body}</p>' if body else ""
+
+
+def advanced(title, blocks, hint=""):
+    """把复杂或低频的功能收进一个抽屉，日常使用不必展开。"""
+    body = "".join(blocks)
+    note = f'<p class="muted">{escape(hint)}</p>' if hint else ""
+    return f'<details class="advanced"><summary>{escape(title)}</summary>{note}{body}</details>'
 
 
 def hint(text):
