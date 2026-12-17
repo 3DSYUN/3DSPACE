@@ -627,11 +627,14 @@ class PortalModelTest(unittest.TestCase):
             self.assertEqual([r["name"] for r in portal.search(db, q="nothing")], [])
 
     def test_assets_are_a_whitelist(self):
-        self.assertIsNotNone(portal.public_asset_path("/portal/asset/hdri/manifest.json"))
-        self.assertIsNotNone(portal.public_asset_path("/portal/asset/ktx2/build/three.module.js"))
-        self.assertIsNone(portal.public_asset_path("/portal/asset/rocketbox/web/business-female-01.glb"))
+        self.assertIsNotNone(portal.public_asset_path("/portal/assets/hdri/manifest.json"))
+        self.assertIsNotNone(portal.public_asset_path("/portal/assets/ktx2/build/three.module.js"))
+        self.assertIsNotNone(portal.public_asset_path("/portal/assets/rocketbox/web/business-female-01.glb"))
         self.assertIsNone(portal.public_asset_path("/media/1"))
-        self.assertIsNone(portal.public_asset_path("/portal/asset/hdri/../../secret"))
+        self.assertIsNone(portal.public_asset_path("/portal/assets/../deploy/install.sh"))
+        self.assertIsNone(portal.public_asset_path("/portal/assets/nope.js"))
+        # three-bridge.js 是生成出来的虚拟文件，由 static() 特判，不在 ASSETS 里
+        self.assertIsNone(portal.public_asset_path("/portal/assets/ktx2/build/three-bridge.js"))
 
 
 class PortalTest(PilotServer):
@@ -681,24 +684,44 @@ class PortalTest(PilotServer):
         self.assertIn("汽车产线", company)
         self.request("portal/company/2", status=404)   # 没有门户资料的隐藏企业
 
-    def test_public_hall_needs_login_but_not_membership(self):
+    def test_public_hall_is_anonymous_and_read_only(self):
         self.seed_portal()
-        _, notice = self.request("portal/hall/9", "")
-        self.assertIn("登录", notice)
-        cookie = self.login("acme")
-        _, page = self.request("portal/hall/9", cookie)
-        self.assertIn("返回门户", page)                # 读者只会看到门户入口，不是工作台
-        self.request("portal/hall/10", "", status=404)  # 没勾选发布
+        _, page = self.request("portal/hall/9", "")          # 匿名直接走进展厅
+        self.assertIn("返回门户", page)
+        self.assertIn("/media/", page)                       # 引擎会去取企业素材
+        self.request("portal/hall/10", "", status=404)        # 没勾选「发布到门户」
         self.request("portal/hall/999", "", status=404)
 
-    def test_portal_asset_whitelist_keeps_tenant_assets_private(self):
+    def test_anonymous_media_follows_the_published_hall(self):
         self.seed_portal()
-        _, three = self.request("portal/asset/ktx2/build/three.module.js", "")
+        blob = b"\x89PNG\r\n\x1a\n" + b"x" * 40
+        with w.database() as db:
+            live = w.library.store(db, 1, "poster.png", "image", "image/png", blob)
+            w.library.place(db, 9, "live", "D1-1", live)
+        with w.database() as db:
+            draft = w.library.store(db, 1, "draft.png", "image", "image/png", blob + b"d")
+            w.library.place(db, 9, "draft", "D2-1", draft)
+        with w.database() as db:
+            hidden = w.library.store(db, 1, "hidden.png", "image", "image/png", blob + b"h")
+            w.library.place(db, 10, "live", "D1-1", hidden)   # 展厅 10 未发布到门户
+        _, served = self.request(f"media/{live}", binary=True)
+        self.assertEqual(served, blob)
+        self.request(f"media/{draft}", status=403)        # 只在草稿里，不算公开
+        self.request(f"media/{hidden}", status=403)       # 所在展厅没发布到门户
+        self.request("media/999", status=403)
+
+    def test_portal_assets_serve_the_engine_but_not_tenant_data(self):
+        self.seed_portal()
+        _, three = self.request("portal/assets/ktx2/build/three.module.js", "")
         self.assertIn("WebGLRenderer", three)
-        _, hdri = self.request("portal/asset/hdri/manifest.json", "")
+        _, hdri = self.request("portal/assets/hdri/manifest.json", "")
         self.assertIn("items", hdri)
-        self.request("portal/asset/rocketbox/web/business-male-01.glb", "", status=404)
-        self.request("portal/asset/../deploy/install.sh", "", status=404)
+        _, bridge = self.request("portal/assets/ktx2/build/three-bridge.js", "")
+        self.assertIn("__V3_THREE", bridge)
+        self.request("portal/assets/ktx2/addons/loaders/KTX2Loader.js", "")   # 引擎依赖链
+        self.request("portal/assets/rocketbox/web/business-male-01.glb", "", binary=True)
+        self.request("portal/assets/../deploy/install.sh", "", status=404)
+        self.request("portal/assets/nope.js", "", status=404)
         self.request("assets/ktx2/build/three.module.js", "", status=401)  # 引擎路径仍受会话保护
 
     def test_portal_admin_page_is_platform_only(self):

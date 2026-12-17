@@ -1,7 +1,7 @@
 // 行业门户的 3D 门厅：按分类数程序化排布展览馆，点击进入分类。
 // 不依赖任何建模资源；没有 WebGL 时保持安静，由页面下方的分类列表兜底。
 // 需要 /portal/asset/… 白名单里的 three.module.js（见 portal.py PUBLIC_PREFIXES）。
-import * as THREE from "/portal/asset/ktx2/build/three.module.js";
+import * as THREE from "/portal/assets/ktx2/build/three.module.js";
 
 const host = document.getElementById("portal3d");
 const hint = document.getElementById("heroHint");

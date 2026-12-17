@@ -766,7 +766,8 @@ class Handler(BaseHTTPRequestHandler):
         if not post and (self.path in ("/app.js", "/sw.js", "/manifest.webmanifest")
                          or re.fullmatch(r"/icon-(192|512)\.png", self.path)):
             return brand_asset(self, self.path)
-        if not post and (self.path == "/portal.js" or self.path.startswith("/portal/asset/")):
+        if not post and (self.path == "/portal.js"
+                         or self.path.startswith(("/portal/assets/", "/portal/asset/"))):
             return portal.static(self, self.path)
         if not post and self.path == "/app.css":
             css = stylesheet()
@@ -790,7 +791,11 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.startswith(("/scene/","/assets/")):
                 return scene.handle(self,db,studio.scene_actor(db,user,self.path),post)
             if not post and self.path.startswith("/media/"):
-                return library.deliver(self,db,studio.media_actor(user),number({"id":self.path[7:]},"id"))
+                aid=number({"id":self.path[7:]},"id")
+                if user:
+                    return library.deliver(self,db,studio.media_actor(user),aid)
+                # 行业门户：匿名访客只能看被「发布到门户」的展厅当前版本引用到的素材。
+                return library.deliver_public(self,db,aid)
             if not post and self.path.startswith("/library"):
                 actor=studio.media_actor(user)
                 if not actor or actor["role"]!="admin":

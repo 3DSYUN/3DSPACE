@@ -257,15 +257,10 @@ def read_blob(db,aid,offset,length,chunk=4*1024*1024):
         offset+=len(block)
         left-=len(block)
 
-def deliver(h,db,user,aid):
-    if not user or user["role"] not in ("admin","member"):
-        raise LibraryError(403,"请使用企业账号。")
-    r=db.execute("""select id,mime,size from media m where id=? and company=? and
-                   (?='admin' or exists(select 1 from placements p join halls h on h.id=p.hall
-                     where h.company=m.company and p.asset=m.id and p.version='live'))""",(aid,user["company"],user["role"])).fetchone()
-    if not r:
-        raise LibraryError(404,"素材不可访问。")
-    size=r["size"]; first,last=0,size-1
+def stream(h,db,row,public=False):
+    """Send one media blob with Range support. The caller has already decided access."""
+    aid=row["id"]; size=row["size"]
+    first,last=0,size-1
     segment=h.headers.get("Range")
     if segment:
         m=re.fullmatch(r"bytes=(\d{0,14})-(\d{0,14})",segment)
@@ -278,14 +273,37 @@ def deliver(h,db,user,aid):
         if first>last:
             raise LibraryError(416,"读取范围超出文件。")
     h.send_response(206 if segment else 200)
-    h.send_header("Content-Type",r["mime"])
+    h.send_header("Content-Type",row["mime"])
     h.send_header("Accept-Ranges","bytes")
     if segment:
         h.send_header("Content-Range",f"bytes {first}-{last}/{size}")
     h.send_header("Content-Length",str(last-first+1))
-    h.send_header("Cache-Control","private, no-store")
+    # Portal visitors may share content through caches, so keep that copy short-lived.
+    h.send_header("Cache-Control","public, max-age=300" if public else "private, no-store")
     h.send_header("X-Content-Type-Options","nosniff")
     h.send_header("Content-Security-Policy","default-src 'none'; media-src 'self'; img-src 'self'")
     h.end_headers()
     for chunk in read_blob(db,aid,first,last-first+1):
         h.wfile.write(chunk)
+
+def deliver(h,db,user,aid):
+    if not user or user["role"] not in ("admin","member"):
+        raise LibraryError(403,"请使用企业账号。")
+    r=db.execute("""select id,mime,size from media m where id=? and company=? and
+                   (?='admin' or exists(select 1 from placements p join halls h on h.id=p.hall
+                     where h.company=m.company and p.asset=m.id and p.version='live'))""",(aid,user["company"],user["role"])).fetchone()
+    if not r:
+        raise LibraryError(404,"素材不可访问。")
+    return stream(h,db,r)
+
+def deliver_public(h,db,aid):
+    """Anonymous read for the 行业门户：only files referenced by the *live* version of a hall
+    its owner explicitly published to the portal. Everything else keeps returning 403."""
+    r=db.execute("""select m.id,m.mime,m.size from media m where m.id=? and exists(
+                      select 1 from placements p join hall_portal hp on hp.hall=p.hall
+                        join hall_state s on s.hall=p.hall join halls h on h.id=p.hall
+                      where p.asset=m.id and p.version='live' and hp.published=1
+                        and s.live_revision is not null and h.company=m.company)""",(aid,)).fetchone()
+    if not r:
+        raise LibraryError(403,"素材不可访问。")
+    return stream(h,db,r,public=True)

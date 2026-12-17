@@ -50,8 +50,11 @@ PROVINCES = ("北京市", "天津市", "河北省", "山西省", "内蒙古自�
              "贵州省", "云南省", "西藏自治区", "陕西省", "甘肃省", "青海省", "宁夏回族自治区",
              "新疆维吾尔自治区", "台湾省", "香港特别行政区", "澳门特别行政区")
 
-# 门户可以匿名加载的运行时资源（引擎与 HDRI）。企业素材不在其中。
-PUBLIC_PREFIXES = ("ktx2/build/three.module.js", "hdri/")
+# 门户可以匿名加载的运行时资源。路径与引擎的相对引用对齐：3D 页面放在 /portal/hall/<id>，
+# 引擎里的 new URL('../assets/…', document.baseURI) 会正好解析到 /portal/assets/…。
+# runtime/ 下全是随程序发布的引擎与演示资源，不含任何企业数据。
+PUBLIC_PREFIXES = ("/portal/assets/", "/portal/asset/")
+KTX2_BRIDGE = "ktx2/build/three-bridge.js"
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
 THEME = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
@@ -304,29 +307,49 @@ def load_demo(db):
 
 # -------------------------------------------------------- 白名单资源 -
 
+def public_rel(path):
+    """The runtime-relative path behind /portal/assets/<rel>, or None."""
+    for prefix in PUBLIC_PREFIXES:
+        if path.startswith(prefix):
+            rel = path[len(prefix):]
+            break
+    else:
+        return None
+    if not rel or rel.startswith("/") or "\\" in rel or ".." in rel.split("/"):
+        return None
+    return rel
+
+
 def public_asset_path(path):
-    """Map /portal/asset/<rel> to a served runtime file, or None."""
-    if not path.startswith("/portal/asset/"):
-        return None
-    rel = path[len("/portal/asset/"):]
-    if not any(rel == p if p.endswith(".js") else rel.startswith(p) for p in PUBLIC_PREFIXES):
-        return None
-    if ".." in rel or rel.startswith("/"):
+    """Map a portal asset URL to a served runtime file, or None when not whitelisted.
+
+    Whitelisting is by existence inside runtime/: the engine, HDRI samples, KTX2 decoders
+    and the bundled demo props. Tenant uploads live in media blobs and are never here.
+    """
+    rel = public_rel(path)
+    if rel is None or rel == KTX2_BRIDGE:
         return None
     return scene.ASSETS.get("/assets/" + rel)
 
 
 def static(h, path):
-    """Anonymous: the portal's own module and the whitelisted runtime files."""
+    """Anonymous: the portal's own module and the runtime files the scene needs."""
     if path == "/portal.js":
         return scene.send(h, (ROOT / "portal.mjs").read_bytes(), "text/javascript", cache="no-store")
-    file = public_asset_path(path)
-    if file is None or not file.is_file():
+    rel = public_rel(path)
+    if rel is None:
         raise PortalError(404, "资源不存在。")
-    key = "/assets/" + path[len("/portal/asset/"):]
-    raw, etag, packed, suffix = scene.static_asset(key)
+    if rel == KTX2_BRIDGE:
+        # Not a file on disk: the bridge is generated so KTX2Loader reuses the renderer's classes.
+        raw = scene.ktx2_three_bridge()
+        return scene.send(h, raw, "text/javascript", cache="public, max-age=604800")
+    if scene.ASSETS.get("/assets/" + rel) is None:
+        raise PortalError(404, "资源不存在。")
+    raw, etag, packed, suffix = scene.static_asset("/assets/" + rel)
     mime = {".js": "text/javascript", ".json": "application/json"}.get(suffix, "application/octet-stream")
-    return scene.send(h, raw, mime, None, cache="public, max-age=604800", etag=etag, packed=packed or False)
+    # Emscripten needs dynamic bindings inside the fixed Basis decoder worker.
+    policy = "default-src 'none'; script-src 'self' 'unsafe-eval'" if rel.endswith("/scene-worker.js") else None
+    return scene.send(h, raw, mime, policy, cache="public, max-age=604800", etag=etag, packed=packed or False)
 
 
 # ------------------------------------------------------------ 页面 -
@@ -452,12 +475,6 @@ def company_page(db, company, user=None):
     return body
 
 
-def hall_notice(user=None):
-    return (ui.page_header("展厅登录可见", _nav(user))
-            + ui.section("需要登录", ui.hint("该展厅由企业发布到门户，登录企业账号后即可查看。")
-                         + ui.actions(ui.btn("登录", "/"), ui.btn("返回门户", "/portal", ghost=True))))
-
-
 def handle(h, db, user, post):
     if post:
         raise PortalError(404, "页面不存在。")
@@ -472,12 +489,9 @@ def handle(h, db, user, post):
         return h.reply(200, company_page(db, int(match[1]), user), body_class="portal")
     match = re.fullmatch(r"/portal/hall/([1-9]\d{0,14})", path)
     if match:
-        hid = int(match[1])
-        if not hall_published(db, hid):
-            raise PortalError(404, "展厅未公开或不存在。")
-        if not user:
-            return h.reply(200, hall_notice(user), body_class="portal")
-        return scene.public_hall(h, db, hid)
+        # 匿名可读：只有企业显式「发布到门户」的展厅才会渲染，其余 404。
+        # 引擎资源由 /portal/assets/ 白名单提供，展厅里的素材由 /media/ 的公开规则提供。
+        return scene.public_hall(h, db, int(match[1]))
     raise PortalError(404, "页面不存在。")
 
 
