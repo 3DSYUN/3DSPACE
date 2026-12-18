@@ -242,21 +242,52 @@ def save_section(db, key, title, sort, enabled):
                    (key, title, int(sort), int(bool(enabled))))
 
 
-def portal_logo(db):
-    """门户首页左上角上传的 Logo -> (mime, bytes)，没有则 None（回退为品牌文字）。"""
-    row = db.execute("select mime,data from portal_brand where slot='logo'").fetchone()
+BRAND_SLOTS = ("logo", "logo-dark")
+
+
+def portal_logo(db, slot="logo"):
+    """门户上传的品牌图 -> (mime, bytes)，没有则 None。slot: logo（深色底）/ logo-dark（白色底）。"""
+    row = db.execute("select mime,data from portal_brand where slot=?", (slot,)).fetchone()
     return (row["mime"], row["data"]) if row and row["data"] else None
 
 
-def save_portal_logo(db, data, mime="image/png"):
-    db.execute("""insert into portal_brand(slot,mime,data,updated)
-                  values('logo',?,?,current_timestamp)
+def save_portal_logo(db, data, mime="image/png", slot="logo"):
+    db.execute("""insert into portal_brand(slot,mime,data,updated) values(?,?,?,current_timestamp)
                   on conflict(slot) do update set mime=excluded.mime, data=excluded.data,
-                  updated=current_timestamp""", (mime, data))
+                  updated=current_timestamp""", (slot, mime, data))
 
 
-def clear_portal_logo(db):
-    db.execute("delete from portal_brand where slot='logo'")
+def clear_portal_logo(db, slot="logo"):
+    db.execute("delete from portal_brand where slot=?", (slot,))
+
+
+def _svg_ok(text):
+    """只接受不含脚本/外链的 SVG：品牌图会公开提供，必须挡掉 XSS 与外链追踪。"""
+    low = text.lower()
+    bad = ("<script", "<foreignobject", "<iframe", "<embed", "<object", "javascript:",
+           "<!entity", "onload=", "onerror=", "onclick=", "xlink:href", "href=\"http", "href='http")
+    return not any(token in low for token in bad) and "<svg" in low
+
+
+def _brand_ext(mime):
+    return "svg" if mime == "image/svg+xml" else "png"
+
+
+def brand_url(db, slot="logo"):
+    row = portal_logo(db, slot)
+    return f"/portal/brand/{slot}.{_brand_ext(row[0])}" if row else ""
+
+
+def _brand_html(db):
+    """门户首页左上角：上传了 Logo 就用图片（这里是明亮 3D 背景，用深色版），否则文字。"""
+    light = brand_url(db, "logo") or brand_url(db, "logo-dark")
+    if not light:
+        return f'<div class="hero-brand"><i></i><span>{escape(BRAND["product_name"])}</span></div>'
+    dark = brand_url(db, "logo-dark")
+    extra = (f'<img class="brand-dark" src="{escape(dark)}" alt="{escape(BRAND["product_name"])}">'
+             if dark and dark != light else "")
+    return (f'<div class="hero-brand logo"><img class="brand-light" src="{escape(light)}" '
+            f'alt="{escape(BRAND["product_name"])}">{extra}</div>')
 
 
 def _multipart_file(body, boundary):
@@ -276,10 +307,12 @@ def _multipart_file(body, boundary):
     return None
 
 
-def upload_brand(h, db, user):
-    """平台管理员上传门户首页左上角 Logo：PNG/JPEG/WebP，≤ 2 MiB。"""
+def upload_brand(h, db, user, slot="logo"):
+    """平台管理员上传门户品牌图：PNG/JPEG/WebP/SVG，≤ 2 MiB。slot: logo / logo-dark。"""
     if not user or user["role"] != "platform":
         raise PortalError(403, "仅平台管理员可配置门户品牌。")
+    if slot not in BRAND_SLOTS:
+        raise PortalError(404, "页面不存在。")
     ctype = h.headers.get("Content-Type", "")
     size = h.headers.get("Content-Length", "")
     if "multipart/form-data" not in ctype.lower():
@@ -295,7 +328,17 @@ def upload_brand(h, db, user):
     data = _multipart_file(body, match.group(1).encode())
     if not data:
         raise PortalError(400, "请选择要上传的 Logo 图片。")
-    save_portal_logo(db, scene.png_logo(data))
+    head = data[:1024].lstrip()
+    if head[:4] == b"<svg" or head[:5] == b"<?xml":
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise PortalError(400, "SVG 需为 UTF-8 编码。") from None
+        if not _svg_ok(text):
+            raise PortalError(400, "SVG 含不允许的脚本或外部引用，请改用无脚本的纯矢量/位图。")
+        save_portal_logo(db, data, "image/svg+xml", slot)
+    else:
+        save_portal_logo(db, scene.png_logo(data), "image/png", slot)
 
 
 def set_solutions(db, company, ids):
@@ -649,8 +692,9 @@ def public_asset_path(path):
 
 def static(h, path):
     """Anonymous: the portal's own modules and the runtime files the scene needs."""
-    if path in ("/portal.js", "/portal/tour.js"):
-        name = "portal.mjs" if path == "/portal.js" else "tour.mjs"
+    if path in ("/portal.js", "/portal/tour.js", "/portal/theme.js"):
+        name = {"/portal.js": "portal.mjs", "/portal/tour.js": "tour.mjs",
+                "/portal/theme.js": "theme.mjs"}[path]
         return scene.send(h, (ROOT / name).read_bytes(), "text/javascript", cache="no-store")
     rel = public_rel(path)
     if rel is None:
@@ -733,9 +777,31 @@ def _company_cards(db, rows):
     return cards
 
 
+_THEME_SVG = {
+    "sun": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
+           'stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/>'
+           '<path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6'
+           'M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></svg>',
+    "moon": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
+            'stroke-linecap="round" stroke-linejoin="round">'
+            '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>',
+}
+
+
+def theme_button(cls="btn ghost"):
+    """浅色 / 深色 / 跟随系统 切换按钮（由 /portal/theme.js 接管）。"""
+    return ('<button type="button" class="' + escape(cls) + ' theme-toggle" data-theme-toggle '
+            'aria-label="切换主题" title="切换主题">'
+            '<span class="t-sun">' + _THEME_SVG["sun"] + '</span>'
+            '<span class="t-moon">' + _THEME_SVG["moon"] + '</span>'
+            '<span class="theme-label">跟随系统</span></button>')
+
+
 def _nav(user):
     """A signed-in visitor always gets a way back to the workbench (canonical host)."""
-    return ui.actions(ui.btn("进入工作台", WORKBENCH, ghost=True)) if user else ""
+    items = [ui.btn("进入工作台", WORKBENCH, ghost=True)] if user else []
+    items.append(theme_button())
+    return ui.actions(*items)
 
 
 def _company_view(db, row, prof, user=None, back="/portal", base="", root="", standalone=False):
@@ -1110,6 +1176,7 @@ def entrance_page(db, user=None, base=""):
         pills += ('<button type="button" class="hero-pill" id="heroOverview">'
                   + _HERO_ICON["overview"]
                   + f'<span>{escape(sec["overview"]["title"])}</span></button>')
+    pills += theme_button("hero-pill")
     brand = _brand_html(db)
     overview_html = ""
     if overview_on:
@@ -1437,12 +1504,14 @@ def handle(h, db, user, post, root=""):
     if tenant and (path == "/portal" or path.startswith(
             ("/portal/wall", "/portal/tour/", "/portal/c/", "/portal/solution/", "/portal/company/"))):
         return h.redirect("/")
-    if path == "/portal/brand/logo.png":
-        row = portal_logo(db)
+    match = re.fullmatch(r"/portal/brand/(logo|logo-dark)\.(png|svg)", path)
+    if match:
+        row = portal_logo(db, match[1])
         if not row:
             raise PortalError(404, "还没有上传门户 Logo。")
         mime, data = row
-        return scene.send(h, data, mime, None, cache="public, max-age=3600",
+        policy = "default-src 'none'; style-src 'unsafe-inline'" if mime == "image/svg+xml" else None
+        return scene.send(h, data, mime, policy, cache="public, max-age=3600",
                           etag='"' + hashlib.sha256(data).hexdigest()[:32] + '"')
     if path == "/portal":
         body, page_seo = entrance_page(db, user, base)
@@ -1714,18 +1783,35 @@ def admin_page(db, base=""):
                        + ui.hint("首页 /portal 的每个栏目都可改标题/文案、排序或停用；"
                                  "分类导航、按解决方案浏览、企业 Logo 墙按排序值从小到大显示。"))
     body += ui.details("编辑首页栏目", ui.grid([_section_form(r) for r in secs], 2))
-    logo = portal_logo(db)
+    light_url = brand_url(db, "logo")
+    dark_url = brand_url(db, "logo-dark")
+    if light_url or dark_url:
+        light_img = (f'<img class="portal-brand-preview portal-brand-light" src="{escape(light_url)}" '
+                     f'alt="{escape(BRAND["product_name"])}">') if light_url else ui.hint("（未上传深色版）")
+        dark_img = (f'<img class="portal-brand-preview portal-brand-dark" src="{escape(dark_url)}" '
+                    f'alt="{escape(BRAND["product_name"])}">') if dark_url else ui.hint("（未上传白色版）")
+        preview = (f'<div class="preview-split"><div>{light_img}</div>'
+                   f'<div class="on-dark">{dark_img}</div></div>')
+    else:
+        preview = ui.hint("当前没有上传 Logo：门户首页左上角显示品牌名称文字。")
+    forms = ('<form method="post" action="/portal-logo" enctype="multipart/form-data">'
+             '<label>深色版 Logo（浅色底使用，推荐 SVG；PNG / JPEG / WebP 也可，≤ 2 MiB）'
+             '<input type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/svg+xml" required>'
+             '</label><button>上传深色版</button></form>'
+             '<form method="post" action="/portal-logo-dark" enctype="multipart/form-data">'
+             '<label>白色版 Logo（深色底使用，推荐 SVG，≤ 2 MiB）'
+             '<input type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/svg+xml" required>'
+             '</label><button>上传白色版</button></form>')
+    removes = ""
+    if light_url:
+        removes += ui.form("portal-logo-remove", "", "清除深色版")
+    if dark_url:
+        removes += ui.form("portal-logo-remove-dark", "", "清除白色版")
     body += ui.section(
         "门户品牌",
-        ((f'<p><img class="portal-brand-preview" src="/portal/brand/logo.png"'
-          f' alt="{escape(BRAND["product_name"])}"></p>')
-         if logo else ui.hint("当前没有上传 Logo：门户首页左上角显示品牌文字。"))
-        + '<form method="post" action="/portal-logo" enctype="multipart/form-data">'
-          '<label>左上角 Logo（PNG / JPEG / WebP，≤ 2 MiB，建议透明底）'
-          '<input type="file" name="logo" accept="image/png,image/jpeg,image/webp" required></label>'
-          '<button>上传 Logo</button></form>'
-        + (ui.form("portal-logo-remove", "", "恢复为文字品牌") if logo else "")
-        + ui.hint("上传后门户首页左上角显示该 Logo；未上传时显示品牌名称文字。"))
+        preview + forms + removes
+        + ui.hint("门户首页左上角是明亮的 3D 背景，使用深色版 Logo；深色底页面使用白色版。"
+                  "未上传时显示品牌名称文字。SVG 会做脚本与外链检查。"))
     companies = db.execute("select id,name from companies where id>0 order by name").fetchall()
     body += ui.details("门户域名（平台代管）",
                        ui.hint("在这里直接为企业设置二级域名、绑定 / 验证独立域名，不需要企业登录。"

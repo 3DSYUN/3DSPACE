@@ -382,7 +382,9 @@ def portal_manage(db, user, path, data):
     elif path == "/portal-region":
         portal.add_region(db, field(data, "name", 40), chosen("parent") or None)
     elif path == "/portal-logo-remove":
-        portal.clear_portal_logo(db)
+        portal.clear_portal_logo(db, "logo")
+    elif path == "/portal-logo-remove-dark":
+        portal.clear_portal_logo(db, "logo-dark")
     elif path in ("/portal-slug", "/portal-slug-check", "/portal-domain",
                   "/portal-domain-verify", "/portal-domain-remove"):
         company = number(data, "company")
@@ -950,6 +952,9 @@ class Handler(BaseHTTPRequestHandler):
         if BRAND["footer"] or BRAND["powered_by"]:
             footer = ("<footer><span>" + escape(BRAND["footer"]) + "</span><span>"
                       + escape(BRAND["powered_by"]) + "</span></footer>")
+        portal_page = "portal" in body_class.split()
+        head_extra = ('<script src="/portal/theme.js"></script>'
+                      '<meta name="color-scheme" content="light dark">') if portal_page else ""
         page = ui.document(body, title=seo.get("title") or BRAND["product_name"],
                            theme_color=BRAND["theme_color"], product_name=BRAND["product_name"],
                            footer=footer, body_class=body_class,
@@ -957,7 +962,9 @@ class Handler(BaseHTTPRequestHandler):
                            canonical=seo.get("canonical", ""),
                            jsonld=seo.get("jsonld", ()),
                            robots=seo.get("robots", ""),
-                           image=seo.get("image", "")).encode()
+                           image=seo.get("image", ""),
+                           head_extra=head_extra,
+                           color_scheme="light dark" if portal_page else "light").encode()
         self.send_response(status)
         external = (getattr(self.server, "external_origin", None) or "").lower()
         if cookie:
@@ -1039,7 +1046,7 @@ class Handler(BaseHTTPRequestHandler):
         if not post and (self.path in ("/app.js", "/sw.js", "/manifest.webmanifest")
                          or re.fullmatch(r"/icon-(192|512)\.png", self.path)):
             return brand_asset(self, self.path)
-        if not post and (self.path in ("/portal.js", "/portal/tour.js")
+        if not post and (self.path in ("/portal.js", "/portal/tour.js", "/portal/theme.js")
                          or self.path.startswith(("/portal/assets/", "/portal/asset/"))):
             return portal.static(self, self.path)
         if not post and self.path == "/app.css":
@@ -1113,7 +1120,10 @@ class Handler(BaseHTTPRequestHandler):
                 aid=library.upload(self,db,studio.media_actor(user))
                 return scene.send(self,json.dumps({"id":aid}).encode(),"application/json")
             if post and self.path=="/portal-logo":
-                portal.upload_brand(self,db,user)
+                portal.upload_brand(self,db,user,"logo")
+                return self.reply(303,"",location="/portal-admin")
+            if post and self.path=="/portal-logo-dark":
+                portal.upload_brand(self,db,user,"logo-dark")
                 return self.reply(303,"",location="/portal-admin")
             if not post:
                 route = self.path.split("?", 1)[0]

@@ -633,6 +633,132 @@ body.tour-entry main{max-width:none;margin:0;padding:0}
   body.portal header.page h1::before{height:21px;width:6px}
 }
 body.portal header.page a{min-height:44px;display:inline-flex;align-items:center}
+
+/* ======================================================================
+   门户 · 国际化黑白灰 + 亮色点缀（light / dark 双主题）
+   3D 园区保持明亮，页面框架跟随主题；主题由 /portal/theme.js 设置
+   html[data-theme="light|dark"]，未设置时默认浅色。
+   ====================================================================== */
+body.portal{
+  --p-bg:#f3f3f6;--p-bg-2:#ececf1;--p-card:#ffffff;--p-card-2:#f7f7fa;
+  --p-ink:#0c0c10;--p-ink-soft:#3a3a44;--p-sub:#6a6a75;--p-line:#e3e3e9;
+  --p-accent:#6d5cff;--p-accent-2:#00b3a4;--p-accent-3:#ff7a59;
+  --p-shadow:0 14px 34px -20px rgba(12,12,24,.35);
+  background:var(--p-bg);color:var(--p-ink);
+}
+html[data-theme="dark"] body.portal{
+  --p-bg:#0b0b0f;--p-bg-2:#101016;--p-card:#141419;--p-card-2:#1a1a21;
+  --p-ink:#f4f4f7;--p-ink-soft:#d6d6de;--p-sub:#9a9aa6;--p-line:#272730;
+  --p-accent:#8b7bff;--p-accent-2:#2ad4c4;--p-accent-3:#ff9478;
+  --p-shadow:0 18px 40px -22px rgba(0,0,0,.75);
+}
+body.portal,body.portal main{transition:background-color .25s ease,color .25s ease}
+body.portal a{color:var(--p-accent)}
+body.portal h1,body.portal h2,body.portal h3{color:var(--p-ink)}
+body.portal header.page{padding:14px 2px 12px;border-bottom:1px solid var(--p-line)}
+body.portal header.page h1::before{
+  background:linear-gradient(160deg,var(--p-accent),var(--p-accent-2));
+  box-shadow:0 4px 12px -4px var(--p-accent);transform:none;border-radius:2px;
+}
+body.portal section,body.portal .portal-solutions{
+  background:var(--p-card);border:1px solid var(--p-line);border-radius:16px;
+  box-shadow:var(--p-shadow);backdrop-filter:none;
+}
+body.portal section.lead{background:var(--p-card);border-color:var(--p-line)}
+body.portal section h2{color:var(--p-ink);letter-spacing:.2px}
+body.portal article.card{
+  background:var(--p-card);border:1px solid var(--p-line);border-radius:16px;box-shadow:var(--p-shadow);
+}
+body.portal article.card:hover{
+  transform:translateY(-2px);border-color:color-mix(in srgb,var(--p-accent) 55%,var(--p-line));
+  box-shadow:var(--p-shadow);
+}
+body.portal article.card>p{color:var(--p-ink-soft)}
+body.portal article.card .muted,body.portal .muted,body.portal small{color:var(--p-sub)}
+body.portal .card-head b{color:var(--p-ink)}
+body.portal code{background:var(--p-bg-2);color:var(--p-ink)}
+body.portal details{background:var(--p-card);border-color:var(--p-line)}
+body.portal details[open]>summary{border-color:var(--p-line)}
+body.portal label{color:var(--p-ink)}
+body.portal input,body.portal select,body.portal textarea{
+  background:var(--p-card);border-color:var(--p-line);color:var(--p-ink);
+}
+body.portal input:focus,body.portal select:focus,body.portal textarea:focus{
+  border-color:var(--p-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--p-accent) 22%,transparent);
+}
+/* 主按钮：黑白反转；悬停用亮色点缀 */
+body.portal a.btn,body.portal form button{
+  background:var(--p-ink);color:var(--p-bg);border:1px solid var(--p-ink);
+  border-radius:10px;box-shadow:none;filter:none;
+}
+body.portal a.btn:hover,body.portal form button:hover{
+  background:var(--p-accent);border-color:var(--p-accent);color:#fff;filter:none;transform:none;opacity:1;
+}
+body.portal a.btn.ghost{
+  background:transparent;color:var(--p-ink);border:1px solid var(--p-line);box-shadow:none;
+}
+body.portal a.btn.ghost:hover{border-color:var(--p-accent);color:var(--p-accent);background:transparent}
+body.portal .pill{background:var(--p-card-2);color:var(--p-ink);border:1px solid var(--p-line)}
+body.portal a.pill:hover{background:var(--p-card-2);border-color:var(--p-accent)}
+body.portal .portal-chip{
+  background:var(--p-card);border:1px solid var(--p-line);color:var(--p-ink);box-shadow:none;
+}
+body.portal .portal-chip span{color:var(--p-accent)}
+body.portal .portal-chip:hover{
+  background:var(--p-accent);border-color:var(--p-accent);color:#fff;transform:none;box-shadow:none;
+}
+body.portal .portal-chip:hover span{color:#fff}
+body.portal .cat-head{color:var(--p-ink)}
+body.portal footer{border-color:var(--p-line);color:var(--p-sub)}
+/* Logo 墙 */
+body.portal .wall-item{background:var(--p-card);border:1px solid var(--p-line);box-shadow:var(--p-shadow)}
+body.portal .wall-item:hover{border-color:color-mix(in srgb,var(--p-accent) 55%,var(--p-line));transform:translateY(-2px)}
+body.portal .wall-item b{color:var(--p-ink)}
+body.portal .wall-item small{color:var(--p-sub)}
+body.portal .wall-item img{background:var(--p-bg-2);border-color:var(--p-line)}
+/* 入口下方 dock（3D 园区本身保持明亮，不跟随主题） */
+body.portal .dock-row{background:var(--p-card);border:1px solid var(--p-line);box-shadow:var(--p-shadow)}
+body.portal .dock-label{color:var(--p-ink-soft)}
+body.portal .cat-item{background:var(--p-card-2);border:1px solid var(--p-line)}
+body.portal .cat-link{color:var(--p-ink)}
+body.portal .cat-link:hover{background:var(--p-card)}
+body.portal .cat-txt b{color:var(--p-ink)}
+body.portal .cat-txt small{color:var(--p-sub)}
+body.portal .cat-tour,body.portal .dock-link{background:var(--p-ink);color:var(--p-bg)}
+body.portal .cat-tour:hover,body.portal .dock-link:hover{background:var(--p-accent);color:#fff;filter:none}
+body.portal .sol-strip .portal-chip{background:var(--p-card-2);border-color:var(--p-line);color:var(--p-ink)}
+/* 停用 3D 后的紧凑顶部栏 */
+body.portal .portal-topbar{background:var(--p-bg)}
+/* 页头胶囊（非 3D 背景的普通门户页） */
+body.portal .btn-row a,body.portal header.page .pill{background:var(--p-card-2);color:var(--p-ink);border:1px solid var(--p-line)}
+
+/* 主题切换按钮 */
+.theme-toggle{cursor:pointer}
+.theme-toggle svg{width:17px;height:17px;display:block}
+.theme-toggle .t-moon{display:none}
+.theme-toggle .t-sun{display:block}
+.hero-pill.theme-toggle .theme-label{display:none}
+body.portal .theme-toggle{
+  background:var(--p-card-2);color:var(--p-ink);border:1px solid var(--p-line);box-shadow:none;
+  border-radius:10px;font-weight:600;gap:7px;
+}
+body.portal .theme-toggle:hover{background:var(--p-card);border-color:var(--p-accent);color:var(--p-accent);filter:none;transform:none}
+body.portal .hero-pill.theme-toggle{
+  background:rgba(255,255,255,.82);border:1px solid #dfe7fb;color:#2e4070;border-radius:999px;
+}
+body.portal .hero-pill.theme-toggle:hover{background:#fff;color:#2e4070}
+html[data-theme="dark"] body.portal .theme-toggle .t-sun{display:none}
+html[data-theme="dark"] body.portal .theme-toggle .t-moon{display:block}
+
+/* 品牌 Logo：3D 园区是明亮底，始终用深色版；深色底场景用白色版 */
+.hero-brand .brand-dark{display:none}
+.preview-split{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.preview-split>div{display:grid;place-items:center;border-radius:12px;padding:16px;border:1px solid var(--p-line,#e3e3e9)}
+.preview-split .on-dark{background:#0c0c10;border-color:#0c0c10}
+.preview-split img{display:block;height:34px;width:auto;max-width:100%}
+.portal-brand-dark{display:none}
+html[data-theme="dark"] .portal-brand-light{display:none}
+html[data-theme="dark"] .portal-brand-dark{display:block}
 """
 
 
@@ -730,7 +856,7 @@ def hint(text):
 # --------------------------------------------------------------------------
 def document(body, *, title="", theme_color="#155679", product_name="企业展厅", footer="",
              scripts=("/app.js",), body_class="", description="", canonical="", jsonld=(),
-             robots="", image=""):
+             robots="", image="", head_extra="", color_scheme="light"):
     """Full HTML document. SEO fields are optional; every page gets Open Graph defaults."""
     title = title or product_name
     meta = [f"<title>{escape(title)}</title>"]
@@ -764,11 +890,12 @@ def document(body, *, title="", theme_color="#155679", product_name="企业展�
         '<!doctype html><html lang="zh-CN">'
         '<meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
-        '<meta name="color-scheme" content="light">'
+        '<meta name="color-scheme" content="' + escape(color_scheme) + '">'
         f'<meta name="theme-color" content="{escape(theme_color)}">'
         '<meta name="apple-mobile-web-app-capable" content="yes">'
         f'<meta name="apple-mobile-web-app-title" content="{escape(product_name)}">'
         + "".join(meta)
+        + head_extra
         + '<link rel="manifest" href="/manifest.webmanifest">'
         '<link rel="apple-touch-icon" href="/icon-192.png">'
         '<link rel="stylesheet" href="/app.css">'
