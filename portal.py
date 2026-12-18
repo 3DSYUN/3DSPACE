@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import hosts
 import metrics
+import plans
 import scene
 import seo
 import settings
@@ -114,6 +115,8 @@ KTX2_BRIDGE = "ktx2/build/three-bridge.js"
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
 THEME = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+# 3D 展馆漫游一次最多排多少家展位；更多的企业仍列在页面下方的展位列表里。
+TOUR_LIMIT = 60
 
 
 class PortalError(Exception):
@@ -368,6 +371,28 @@ def search(db, q="", industry="", category="", scenario="", solution="", region=
     return db.execute(sql, params).fetchall()
 
 
+def tour_booths(db, category):
+    """可以进分类 3D 展馆漫游的企业：公开到门户，且当前套餐含 `tour` 功能。
+
+    未分配套餐的企业按既有规则不受限，因此默认部署与演示里所有公开企业都有展位；
+    只有明确分配了不含 `tour` 的套餐（试用 / 基础）才会被拦在 3D 场景之外。
+    """
+    rows = search(db, category=category, limit=200)
+    return [r for r in rows if plans.allows(db, r["id"], "tour")]
+
+
+def tour_slugs(db):
+    """至少有 1 家企业开通 3D 展位的已启用分类 slug（入口页给直进按钮）。"""
+    cats = {r["id"]: r["slug"] for r in db.execute(
+        """select c.id,c.slug from categories c join industries i on i.id=c.industry
+           where c.enabled=1 and i.enabled=1""")}
+    rows = db.execute("""select c.id,p.category from companies c
+                         join company_profiles p on p.company=c.id
+                         where c.enabled=1 and p.portal=1 and p.category is not null""").fetchall()
+    return {cats[r["category"]] for r in rows
+            if r["category"] in cats and plans.allows(db, r["id"], "tour")}
+
+
 # ---------------------------------------------------------------- 写入 -
 
 def save_industry(db, name, sort=0, enabled=True, ident=None):
@@ -497,9 +522,10 @@ def public_asset_path(path):
 
 
 def static(h, path):
-    """Anonymous: the portal's own module and the runtime files the scene needs."""
-    if path == "/portal.js":
-        return scene.send(h, (ROOT / "portal.mjs").read_bytes(), "text/javascript", cache="no-store")
+    """Anonymous: the portal's own modules and the runtime files the scene needs."""
+    if path in ("/portal.js", "/portal/tour.js"):
+        name = "portal.mjs" if path == "/portal.js" else "tour.mjs"
+        return scene.send(h, (ROOT / name).read_bytes(), "text/javascript", cache="no-store")
     rel = public_rel(path)
     if rel is None:
         raise PortalError(404, "资源不存在。")
@@ -862,8 +888,12 @@ def entrance_page(db, user=None, base=""):
             '<p class="hero-hint" id="heroHint">一行一个行业 · 拖动平移 · 滚轮/双指缩放 · 点击展馆进入</p></div>')
     sols = solutions(db, True)
     if rows:
+        tours = tour_slugs(db)
         links = [ui.card(f'<b>{escape(r["name"])}</b><p class="muted">{escape(r["industry_name"])}</p>'
-                         + ui.actions(ui.btn("进入展览馆", f'/portal/c/{r["slug"]}'))) for r in rows]
+                         + ui.actions(ui.btn("进入展览馆", f'/portal/c/{r["slug"]}'),
+                                      ui.btn("3D 漫游", f'/portal/tour/{r["slug"]}', ghost=True)
+                                      if r["slug"] in tours else ""))
+                 for r in rows]
         body = hero + _nav(user) + ui.actions(ui.btn("企业 Logo 墙", "/portal/wall")) \
             + ui.section("分类导航", ui.grid(links, 3))
         if sols:
@@ -901,7 +931,22 @@ def category_page(db, slug, query, user=None, base="", root=""):
     shown = bool(state["q"] or state["industry"] or state["scenario"] or state["solution"]
                  or state["region"])
     title = f'{row["industry_name"]} / {row["name"]}'
+    tours = tour_booths(db, row["id"])
+    if tours:
+        tour_call = ui.section(
+            "3D 展馆漫游",
+            ui.hint(f"本分类已有 {len(tours)} 家企业开通 3D 展位：进入展馆第一人称漫游，"
+                    f"点击展位直达企业主页。")
+            + ui.actions(ui.btn("进入 3D 展馆漫游", f"/portal/tour/{slug}")))
+    elif search(db, category=row["id"], limit=1):
+        # 有公开企业但都没开通 3D 展位：给一个清楚的套餐提示，不显示进不去的按钮。
+        tour_call = ui.section(
+            "3D 展馆漫游",
+            ui.hint("本分类暂时没有企业开通 3D 展位（3D 展馆漫游随专业版及以上套餐开放）。"))
+    else:
+        tour_call = ""
     body = (ui.page_header(title, _nav(user))
+            + tour_call
             + ui.section("筛选企业", _search_form(db, f"/portal/c/{slug}", state), cls="lead")
             + ui.section(f"共 {len(rows)} 家企业",
                          ui.grid(_company_cards(db, rows), 3) if rows
@@ -956,6 +1001,109 @@ def solution_page(db, ident, query, user=None, base="", root=""):
     return body, page_seo
 
 
+def _booth_meta(db, row):
+    bits = []
+    if row["region"]:
+        label = region_label(db, row["region"])
+        if label:
+            bits.append(label)
+    if row["halls"]:
+        bits.append(f'{row["halls"]} 个展厅')
+    return " · ".join(bits)
+
+
+def tour_page(db, slug, user=None, base="", root=""):
+    """分类的 3D 展馆漫游：第一人称走在展馆大道上，两侧是企业的 3D 展位。
+
+    只放当前套餐含 `tour` 功能且已公开到门户的企业；未公开/未授权企业不会进入
+    页面里的 3D 数据，也不能通过这个页面枚举。没有展位时仍给一个说明页（noindex）。
+    """
+    row = category_by_slug(db, slug)
+    industry = db.execute("select enabled from industries where id=?",
+                          (row["industry"],)).fetchone() if row else None
+    if not row or not row["enabled"] or not industry or not industry["enabled"]:
+        raise PortalError(404, "分类不存在。")
+    rows = tour_booths(db, row["id"])
+    public_total = len(search(db, category=row["id"], limit=200))
+    accent = row["theme"] if THEME.fullmatch(row["theme"] or "") else BRAND["theme_color"]
+    title = f'{row["industry_name"]} / {row["name"]}'
+    back = ui.actions(ui.btn(f'返回 {row["name"]} 分类页', f'/portal/c/{slug}'),
+                      ui.btn("看本分类的 Logo 墙", f'/portal/wall?category={row["id"]}', ghost=True),
+                      ui.btn("返回门户", "/portal", ghost=True))
+    if not rows:
+        body = (ui.page_header(title, _nav(user))
+                + ui.section("3D 展馆漫游",
+                             ui.hint("这个分类下暂时没有开通 3D 展位的企业。"
+                                     "3D 展馆漫游随专业版及以上套餐开放；可以先逛分类页里的企业列表与线上展厅。"),
+                             cls="lead")
+                + back)
+        page_seo = {"title": f"{title} · 3D 展馆漫游 · 企业展厅",
+                    "description": f'{row["industry_name"]} / {row["name"]} 分类的 3D 展馆漫游。',
+                    "canonical": absolute(f"/portal/tour/{slug}", base),
+                    "image": absolute(f"/portal/share/category/{slug}.png", base),
+                    "robots": "noindex,follow",
+                    "jsonld": seo.collection(title, absolute(f"/portal/tour/{slug}", base), [],
+                                             f'{row["industry_name"]} / {row["name"]} 分类的 3D 展馆漫游。')}
+        return body, page_seo
+
+    shown = rows[:TOUR_LIMIT]
+    payload = {
+        "category": {"name": row["name"], "industry": row["industry_name"],
+                     "slug": slug, "theme": accent},
+        "booths": [{"id": r["id"], "name": r["name"], "url": f'/portal/company/{r["id"]}',
+                    "logo": f'/portal/logo/{r["id"]}.png', "meta": _booth_meta(db, r)}
+                   for r in shown],
+        "total": len(rows),
+    }
+    hero = ('<div class="tour-stage" id="tourStage">'
+            '<div id="tour3d" class="tour-canvas" role="img" '
+            'aria-label="3D 展馆漫游：拖动转向，或使用按钮参观企业展位"></div>'
+            '<p class="tour-badge">3D 展馆漫游 · 点击展位进入企业</p>'
+            '<p class="hero-note" id="tourNote" hidden>无法启用 3D 漫游，请从下方展位企业进入。</p>'
+            '<p class="tour-hint" id="tourHint">拖动转向 · W A S D / 方向键移动 · 点击展位进入企业</p>'
+            '<div class="tour-menu" id="tourMenu">'
+            '<button type="button" class="tour-btn" data-tour="auto" id="tourAuto">自动漫游</button>'
+            '<button type="button" class="tour-btn" data-tour="reset">回到入口</button>'
+            '</div>'
+            '<div class="tour-controls" id="tourControls">'
+            '<div class="tour-pad">'
+            '<button type="button" class="tour-btn" data-move="back" aria-label="后退">▼ 后退</button>'
+            '<button type="button" class="tour-btn" data-move="forward" aria-label="前进">▲ 前进</button>'
+            '</div>'
+            '<div class="tour-pad">'
+            '<button type="button" class="tour-btn" data-turn="left" aria-label="左转">◀ 左转</button>'
+            '<button type="button" class="tour-btn" data-turn="right" aria-label="右转">右转 ▶</button>'
+            '</div>'
+            '</div>'
+            '</div>')
+    extra = ""
+    if public_total > len(rows):
+        extra += ui.hint(f"本分类另有 {public_total - len(rows)} 家公开企业未开通 3D 展位"
+                         f"（3D 展位随专业版及以上套餐开放），可在分类页查看全部。")
+    if len(rows) > len(shown):
+        extra += ui.hint(f"共 {len(rows)} 家企业开通 3D 展位；3D 展馆先排前 {len(shown)} 家，"
+                         f"其余在下方列表里。")
+    body = (ui.page_header(f'{title} · 3D 展馆漫游', _nav(user))
+            + hero
+            + ui.section(f"漫游展位企业（{len(rows)} 家）",
+                         extra + ui.grid(_company_cards(db, rows), 3))
+            + back
+            + '<script type="application/json" id="tourData">'
+            + json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c") + "</script>"
+            + '<script type="module" src="/portal/tour.js"></script>')
+    url = absolute(f"/portal/tour/{slug}", base)
+    description = (f'进入 {row["industry_name"]} / {row["name"]} 分类的 3D 展馆，'
+                   f'漫游 {len(rows)} 家企业的线上展位。')
+    blocks = seo.collection(f"{title} · 3D 展馆漫游", url,
+                            [(r["name"], company_canonical(db, r["id"], base, root)) for r in rows],
+                            description)
+    page_seo = {"title": f"{title} · 3D 展馆漫游 · 企业展厅",
+                "description": description, "canonical": url,
+                "image": absolute(f"/portal/share/category/{slug}.png", base),
+                "jsonld": blocks}
+    return body, page_seo
+
+
 def _share_response(h, data):
     etag = '"' + hashlib.sha256(data).hexdigest()[:32] + '"'
     return scene.send(h, data, "image/jpeg", cache="public, max-age=3600", etag=etag, packed=False)
@@ -973,6 +1121,11 @@ def handle(h, db, user, post, root=""):
     if path == "/portal/wall":
         body, page_seo = wall_page(db, _query(h.path), user, base, root)
         metrics.record_view(h, db, "wall")
+        return h.reply(200, body, body_class="portal", seo=page_seo)
+    match = re.fullmatch(r"/portal/tour/([a-z0-9-]{1,48})", path)
+    if match:
+        body, page_seo = tour_page(db, match[1], user, base, root)
+        metrics.record_view(h, db, "tour", match[1])
         return h.reply(200, body, body_class="portal", seo=page_seo)
     match = re.fullmatch(r"/portal/share/(portal|wall)\.png", path)
     if match:
@@ -1028,11 +1181,13 @@ def robots_text(db, host_kind, origin="", root=""):
 
 
 def sitemap(db, origin="", root=""):
-    """门户里所有可公开收录的地址：首页、分类、企业主页、已公开展厅。"""
+    """门户里所有可公开收录的地址：首页、分类、3D 展馆漫游、解决方案、企业主页、已公开展厅。"""
     base, root = context(origin, root)
     entries = [(f"{base}/portal", "1.0", "daily")]
     for row in categories(db, only_enabled=True):
         entries.append((f"{base}/portal/c/{row['slug']}", "0.8", "weekly"))
+        if tour_booths(db, row["id"]):
+            entries.append((f"{base}/portal/tour/{row['slug']}", "0.6", "weekly"))
     for row in db.execute("""select distinct s.id from solutions s
                              join company_solutions cs on cs.solution=s.id
                              join company_profiles p on p.company=cs.company

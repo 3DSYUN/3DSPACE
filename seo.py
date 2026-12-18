@@ -10,7 +10,7 @@ MAX_URLS = 20000          # 单个 sitemap 上限；超出部分先不列（够�
 # 门户页面上不参与收录、或本来就只给登录用户用的路径
 PRIVATE_PATHS = ("/library", "/quota", "/login", "/logout", "/domain", "/stats", "/portal-admin",
                  "/scene/", "/assets/", "/media/", "/app.css", "/app.js", "/sw.js", "/portal.js",
-                 "/portal/assets/", "/portal-")
+                 "/portal/tour.js", "/portal/assets/", "/portal-")
 
 
 def robots(host_kind, portal_base=""):

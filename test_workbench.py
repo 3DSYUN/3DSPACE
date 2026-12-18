@@ -655,6 +655,31 @@ class PortalModelTest(unittest.TestCase):
             self.assertEqual(row["scenario_names"], "汽车产线")
             self.assertEqual(row["solution_names"], "整线交付")
 
+    def test_tour_booths_follow_portal_publication_and_plan(self):
+        # 只有公开到门户、且套餐含 `tour` 的已启用企业才有 3D 展位
+        with w.database() as db:
+            portal.save_industry(db, "智能装备", 0)
+            portal.save_category(db, 1, "工业机器人", "robot", "#155679", 0)
+            for name, enabled in (("Open", 1), ("Trial", 1), ("Basic", 1), ("Pro", 1),
+                                  ("Private", 1), ("Off", 0)):
+                db.execute("insert into companies(name,enabled) values(?,?)", (name, enabled))
+            for company, portal_flag in ((1, 1), (2, 1), (3, 1), (4, 1), (5, 0), (6, 1)):
+                portal.save_profile(db, company, 1, 1, None, "", "", "", bool(portal_flag))
+            plans.assign(db, 2, "trial")
+            plans.assign(db, 3, "basic")
+            plans.assign(db, 4, "pro")
+            plans.assign(db, 5, "pro")
+            plans.assign(db, 6, "pro")
+            self.assertEqual([r["name"] for r in portal.tour_booths(db, 1)], ["Open", "Pro"])
+            self.assertEqual(portal.tour_slugs(db), {"robot"})
+            plans.assign(db, 1, "basic")
+            self.assertEqual([r["name"] for r in portal.tour_booths(db, 1)], ["Pro"])
+            plans.assign(db, 4, "trial")
+            self.assertEqual(portal.tour_booths(db, 1), [])
+            self.assertEqual(portal.tour_slugs(db), set())
+            db.execute("update categories set enabled=0 where id=1")
+            self.assertEqual(portal.tour_slugs(db), set())
+
     def test_assets_are_a_whitelist(self):
         self.assertIsNotNone(portal.public_asset_path("/portal/assets/hdri/manifest.json"))
         self.assertIsNotNone(portal.public_asset_path("/portal/assets/ktx2/build/three.module.js"))
@@ -727,6 +752,66 @@ class PortalTest(PortalSeedMixin, PilotServer):
         self.assertIn("/portal/hall/9", company)
         self.assertIn("汽车产线", company)
         self.request("portal/company/2", status=404)   # 没有门户资料的隐藏企业
+
+    def test_tour_page_is_a_3d_booth_avenue_reachable_from_category_and_home(self):
+        self.seed_portal()
+        _, home = self.request("portal", "")
+        self.assertIn("/portal/tour/robot", home)             # 入口分类卡片直达 3D 漫游
+        _, category = self.request("portal/c/robot", "")
+        self.assertIn("进入 3D 展馆漫游", category)
+        self.assertIn('href="/portal/tour/robot"', category)
+        _, tour = self.request("portal/tour/robot", "")
+        self.assertIn('id="tour3d"', tour)
+        self.assertIn('id="tourData"', tour)
+        self.assertIn('<script type="module" src="/portal/tour.js">', tour)
+        self.assertIn('id="tourNote"', tour)                  # 无 WebGL 时的降级提示
+        self.assertIn("漫游展位企业（1 家）", tour)
+        self.assertIn('"name": "Acme"', tour)
+        self.assertIn('"/portal/logo/1.png"', tour)
+        self.assertIn('"/portal/company/1"', tour)
+        self.assertIn('"total": 1', tour)
+        self.assertNotIn("Hidden", tour)                      # 未公开 / 未授权企业不进 3D 数据
+        _, script = self.request("portal/tour.js", "")
+        self.assertIn("/portal/assets/ktx2/build/three.module.js", script)
+        self.assertIn('getElementById("tour3d")', script)
+        self.request("portal/tour/nope", "", status=404)
+        with w.database() as db:
+            portal.save_category(db, 1, "工业机器人", "robot", "#155679", 0, enabled=False, ident=1)
+        self.request("portal/tour/robot", "", status=404)     # 停用分类
+        with w.database() as db:
+            db.execute("update categories set enabled=1 where id=1")
+            db.execute("update industries set enabled=0 where id=1")
+        self.request("portal/tour/robot", "", status=404)     # 停用行业
+
+    def test_tour_booths_follow_plan_and_never_leak_unpublished_companies(self):
+        self.seed_portal()
+        with w.database() as db:
+            db.execute("insert into companies(name,enabled) values('Beta',1)")
+            portal.save_profile(db, 3, 1, 1, None, "做备件的", "", "", True)
+            plans.assign(db, 3, "basic")
+            plans.assign(db, 1, "basic")
+        _, category = self.request("portal/c/robot", "")
+        self.assertIn("Acme", category)                       # 分类列表仍展示所有公开企业
+        self.assertIn("Beta", category)
+        self.assertNotIn('href="/portal/tour/robot"', category)
+        self.assertIn("专业版及以上套餐", category)             # 无展位时提示套餐
+        self.assertNotIn("/portal/tour/robot", self.request("portal", "")[1])
+        _, empty = self.request("portal/tour/robot", "")
+        self.assertNotIn('id="tourData"', empty)
+        self.assertNotIn("Acme", empty)
+        self.assertIn("专业版及以上套餐", empty)
+        self.assertIn("noindex,follow", empty)
+        self.assertNotIn("/portal/tour/robot</loc>", self.request("sitemap.xml", "")[1])
+        with w.database() as db:
+            plans.assign(db, 1, "pro")                        # Acme 升级后开放展位
+        _, tour = self.request("portal/tour/robot", "")
+        self.assertIn('"name": "Acme"', tour)
+        self.assertNotIn('"name": "Beta"', tour)              # 基础版 / 未公开企业不进 3D 场景
+        self.assertNotIn("Hidden", tour)
+        self.assertIn("另有 1 家公开企业未开通 3D 展位", tour)
+        self.assertIn("/portal/tour/robot</loc>", self.request("sitemap.xml", "")[1])
+        self.assertIn('href="/portal/tour/robot"', self.request("portal/c/robot", "")[1])
+        self.assertIn("/portal/tour/robot", self.request("portal", "")[1])
 
     def test_public_hall_is_anonymous_and_read_only(self):
         self.seed_portal()
@@ -1163,6 +1248,12 @@ class SeoTest(PortalSeedMixin, PilotServer):
         self.assertIn('/portal/share/solution/1.png', self.request("portal/solution/1", "")[1])
         self.assertIn('/portal/share/company/1.png', company)
         self.assertIn('/portal/share/wall.png', self.request("portal/wall", "")[1])
+        tour = self.request("portal/tour/robot", "")[1]
+        self.assertIn('"@type":"CollectionPage"', tour)
+        self.assertIn("/portal/company/1", tour)
+        self.assertIn('/portal/share/category/robot.png', tour)   # 漫游沿用分类分享图
+        self.assertIn('name="twitter:card" content="summary_large_image"', tour)
+        self.assertIn('rel="canonical"', tour)
         self.assertNotIn("application/ld+json", self.request("portal/company/2", status=404)[1])
 
     def test_search_results_and_workbench_are_noindex(self):
@@ -1185,6 +1276,7 @@ class SeoTest(PortalSeedMixin, PilotServer):
         self.assertIn("Allow: /", portal)
         self.assertIn("Disallow: /portal-admin", portal)
         self.assertIn("Disallow: /media/", portal)
+        self.assertIn("Disallow: /portal/tour.js", portal)
 
     def test_sitemap_lists_every_public_page(self):
         self.seed_portal()
@@ -1194,6 +1286,7 @@ class SeoTest(PortalSeedMixin, PilotServer):
         self.assertIn("<urlset", xml)
         self.assertIn("/portal</loc>", xml)
         self.assertIn("/portal/c/robot</loc>", xml)
+        self.assertIn("/portal/tour/robot</loc>", xml)
         self.assertIn("/portal/solution/1</loc>", xml)
         self.assertNotIn("/portal/solution/2</loc>", xml)
         self.assertIn("/portal/company/1</loc>", xml)
@@ -1229,10 +1322,12 @@ class MetricsModelTest(unittest.TestCase):
                 metrics.record(db, "portal")
             metrics.record(db, "company", 7)
             metrics.record(db, "hall", 9)
+            metrics.record(db, "tour", "robot")
             self.assertEqual(metrics.totals(db, 30),
-                             {"portal": 3, "category": 0, "solution": 0, "company": 1,
+                             {"portal": 3, "category": 0, "tour": 1, "solution": 0, "company": 1,
                               "hall": 1, "wall": 0})
             self.assertEqual(metrics.top(db, "hall")[0]["target"], "9")
+            self.assertEqual(metrics.top(db, "tour")[0]["target"], "robot")
             with self.assertRaises(ValueError):
                 metrics.record(db, "bogus")
 
@@ -1296,11 +1391,12 @@ class MetricsTest(PortalSeedMixin, PilotServer):
         self.request("portal", "")
         self.request("portal", "", headers={"User-Agent": "Googlebot/2.1"})
         self.request("portal/c/robot", "")
+        self.request("portal/tour/robot", "")
         self.request("portal/company/1", "")
         self.request("portal/hall/9", "")
         self.request("portal/wall", "")
         self.request("portal/solution/1", "")
-        expected = {"portal": 2, "category": 1, "solution": 1, "company": 1,
+        expected = {"portal": 2, "category": 1, "tour": 1, "solution": 1, "company": 1,
                     "hall": 1, "wall": 1}
         totals, data = self.wait_views(expected)
         self.assertEqual(totals, expected)
@@ -1325,6 +1421,7 @@ class MetricsTest(PortalSeedMixin, PilotServer):
             for _ in range(4):
                 metrics.record(db, "portal")
             metrics.record(db, "category", "robot")
+            metrics.record(db, "tour", "robot")
             metrics.record(db, "solution", 1)
             metrics.record(db, "hall", 9)
         root = self.login("platform")
@@ -1332,6 +1429,7 @@ class MetricsTest(PortalSeedMixin, PilotServer):
         self.assertIn("访问统计（门户）", page)
         self.assertIn("4", page)                             # 门户首页次数
         self.assertIn("工业机器人", page)                     # 分类按名称显示
+        self.assertIn("3D 漫游", page)                        # 新增统计类别（分类漫游）
         self.assertIn("解决方案页", page)                     # 新增统计类别
         self.assertIn("整线交付", page)
         self.assertIn("Acme Hall", page)
@@ -1401,17 +1499,24 @@ class CommercialTest(unittest.TestCase):
             # No plan -> unrestricted (matches the pre-commerce behaviour).
             self.assertIsNone(plans.limits(db, 1)["max_halls"])
             self.assertTrue(plans.allows(db, 1, "model"))
+            self.assertTrue(plans.allows(db, 1, "tour"))
             plans.assign(db, 1, "trial")
             limits = plans.limits(db, 1)
             self.assertEqual((limits["quota_mib"], limits["max_halls"], limits["max_members"]),
                              (512, 1, 2))
             self.assertFalse(plans.allows(db, 1, "video"))
             self.assertFalse(plans.allows(db, 1, "brand"))
+            self.assertFalse(plans.allows(db, 1, "tour"))
             self.assertEqual(plans.quota_limit(db, 1), 512 * 1024 ** 2)
             self.assertEqual(w.library.usage(db, 1)[1], 512 * 1024 ** 2)
+            plans.assign(db, 1, "basic")
+            self.assertFalse(plans.allows(db, 1, "tour"))
             plans.assign(db, 1, "pro")
             self.assertTrue(plans.allows(db, 1, "model"))
             self.assertTrue(plans.allows(db, 1, "history"))
+            self.assertTrue(plans.allows(db, 1, "tour"))
+            plans.assign(db, 2, "ultimate")
+            self.assertTrue(plans.allows(db, 2, "tour"))
             # An explicit platform quota override still wins over the plan.
             db.execute("insert into quotas values(1, 999)")
             self.assertEqual(w.library.usage(db, 1)[1], 999)
@@ -1422,8 +1527,8 @@ class CommercialTest(unittest.TestCase):
 
     def test_plan_save_drops_unknown_features(self):
         with w.database() as db:
-            plans.save(db, "custom", "自定义", 100, 2, 3, ["video", "bogus"])
-            self.assertEqual(json.loads(plans.get(db, "custom")["features"]), ["video"])
+            plans.save(db, "custom", "自定义", 100, 2, 3, ["video", "tour", "bogus"])
+            self.assertEqual(json.loads(plans.get(db, "custom")["features"]), ["tour", "video"])
 
     def test_upload_is_gated_by_plan_features(self):
         with w.database() as db:

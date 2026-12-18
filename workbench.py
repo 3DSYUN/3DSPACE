@@ -518,7 +518,7 @@ def stats_section(db):
                       for kind in metrics.KINDS])
 
     def label(kind, target):
-        if kind == "category":
+        if kind in ("category", "tour"):
             row = db.execute("select name from categories where slug=?", (target,)).fetchone()
             return row[0] if row else target
         table = {"company": "companies", "solution": "solutions"}.get(kind, "halls")
@@ -526,7 +526,7 @@ def stats_section(db):
         return row[0] if row else target
 
     blocks = []
-    for kind in ("category", "solution", "company", "hall"):
+    for kind in ("category", "tour", "solution", "company", "hall"):
         rows = metrics.top(db, kind, 30, 10)
         if rows:
             blocks.append(ui.details(f'{metrics.LABELS[kind]} · 前 10', "".join(
@@ -944,7 +944,7 @@ class Handler(BaseHTTPRequestHandler):
         if not post and (self.path in ("/app.js", "/sw.js", "/manifest.webmanifest")
                          or re.fullmatch(r"/icon-(192|512)\.png", self.path)):
             return brand_asset(self, self.path)
-        if not post and (self.path == "/portal.js"
+        if not post and (self.path in ("/portal.js", "/portal/tour.js")
                          or self.path.startswith(("/portal/assets/", "/portal/asset/"))):
             return portal.static(self, self.path)
         if not post and self.path == "/app.css":

@@ -158,6 +158,40 @@ code{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;backgrou
 .hero-note{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);margin:0;
   padding:0 20px;text-align:center;color:#1d3b57}
 body.portal main{max-width:1180px}
+
+/* 分类 3D 展馆漫游：等距门厅同款的浅色白天博览会方向 */
+.tour-stage{position:relative;height:min(72vh,640px);min-height:380px;overflow:hidden;
+  border-radius:var(--radius);border:1px solid #d5e2ec;margin:14px 0;
+  background:linear-gradient(#eef4f9,#d9e6f1);touch-action:none;user-select:none;-webkit-user-select:none}
+.tour-canvas{position:absolute;inset:0}
+.tour-canvas canvas{display:block;width:100%;height:100%}
+.tour-badge{position:absolute;left:12px;top:12px;margin:0;padding:6px 12px;border-radius:999px;
+  background:#ffffffd9;color:#1d3b57;font-size:13px;font-weight:600;border:1px solid #cfe0ec;
+  pointer-events:none;z-index:2}
+.tour-menu{position:absolute;right:12px;top:12px;display:flex;gap:8px;flex-wrap:wrap;
+  justify-content:flex-end;z-index:2}
+.tour-controls{position:absolute;left:12px;right:12px;bottom:52px;display:flex;gap:10px;
+  flex-wrap:wrap;justify-content:space-between;pointer-events:none;z-index:2}
+.tour-pad{display:flex;gap:8px;flex-wrap:wrap;pointer-events:auto}
+.tour-btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;margin:0;
+  padding:0 14px;border-radius:12px;border:1px solid #cfe0ec;background:#ffffffe6;color:#1d3b57;
+  font:inherit;font-size:14px;font-weight:600;cursor:pointer;touch-action:none;user-select:none;
+  -webkit-user-select:none;box-shadow:0 1px 4px #10203014}
+.tour-btn:hover{filter:none;border-color:var(--brand)}
+.tour-btn:active,.tour-btn.on{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}
+.tour-hint{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);margin:0;padding:5px 12px;
+  border-radius:999px;background:#ffffffd9;color:#1d3b57;font-size:13px;border:1px solid #cfe0ec;
+  max-width:92%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
+@media(max-width:640px){
+  .tour-stage{height:68vh;min-height:360px}
+  .tour-hint{display:none}
+  .tour-controls{bottom:10px;gap:6px}
+  .tour-pad{gap:6px}
+  .tour-btn{padding:0 11px;font-size:13px}
+  .tour-badge{font-size:12px;max-width:calc(100% - 196px);white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis}
+  .tour-menu{gap:6px}
+}
 body.portal header.page a{min-height:44px;display:inline-flex;align-items:center}
 """
 
