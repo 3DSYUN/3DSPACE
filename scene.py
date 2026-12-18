@@ -118,7 +118,13 @@ def runtime():
     return before, script, end, bridge
 
 
-def scene_page(h, row, mode, assets=(), *, studio=False, portal=False):
+def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None):
+    """Build the read-only hall document (bytes) plus its CSP.
+
+    `nav` overrides the top-left link: portal pages return to the portal, the
+    workbench links back to /workbench, and a tenant's own domain returns to the
+    enterprise home (or omits the link entirely for an offline package).
+    """
     live = mode == "live"
     logo = row["live_logo"] if live else row["logo"]
     state = {"id":row["id"], "name":row["name"], "mode":mode,"templateDesign":studio and mode=="edit","studio":studio,
@@ -128,13 +134,14 @@ def scene_page(h, row, mode, assets=(), *, studio=False, portal=False):
     nonce = secrets.token_urlsafe(24)
     before, script, end, bridge = runtime()
     payload = json.dumps(state, ensure_ascii=True).replace("<", "\\u003c")
+    if nav is None:
+        nav = '<a href="/portal">返回门户</a>' if portal else '<a href="/workbench">工作台</a>'
     bar = ('<style>#views,#modeTip,#qinfo{display:none!important}#v2bar{position:fixed;z-index:3000;left:50%;'
            'transform:translateX(-50%);top:8px;background:#fff;color:#152f43;padding:8px 12px;border-radius:12px;'
            'box-shadow:0 2px 12px #0002;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;'
            'max-width:96vw;width:max-content;font:14px/1.3 system-ui}#v2bar button,#v2bar a{font:inherit;color:#145581;cursor:pointer;min-height:44px;display:inline-flex;align-items:center;padding:0 6px}'
            'body.roaming #v2bar{display:none}@media(max-width:700px){#v2bar{top:auto;bottom:calc(80px + env(safe-area-inset-bottom,0px));font-size:13px;padding:6px 10px;gap:6px}}</style>'
-           '<nav id="v2bar">' + ('<a href="/portal">返回门户</a>' if portal else '<a href="/workbench">工作台</a>')
-           + '<b>'+html.escape(row["name"])+'</b>')
+           '<nav id="v2bar">' + nav + '<b>'+html.escape(row["name"])+'</b>')
     if mode == "edit":
         bar += ('<style>body.v2editing #views{display:flex!important;top:64px}#views>:not([data-v]):not(#roamBtn),#expCfg,#impCfg,#expAll,#exp,#gdLogoFile,[data-gd=logo]{display:none!important}'
                 '#v2resources{max-width:min(360px,92vw);position:absolute;top:100%;background:white;padding:12px;border-radius:8px}#v2resources select{max-width:100%;display:block;margin:6px 0}</style>'
@@ -156,24 +163,53 @@ def scene_page(h, row, mode, assets=(), *, studio=False, portal=False):
     csp = (f"default-src 'none'; script-src 'nonce-{nonce}' 'self' blob: 'wasm-unsafe-eval'; "
            "style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: data:; "
            "worker-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+    return data, csp
+
+
+def scene_page(h, row, mode, assets=(), *, studio=False, portal=False, nav=None):
+    data, csp = scene_html(h, row, mode, assets, studio=studio, portal=portal, nav=nav)
     send(h, data, "text/html; charset=utf-8", csp)
 
-def public_hall(h, db, hid):
-    """Read-only view of a hall its owner published to the portal (login still required:
-    /assets/* stays session-protected, so the engine only loads for signed-in visitors)."""
-    row = db.execute("""select h.id,h.name,h.draft,coalesce(s.revision,0) as revision,
-                        s.live_revision,s.live_config,
-                        (select m.data from placements p join media m on m.id=p.asset
-                         where p.hall=h.id and p.slot='logo' and p.version='live') live_logo
-                        from halls h join hall_portal hp on hp.hall=h.id
-                        left join hall_state s on s.hall=h.id
-                        where h.id=? and hp.published=1 and s.live_revision is not null""", (hid,)).fetchone()
+
+def hall_live(db, hid, company=None):
+    """(row, assets) for a live hall.
+
+    `company is None` follows the industry portal rule (must be published to the
+    portal). With a company id it is that enterprise's own site (subdomain /
+    custom domain / offline package), so publishing to the portal is not required.
+    """
+    if company is None:
+        row = db.execute("""select h.id,h.name,h.draft,coalesce(s.revision,0) as revision,
+                            s.live_revision,s.live_config,
+                            (select m.data from placements p join media m on m.id=p.asset
+                             where p.hall=h.id and p.slot='logo' and p.version='live') live_logo
+                            from halls h join hall_portal hp on hp.hall=h.id
+                            left join hall_state s on s.hall=h.id
+                            where h.id=? and hp.published=1 and s.live_revision is not null""", (hid,)).fetchone()
+    else:
+        row = db.execute("""select h.id,h.name,h.draft,coalesce(s.revision,0) as revision,
+                            s.live_revision,s.live_config,
+                            (select m.data from placements p join media m on m.id=p.asset
+                             where p.hall=h.id and p.slot='logo' and p.version='live') live_logo
+                            from halls h left join hall_state s on s.hall=h.id
+                            where h.id=? and h.company=? and s.live_revision is not null""", (hid, company)).fetchone()
     if not row:
         raise SceneError(404, "展厅未公开或不存在。")
     assets = [dict(x) for x in db.execute("""select distinct m.id,m.name,m.kind,m.size from media m
                        join placements p on p.asset=m.id
                        where p.hall=? and p.version='live' and p.slot!='logo'""", (hid,))]
-    return scene_page(h, row, "live", assets, portal=True)
+    return row, assets
+
+
+def public_hall(h, db, hid, *, company=None, nav=None):
+    """Read-only view of a live hall.
+
+    Portal visits require the hall to be published to the portal; a tenant's own
+    domain (company id given) may open its own live hall even when it is not
+    listed in the industry portal, and gets a link back to the enterprise home.
+    """
+    row, assets = hall_live(db, hid, company=company)
+    return scene_page(h, row, "live", assets, portal=True, nav=nav)
 
 
 def model_preview(h,db,user,aid):

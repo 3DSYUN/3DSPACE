@@ -26,6 +26,7 @@ import portal
 import seo
 import subprocess
 import sqlite3
+import zipfile
 from contextlib import closing
 
 
@@ -1246,6 +1247,14 @@ class DomainTest(PilotServer):
             db.execute("insert into halls(id,company,template,name,draft) values(9,1,1,'Acme Hall','{}')")
             db.execute("insert into hall_state(hall,revision,live_revision,live_config) values(9,1,1,'{}')")
             portal.set_hall_portal(db, 9, True)
+            # 自家另一个线上展厅：没有发布到门户
+            db.execute("insert into halls(id,company,template,name,draft) values(10,1,1,'Acme Draft Hall','{}')")
+            db.execute("insert into hall_state(hall,revision,live_revision,live_config) values(10,1,1,'{}')")
+            # 别家企业的展厅，独立站上不可见
+            db.execute("insert into companies(name,enabled) values('Beta',1)")
+            db.execute("insert into halls(id,company,template,name,draft) values(11,2,1,'Beta Hall','{}')")
+            db.execute("insert into hall_state(hall,revision,live_revision,live_config) values(11,1,1,'{}')")
+            portal.set_hall_portal(db, 11, True)
 
     def test_canonical_host_is_the_workbench(self):
         self.seed()
@@ -1264,11 +1273,34 @@ class DomainTest(PilotServer):
             self.assertEqual(headers.get("Location"), "/portal")
             self.assertIn("portalData", self.req("portal", host=host)[1])
 
-    def test_tenant_subdomain_shows_its_own_portal(self):
+    def test_tenant_domain_is_a_standalone_site(self):
         self.seed()
         _, page = self.req("", host="acme.abc.com")
         self.assertIn("Acme", page)
         self.assertIn("/portal/hall/9", page)
+        self.assertIn("/portal/hall/10", page)      # 未发布到门户的自家线上展厅也列出
+        self.assertNotIn("portalData", page)
+        self.assertNotIn("浏览行业门户", page)
+        self.assertNotIn("返回门户", page)
+        # 独立站不展示门户目录：这些地址一律回到企业主页
+        for path in ("portal", "portal/wall", "portal/c/robot", "portal/solution/1", "portal/company/1"):
+            status, headers, _ = self.resp(path, host="acme.abc.com")
+            self.assertEqual((status, headers.get("Location")), (302, "/"), path)
+        # 自家未发布到门户的展厅仍可浏览，且返回企业主页
+        _, hall = self.req("portal/hall/10", host="acme.abc.com")
+        self.assertIn("返回企业主页", hall)
+        self.assertNotIn("返回门户", hall)
+        # 别家企业的展厅在独立站上不可见
+        self.req("portal/hall/11", host="acme.abc.com", status=404)
+
+    def test_tenant_media_serves_its_own_unpublished_hall(self):
+        self.seed()
+        blob = b"\x89PNG\r\n\x1a\n" + b"x" * 40
+        with w.database() as db:
+            aid = w.library.store(db, 1, "p.png", "image", "image/png", blob)
+            w.library.place(db, 10, "live", "D1-1", aid)
+        self.assertEqual(self.req(f"media/{aid}", host="acme.abc.com", binary=True)[1], blob)
+        self.req(f"media/{aid}", status=403)                 # 未发布到门户：门户侧仍不可读
 
     def test_unknown_and_foreign_hosts(self):
         self.seed()
@@ -1328,6 +1360,52 @@ class DomainTest(PilotServer):
         self.req("company-domain-remove", root, {"domain": "showroom.acme.test"}, 303, host="acme.abc.com")
         with w.database() as db:
             self.assertEqual(domains.domains_of(db, 1), [])
+
+
+class PackageTest(PilotServer):
+    """高级会员增值服务：把已发布展厅打包成离线本机展示包。"""
+
+    def setUp(self):
+        super().setUp()
+        with w.database() as db:
+            db.execute("insert into companies(id,name,enabled) values(1,'Alpha',1)")
+            db.execute("insert into companies(id,name,enabled) values(2,'Beta',1)")
+            db.execute("insert into templates(id,name,description,config) values(1,'T','t','{}')")
+            db.execute("insert into halls(id,company,template,name,draft) values(7,1,1,'Alpha Hall','{}')")
+            db.execute("insert into hall_state(hall,revision,live_revision,live_config) values(7,1,1,'{}')")
+            self.media = w.library.store(db, 1, "p.png", "image", "image/png",
+                                         b"\x89PNG\r\n\x1a\n" + b"x" * 40)
+            w.library.place(db, 7, "live", "D1-1", self.media)
+            w.add_user(db, "alpha", self.password, "admin", 1)
+            w.add_user(db, "bravo", self.password, "admin", 2)
+            db.execute("insert into halls(id,company,template,name,draft) values(8,2,1,'Beta Hall','{}')")
+            db.execute("insert into hall_state(hall,revision,live_revision,live_config) values(8,1,1,'{}')")
+
+    def test_offline_package_follows_the_plan_feature(self):
+        self.request("export/hall/7", status=403)              # 匿名不能下载
+        alpha = self.login("alpha")
+        self.assertIn("下载离线包", self.request("workbench", alpha)[1])   # 未分配套餐 = 不受限
+        body = self.request("export/hall/7", alpha, binary=True)[1]
+        self.assertTrue(body.startswith(b"PK"), body[:8])
+        with zipfile.ZipFile(io.BytesIO(body)) as bundle:
+            names = set(bundle.namelist())
+            index = bundle.read("index.html").decode()
+        for name in ("index.html", "start.py", "启动.bat", "start.sh", "README.txt",
+                     f"media/{self.media}", "assets/ktx2/build/three.module.js"):
+            self.assertIn(name, names)
+        self.assertIn("本机展示", index)
+        self.assertNotIn("返回门户", index)
+        self.assertNotIn("/workbench", index)
+        # 别家企业 / 平台账号 / 基础版套餐都不能下载
+        self.request("export/hall/7", self.login("bravo"), status=404)
+        self.request("export/hall/8", alpha, status=404)
+        self.request("export/hall/7", self.login("platform"), status=403)
+        with w.database() as db:
+            plans.assign(db, 1, "basic")
+        self.request("export/hall/7", alpha, status=403)
+        with w.database() as db:
+            plans.assign(db, 1, "pro")
+        self.assertTrue(self.request("export/hall/7", alpha, binary=True)[1].startswith(b"PK"))
 
 
 class SeoTest(PortalSeedMixin, PilotServer):

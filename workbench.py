@@ -26,6 +26,7 @@ import license
 import domains
 import hosts
 import metrics
+import package
 import plans
 import portal
 import releases
@@ -651,15 +652,20 @@ def home(db, user):
 
     # 主要工作对象：本企业的展厅
     cards = []
+    offline_allowed = plans.allows(db, c, package.FEATURE)
     for h in halls:
         buttons = ui.btn("编辑草稿", f'/scene/{h["id"]}-edit')
         if h["live_revision"] is not None:
             buttons += ui.btn("查看已发布版", f'/scene/{h["id"]}-live', ghost=True)
+            if offline_allowed:
+                buttons += ui.btn("下载离线包", f'/export/hall/{h["id"]}', ghost=True)
         mark = "" if h["live_revision"] is not None else ' <span class="pill">未发布</span>'
         cards.append(ui.card(f'<b>{escape(h["name"])}</b> <small>来自 {escape(h["source"])}</small>{mark}'
                              + ui.actions(buttons) + releases.controls(db, h["id"])))
     body += ui.section("我的展厅", ui.grid(cards, 2) if cards
                        else ui.hint("还没有展厅，从下方「可用模板」创建第一个。"))
+    if not offline_allowed and any(h["live_revision"] is not None for h in halls):
+        body += ui.hint("增值服务：专业版及以上套餐可把已发布展厅打包成离线本机展示包（不需要平台与网络）。")
 
     templates = db.execute("""select t.* from templates t join grants g on g.template=t.id
         join template_designs d on d.template=t.id join hall_state s on s.hall=d.hall
@@ -1017,8 +1023,13 @@ class Handler(BaseHTTPRequestHandler):
                 aid=number({"id":self.path[7:]},"id")
                 if user:
                     return library.deliver(self,db,studio.media_actor(user),aid)
+                if self.tenant:
+                    # 企业独立站：匿名可看本企业线上展厅引用到的素材（不要求发布到门户）。
+                    return library.deliver_tenant(self,db,self.tenant,aid)
                 # 行业门户：匿名访客只能看被「发布到门户」的展厅当前版本引用到的素材。
                 return library.deliver_public(self,db,aid)
+            if not post and self.path.startswith("/export/hall/"):
+                return package.download(self, db, user, self.path)
             if not post and self.path.startswith("/library"):
                 actor=studio.media_actor(user)
                 if not actor or actor["role"]!="admin":

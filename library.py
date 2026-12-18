@@ -307,3 +307,15 @@ def deliver_public(h,db,aid):
     if not r:
         raise LibraryError(403,"素材不可访问。")
     return stream(h,db,r,public=True)
+
+def deliver_tenant(h,db,company,aid):
+    """Anonymous read on an enterprise's own domain (独立站): files referenced by any live
+    hall of that enterprise, even when the hall is not published to the portal."""
+    r=db.execute("""select m.id,m.mime,m.size from media m where m.id=? and m.company=? and exists(
+                      select 1 from placements p join hall_state s on s.hall=p.hall
+                        join halls h on h.id=p.hall
+                      where p.asset=m.id and p.version='live' and h.company=m.company
+                        and s.live_revision is not null)""",(aid,company)).fetchone()
+    if not r:
+        raise LibraryError(403,"素材不可访问。")
+    return stream(h,db,r,public=True)

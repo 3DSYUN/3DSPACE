@@ -392,6 +392,13 @@ def published_halls(db, company):
                          order by hp.sort, h.name""", (company,)).fetchall()
 
 
+def live_halls(db, company):
+    """A tenant's own live halls, regardless of the portal publishing switch."""
+    return db.execute("""select h.id,h.name from halls h join hall_state s on s.hall=h.id
+                         where h.company=? and s.live_revision is not null order by h.id""",
+                      (company,)).fetchall()
+
+
 def search(db, q="", industry="", category="", scenario="", solution="", region="", limit=80):
     """Only companies with an enabled profile that is published to the portal."""
     clauses = ["c.enabled=1", "p.portal=1"]
@@ -671,8 +678,12 @@ def _nav(user):
     return ui.actions(ui.btn("进入工作台", WORKBENCH, ghost=True)) if user else ""
 
 
-def _company_view(db, row, prof, user=None, back="/portal", base="", root=""):
-    """Shared body for an enterprise page: the directory version and its own subdomain both use it."""
+def _company_view(db, row, prof, user=None, back="/portal", base="", root="", standalone=False):
+    """Shared body for an enterprise page: the directory version and its own subdomain both use it.
+
+    `standalone=True` is the enterprise's own domain: no industry-portal links and
+    its live halls are listed even when they are not published to the portal.
+    """
     bits = []
     if prof and prof["region"]:
         bits.append("地区：" + region_label(db, prof["region"]))
@@ -687,7 +698,7 @@ def _company_view(db, row, prof, user=None, back="/portal", base="", root=""):
     cat = None
     if prof and prof["category"]:
         cat = db.execute("select name,slug from categories where id=?", (prof["category"],)).fetchone()
-    halls = published_halls(db, row["id"])
+    halls = live_halls(db, row["id"]) if standalone else published_halls(db, row["id"])
     summary = (f'<p>{escape(prof["summary"])}</p>' if prof and prof["summary"]
                else ui.hint("这家企业还没有填写简介。"))
     tags = ""
@@ -695,15 +706,19 @@ def _company_view(db, row, prof, user=None, back="/portal", base="", root=""):
         tags += ('<p class="pills"><span class="muted">应用场景：</span>'
                  + "".join(ui.pill(n) for n in names) + "</p>")
     if sols:
-        tags += ('<p class="pills"><span class="muted">解决方案：</span>'
-                 + "".join(f'<a class="pill" href="/portal/solution/{s["id"]}">{escape(s["name"])}</a>'
-                           for s in sols) + "</p>")
+        if standalone:
+            tags += ('<p class="pills"><span class="muted">解决方案：</span>'
+                     + "".join(ui.pill(s["name"]) for s in sols) + "</p>")
+        else:
+            tags += ('<p class="pills"><span class="muted">解决方案：</span>'
+                     + "".join(f'<a class="pill" href="/portal/solution/{s["id"]}">{escape(s["name"])}</a>'
+                               for s in sols) + "</p>")
+    cat_action = "" if standalone or not cat else ui.actions(
+        ui.btn(f'所在分类：{cat["name"]}', f'/portal/c/{cat["slug"]}', ghost=True))
     body = (ui.page_header(row["name"], _nav(user))
             + ui.section("关于我们", summary
                          + (f'<p class="muted">{" · ".join(escape(b) for b in bits)}</p>' if bits else "")
-                         + tags
-                         + (ui.actions(ui.btn(f'所在分类：{cat["name"]}', f'/portal/c/{cat["slug"]}',
-                                              ghost=True)) if cat else ""),
+                         + tags + cat_action,
                          cls="lead")
             + ui.section("展厅",
                          ui.grid([ui.card(f'<b>{escape(h["name"])}</b>'
@@ -745,13 +760,14 @@ def company_page(db, company, user=None, base="", root=""):
 def tenant_page(db, company, user=None, base="", root=""):
     """企业专属门户：二级域名（acme.abc.com）或已验证的独立域名打开时看到的就是这一页。
 
-    与目录里的企业页不同：这里**不要求**企业先「发布到门户」——客户用自己的域名访问，
-    看到自家的门面是应该的；只有公开展厅仍然遵守各自的发布开关。
+    这是企业的**独立站**：不出现行业门户入口与目录链接；客户用自己的域名访问，
+    不要求先「发布到门户」。企业自己的已发布展厅也直接列出，门户发布开关只决定
+    它是否出现在行业门户里。
     """
     row = db.execute("select id,name,enabled from companies where id=?", (company,)).fetchone()
     if not row or not row["enabled"]:
         raise PortalError(404, "企业不存在或已停用。")
-    return _company_view(db, row, profile(db, company), user, base=base, root=root)
+    return _company_view(db, row, profile(db, company), user, base=base, root=root, standalone=True)
 
 
 def _wall_items(db, rows):
@@ -1347,6 +1363,11 @@ def handle(h, db, user, post, root=""):
         raise PortalError(404, "页面不存在。")
     base, root = context(getattr(h.server, "external_origin", None) or "", root)
     path = h.path.split("?", 1)[0]
+    # 企业独立站（二级域名 / 独立域名）：不展示行业门户，目录页一律回到企业主页。
+    tenant = getattr(h, "tenant", None)
+    if tenant and (path == "/portal" or path.startswith(
+            ("/portal/wall", "/portal/tour/", "/portal/c/", "/portal/solution/", "/portal/company/"))):
+        return h.redirect("/")
     if path == "/portal":
         body, page_seo = entrance_page(db, user, base)
         metrics.record_view(h, db, "portal")
@@ -1391,10 +1412,14 @@ def handle(h, db, user, post, root=""):
         return h.reply(200, body, body_class="portal", seo=page_seo)
     match = re.fullmatch(r"/portal/hall/([1-9]\d{0,14})", path)
     if match:
-        # 匿名可读：只有企业显式「发布到门户」的展厅才会渲染，其余 404。
+        # 匿名可读：门户入口只放行企业显式「发布到门户」的展厅；
+        # 企业自己的域名（tenant）只放行它自己的线上展厅，可不必先发布到门户。
         # 引擎资源由 /portal/assets/ 白名单提供，展厅里的素材由 /media/ 的公开规则提供。
         hid = int(match[1])
         metrics.record_view(h, db, "hall", hid)
+        if tenant:
+            return scene.public_hall(h, db, hid, company=tenant,
+                                     nav='<a href="/">返回企业主页</a>')
         return scene.public_hall(h, db, hid)
     raise PortalError(404, "页面不存在。")
 

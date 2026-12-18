@@ -11,14 +11,15 @@ FEATURES = {
     "history": "发布历史与回退",
     "brand": "自定义 Logo 形象墙",
     "tour": "分类 3D 展馆漫游（3D 展位）",
+    "package": "展厅离线打包（本机独立展示）",
 }
 
 # 内置档位：code, 名称, 空间MiB, 展厅上限, 会员上限, 功能
 CATALOG = [
     ("trial", "试用版", 512, 1, 2, []),
     ("basic", "基础版", 5120, 3, 10, ["video"]),
-    ("pro", "专业版", 20480, 10, 50, ["video", "model", "history", "brand", "tour"]),
-    ("ultimate", "旗舰版", 102400, 50, 200, ["video", "model", "history", "brand", "tour"]),
+    ("pro", "专业版", 20480, 10, 50, ["video", "model", "history", "brand", "tour", "package"]),
+    ("ultimate", "旗舰版", 102400, 50, 200, ["video", "model", "history", "brand", "tour", "package"]),
 ]
 
 SCHEMA = """
