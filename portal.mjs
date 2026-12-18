@@ -70,6 +70,8 @@ try {
 }
 const categories = data && Array.isArray(data.categories) ? data.categories : [];
 const shown = categories.slice(0, LAYOUT.length);
+const overviewCfg = (data && data.overview) || { enabled: true, title: "展区总览" };
+const sloganCfg = (data && data.slogan) || { enabled: true, text: "每一家企业，都值得被看见" };
 
 if (!hero || !host || !shown.length || !webgl()) {
   fail();
@@ -1279,31 +1281,34 @@ function start() {
   });
   const labelW = labelEls.map((n) => n.offsetWidth || 120);
 
-  // 中央水滴下的标语胶囊
-  const dropTag = document.createElement("div");
-  dropTag.className = "hero-droptag";
-  dropTag.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
-    'stroke-linejoin="round"><path d="M12 3c3 4.2 6 7.4 6 11a6 6 0 0 1-12 0c0-3.6 3-6.8 6-11z"/></svg>' +
-    "<span></span>";
-  dropTag.querySelector("span").textContent = "每一家企业，都值得被看见";
-  hero.appendChild(dropTag);
+  // 中央水滴下的标语胶囊（标题/文案与开关由后台「首页栏目」配置）
+  let dropTag = null;
+  if (sloganCfg.enabled !== false && sloganCfg.text) {
+    dropTag = document.createElement("div");
+    dropTag.className = "hero-droptag";
+    dropTag.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
+      'stroke-linejoin="round"><path d="M12 3c3 4.2 6 7.4 6 11a6 6 0 0 1-12 0c0-3.6 3-6.8 6-11z"/></svg>' +
+      "<span></span>";
+    dropTag.querySelector("span").textContent = sloganCfg.text;
+    hero.appendChild(dropTag);
+  }
 
-  // 展区总览面板（超过 5 个分类时，后续分类也能从这里直达）
-  const ovPanel = document.createElement("div");
-  ovPanel.className = "hero-overview";
-  ovPanel.id = "heroOverviewPanel";
-  ovPanel.hidden = true;
-  {
+  // 展区总览面板：优先复用服务端渲染的 DOM（登录时已默认展开）；没有时按配置创建。
+  let ovPanel = document.getElementById("heroOverviewPanel");
+  if (!ovPanel && overviewCfg.enabled !== false) {
+    ovPanel = document.createElement("div");
+    ovPanel.className = "hero-overview";
+    ovPanel.id = "heroOverviewPanel";
+    ovPanel.hidden = true;
     const head = document.createElement("div");
     head.className = "hero-ov-head";
     const title = document.createElement("b");
-    title.textContent = "展区总览";
+    title.textContent = overviewCfg.title || "展区总览";
     const close = document.createElement("button");
     close.type = "button";
     close.className = "hero-x";
     close.setAttribute("aria-label", "关闭");
     close.textContent = "✕";
-    close.addEventListener("click", () => hideOverview());
     head.append(title, close);
     const sub = document.createElement("p");
     sub.className = "hero-ov-sub";
@@ -1333,19 +1338,24 @@ function start() {
         t.textContent = "3D 漫游";
         links.appendChild(t);
       }
-      if (idx < zones.length) {
-        row.addEventListener("pointerenter", () => setHover(idx));
-        row.addEventListener("pointerleave", () => { if (state.hover === idx) setHover(-1); });
-      }
       row.append(dot, txt, links);
       list.appendChild(row);
     });
     ovPanel.append(head, sub, list);
     hero.appendChild(ovPanel);
   }
+  if (ovPanel) {
+    const ovClose = ovPanel.querySelector(".hero-ov-head .hero-x");
+    if (ovClose) ovClose.addEventListener("click", () => hideOverview());
+    ovPanel.querySelectorAll(".hero-ov-row").forEach((row, idx) => {
+      if (idx >= zones.length) return;
+      row.addEventListener("pointerenter", () => setHover(idx));
+      row.addEventListener("pointerleave", () => { if (state.hover === idx) setHover(-1); });
+    });
+  }
 
-  function openOverviewPanel() { ovPanel.hidden = false; }
-  function hideOverview() { ovPanel.hidden = true; }
+  function openOverviewPanel() { if (ovPanel) ovPanel.hidden = false; }
+  function hideOverview() { if (ovPanel) ovPanel.hidden = true; }
 
   // ------------------------------------------------------------ 状态与交互 -
   const state = { hover: -1, sel: -1, roam: false, roamPause: false, running: true };
@@ -1481,7 +1491,7 @@ function start() {
   if (btnOut) {
     btnOut.addEventListener("click", () => { goal.r = Math.min(fitR() * STYLE.camera.maxScale, goal.r * 1.22); });
   }
-  if (btnOverview) {
+  if (btnOverview && ovPanel) {
     btnOverview.addEventListener("click", () => {
       if (ovPanel.hidden) { hideOverview(); overview(); openOverviewPanel(); }
       else hideOverview();
@@ -1593,6 +1603,10 @@ function start() {
   cam.theta = goal.theta = STYLE.camera.initTheta;
   cam.tz = goal.tz = 1;
   overview();
+  // 登录后默认展开右侧「展区总览」（超级管理员在后台可停用该栏目）。
+  if (overviewCfg.enabled !== false && (overviewCfg.open || (data && data.signedIn))) {
+    openOverviewPanel();
+  }
 
   const v3 = new T.Vector3(), WHITE = new T.Color(0xffffff);
   function project(v) {

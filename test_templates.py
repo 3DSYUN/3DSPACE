@@ -34,7 +34,7 @@ class TemplateTest(PilotServer):
         self.grant(status=409)
         w.initialize()
         self.grant(status=409)
-        self.assertNotIn("Pilot",self.request("",self.alpha)[1])
+        self.assertNotIn("Pilot",self.request("workbench",self.alpha)[1])
         self.assertIn("平台模板素材库",self.request("library",self.platform)[1])
         self.request(f"scene/{self.design}-edit",self.alpha,status=404)
         self.request(f"scene/{self.design}-preview",status=401)

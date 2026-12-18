@@ -379,6 +379,15 @@ def portal_manage(db, user, path, data):
                              bool(data.get("enabled")), ident)
     elif path == "/portal-region":
         portal.add_region(db, field(data, "name", 40), chosen("parent") or None)
+    elif path == "/portal-section":
+        key = (data.get("key") or data.get("id") or data.get("section") or "").strip()
+        if key not in portal.SECTION_KEYS:
+            raise Notice(400, "栏目不存在。")
+        enabled = (data.get("enabled") or "").strip().lower() in ("1", "true", "on", "yes")
+        title = (data.get("title") or data.get("name") or "").strip()
+        if not 1 <= len(title) <= 200:
+            raise Notice(400, "请填写有效内容（1–200 字）。")
+        portal.save_section(db, key, title, integer(data, "sort", 0, 9999, "排序"), enabled)
     elif path == "/portal-profile":
         company = number(data, "company")
         portal.save_profile(db, company, chosen("industry"), chosen("category"), chosen("region"),
@@ -481,7 +490,7 @@ def domains_page(db, user):
                             ui.input_box("domain", "域名，例如 showroom.yourcompany.com", limit=253),
                             "添加并取得验证令牌")
                        + ui.hint("添加后需要在域名根放一个验证文件；验证通过之前不会生效。"))
-    body += ui.actions(ui.btn("返回工作台", "/", ghost=True))
+    body += ui.actions(ui.btn("返回工作台", "/workbench", ghost=True))
     return body
 
 
@@ -506,7 +515,7 @@ def stats_page(db, user):
     detail = "".join(f'<p>{day} · {count} 次</p>' for day, count in zip(days, counts) if count)
     body += ui.details("最近 14 天明细", detail or ui.hint("最近 14 天没有访问。"))
     body += ui.hint("只统计门户页面的公开访问（爬虫已过滤），不含登录后的工作台操作，也不记录 IP 与浏览器信息。")
-    body += ui.actions(ui.btn("返回工作台", "/", ghost=True))
+    body += ui.actions(ui.btn("返回工作台", "/workbench", ghost=True))
     return body
 
 
@@ -859,7 +868,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
-    def reply(self, status, body, cookie=None, body_class="", seo=None):
+    def reply(self, status, body, cookie=None, body_class="", seo=None, location=None):
         seo = seo or {}
         footer = ""
         if BRAND["footer"] or BRAND["powered_by"]:
@@ -879,7 +888,8 @@ class Handler(BaseHTTPRequestHandler):
             secure = "; Secure" if external.startswith("https://") else ""
             self.send_header("Set-Cookie", cookie + "; HttpOnly; SameSite=Strict; Path=/" + secure)
         if status == 303:
-            self.send_header("Location", "/library" if self.path.startswith("/library/") else "/")
+            self.send_header("Location", location or
+                             ("/library" if self.path.startswith("/library/") else "/workbench"))
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -894,6 +904,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(page)))
         self.end_headers()
         self.wfile.write(page)
+
+    def redirect(self, location, status=302):
+        """A bare redirect with no body; used by the default homepage -> /portal."""
+        self.send_response(status)
+        self.send_header("Location", location)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def handle_request(self, post):
         external = getattr(self.server, "external_origin", None)
@@ -1013,24 +1032,23 @@ class Handler(BaseHTTPRequestHandler):
                 aid=library.upload(self,db,studio.media_actor(user))
                 return scene.send(self,json.dumps({"id":aid}).encode(),"application/json")
             if not post:
-                if self.path != "/":
+                route = self.path.split("?", 1)[0]
+                if route not in ("/", "/workbench"):
                     raise Notice(404, "页面不存在。")
+                if route == "/workbench":
+                    titles = {"platform": BRAND["platform_name"], "admin": BRAND["workbench_name"],
+                              "member": BRAND["hall_name"]}
+                    title = titles[user["role"]] if user else BRAND["hall_name"]
+                    return self.reply(200, ui.page_header(title, form("logout", "", "退出") if user else "",
+                                                         brand_logo()) + home(db, user),
+                                      seo={"title": f"{title} · {BRAND['product_name']}",
+                                           "robots": "noindex,nofollow"})
                 if self.tenant:
                     # 企业自己的域名/子域名：打开的是它的专属门户。
                     body, page_seo = portal.tenant_page_for(self, db, self.tenant, user)
                     return self.reply(200, body, body_class="portal", seo=page_seo)
-                if self.host_kind == "portal" and not user:
-                    # 裸域与 www：匿名访客看到行业门户。
-                    body, page_seo = portal.entrance_page(db, user)
-                    metrics.record_view(self, db, "portal")
-                    return self.reply(200, body, body_class="portal", seo=page_seo)
-                titles = {"platform": BRAND["platform_name"], "admin": BRAND["workbench_name"],
-                          "member": BRAND["hall_name"]}
-                title = titles[user["role"]] if user else BRAND["hall_name"]
-                return self.reply(200, ui.page_header(title, form("logout", "", "退出") if user else "",
-                                                     brand_logo()) + home(db, user),
-                                  seo={"title": f"{title} · {BRAND['product_name']}",
-                                       "robots": "noindex,nofollow"})
+                # 首页默认进入行业门户；登录后门户会自动展开右侧「展区总览」。
+                return self.redirect("/portal")
             if self.headers.get_content_type() != "application/x-www-form-urlencoded":
                 raise Notice(415, "表单格式不正确。")
             size = self.headers.get("Content-Length", "")
@@ -1074,16 +1092,17 @@ class Handler(BaseHTTPRequestHandler):
                 manage_domains(db,user,self.path,data)
             else:
                 create_record(db,user,self.path[1:],data)
-        self.reply(303, "", cookie)
+        login_home = "/" if self.tenant else "/portal"
+        self.reply(303, "", cookie, location=(login_home if self.path == "/login" else None))
 
     def dispatch(self, post):
         self._body_read = 0
         try:
             self.handle_request(post)
         except (Notice,scene.SceneError,library.LibraryError,portal.PortalError) as e:
-            self.fail(post, e.status, section("操作未完成", escape(e) + ' <a href="/">返回工作台</a>'))
+            self.fail(post, e.status, section("操作未完成", escape(e) + ' <a href="/workbench">返回工作台</a>'))
         except sqlite3.IntegrityError:
-            self.fail(post, 409, section("无法保存", '名称或账号重复，或所选项目已不存在。<a href="/">返回</a>'))
+            self.fail(post, 409, section("无法保存", '名称或账号重复，或所选项目已不存在。<a href="/workbench">返回</a>'))
         except sqlite3.OperationalError as e:
             self.log_error("Database error: %s", e)
             self.fail(post, 503, section("暂时无法访问数据库", "请稍后重试，或联系管理员查看服务窗口。"))

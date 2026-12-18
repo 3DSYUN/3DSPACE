@@ -150,7 +150,7 @@ def library_page(db,c,platform=False):
                      f'<p>引用：{esc("；".join(ref) or "无")}</p>{groupform}'
                      + ("" if ref else f'<form method="post" action="/library/delete">{manage}<button>删除未引用文件</button></form>')+'</details>')
     header = ui.page_header(("平台模板" if platform else "企业") + "素材库",
-                            '<a href="/">返回工作台</a>')
+                            '<a href="/workbench">返回工作台</a>')
     space = (f'<p class="muted">空间：{capacity(used)} / {capacity(limit)}</p>'
              f'<p class="muted">{summary}</p>')
     upload = ('<section><h2>上传素材</h2><label>图片、视频或 GLB（单文件 ≤ 64 MiB）'

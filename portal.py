@@ -26,7 +26,8 @@ escape = ui.escape
 FONT_PATH = ROOT / "runtime" / "fonts" / "wqy-microhei.ttc"
 BRAND = settings.brand(settings.load())
 # 工作台在规范地址上；二级域名打开时「进入工作台」要跳回那里，不能让用户原地打转。
-WORKBENCH = (settings.load()["server"]["origin"] or "").rstrip("/") or "/"
+# 首页（/）默认进入行业门户 /portal，工作台固定走 /workbench。
+WORKBENCH = ((settings.load()["server"]["origin"] or "").rstrip("/") + "/workbench") or "/workbench"
 
 
 def context(origin="", root=""):
@@ -98,6 +99,9 @@ create table if not exists company_scenarios(
 create table if not exists hall_portal(
  hall integer primary key references halls on delete cascade,
  published integer not null default 0, sort integer not null default 0);
+create table if not exists portal_sections(
+ key text primary key, title text not null,
+ sort integer not null default 0, enabled integer not null default 1);
 """
 
 # 一级行政区（省 / 自治区 / 直辖市 / 特别行政区）。市、区由后台按需补充。
@@ -106,6 +110,31 @@ PROVINCES = ("北京市", "天津市", "河北省", "山西省", "内蒙古自�
              "湖北省", "湖南省", "广东省", "广西壮族自治区", "海南省", "重庆市", "四川省",
              "贵州省", "云南省", "西藏自治区", "陕西省", "甘肃省", "青海省", "宁夏回族自治区",
              "新疆维吾尔自治区", "台湾省", "香港特别行政区", "澳门特别行政区")
+
+# 门户首页（/portal）可配置的栏目：超级管理员可在 /portal-admin 改标题/文案、排序、停用。
+# key 固定，title 对栏目而言是「标题」或「文案」；默认值保持原有首页文案与 DOM 钩子不变。
+SECTION_DEFAULTS = (
+    ("hero", "3D 展馆园区", 10, 1),
+    ("overview", "展区总览", 20, 1),
+    ("categories", "分类导航", 30, 1),
+    ("solutions", "按解决方案浏览", 40, 1),
+    ("wall", "企业 Logo 墙", 50, 1),
+    ("slogan", "每一家企业，都值得被看见", 60, 1),
+    ("hint", "拖动旋转 · 滚轮缩放 · 右键/Shift 拖动平移 · 点击建筑查看展区", 70, 1),
+    ("controls", "园区控制按钮", 80, 1),
+)
+SECTION_KEYS = tuple(row[0] for row in SECTION_DEFAULTS)
+# 后台字段说明：(名称, 用途提示)
+SECTION_LABELS = {
+    "hero": ("3D 展馆园区", "标题用作 3D 园区的无障碍说明；停用后首页只保留顶部品牌栏与下方栏目。"),
+    "overview": ("展区总览", "右侧展区总览面板与「展区总览」按钮的标题；需同时启用 3D 展馆园区。"),
+    "categories": ("分类导航", "分类胶囊行的标题与显示开关。"),
+    "solutions": ("按解决方案浏览", "解决方案胶囊行的标题与显示开关。"),
+    "wall": ("企业 Logo 墙", "Logo 墙入口行的标题与显示开关。"),
+    "slogan": ("中央标语", "水滴广场旁的标语胶囊文案。"),
+    "hint": ("操作提示", "3D 园区左下角的操作提示文案。"),
+    "controls": ("园区控制按钮", "3D 园区右下角的回到总览 / 自动漫游 / 放大 / 缩小按钮组。"),
+}
 
 # 门户可以匿名加载的运行时资源。路径与引擎的相对引用对齐：3D 页面放在 /portal/hall/<id>，
 # 引擎里的 new URL('../assets/…', document.baseURI) 会正好解析到 /portal/assets/…。
@@ -130,6 +159,10 @@ class PortalError(Exception):
 def migrate(db):
     db.executescript(SCHEMA)
     db.execute("begin immediate")
+    # 首页栏目的默认值只补缺不覆盖：后台改过的标题 / 排序 / 开关在迁移后保留。
+    for key, title, sort, enabled in SECTION_DEFAULTS:
+        db.execute("insert or ignore into portal_sections(key,title,sort,enabled) values(?,?,?,?)",
+                   (key, title, sort, enabled))
     # parent 为 NULL 时 UNIQUE 不生效，所以一级地区要显式判重，避免重复迁移时插两遍。
     for name in PROVINCES:
         if not db.execute("select 1 from regions where parent is null and name=?", (name,)).fetchone():
@@ -178,6 +211,31 @@ def save_solution(db, name, sort=0, enabled=True, ident=None):
         return ident
     return db.execute("insert into solutions(name,sort,enabled) values(?,?,?)",
                       (name, sort, int(enabled))).lastrowid
+
+
+def section_map(db):
+    """首页栏目配置：数据库值优先，缺失的键回落到默认值（按 sort, key 排序）。"""
+    out = {}
+    for row in db.execute("select key,title,sort,enabled from portal_sections order by sort,key"):
+        out[row["key"]] = {"key": row["key"], "title": row["title"],
+                           "sort": int(row["sort"]), "enabled": bool(row["enabled"])}
+    for key, title, sort, enabled in SECTION_DEFAULTS:
+        out.setdefault(key, {"key": key, "title": title, "sort": sort, "enabled": bool(enabled)})
+    return out
+
+
+def sections(db):
+    return sorted(section_map(db).values(), key=lambda s: (s["sort"], s["key"]))
+
+
+def save_section(db, key, title, sort, enabled):
+    if key not in SECTION_KEYS:
+        raise PortalError(400, "栏目不存在。")
+    cur = db.execute("update portal_sections set title=?,sort=?,enabled=? where key=?",
+                     (title, int(sort), int(bool(enabled)), key))
+    if cur.rowcount == 0:
+        db.execute("insert into portal_sections(key,title,sort,enabled) values(?,?,?,?)",
+                   (key, title, int(sort), int(bool(enabled))))
 
 
 def set_solutions(db, company, ids):
@@ -919,6 +977,7 @@ def entrance_page(db, user=None, base=""):
 
     园区最多展示前 5 个分类（空间布局按「中央主题广场 + 环绕展馆」排布），
     其余分类仍在下方「分类导航」卡片里；没有 WebGL 时整块区域降级为分类卡片。
+    首页栏目由 portal_sections 配置（超级管理员在 /portal-admin 编辑）。
     """
     rows = categories(db, only_enabled=True)
     grouped = []
@@ -944,17 +1003,72 @@ def entrance_page(db, user=None, base=""):
             "tour_url": f'/portal/tour/{row["slug"]}' if allowed else "",
             "companies": [{"name": c["name"], "url": f'/portal/company/{c["id"]}'} for c in top],
         })
-    data = {"brand": BRAND["product_name"], "categories": cats_data, "industries": grouped}
-    note = ("无法启用 3D 园区（浏览器未开放 WebGL），请从下方的分类导航进入。"
-            if rows else "园区正在建设中：请平台管理员在后台配置行业与分类。")
-    hero = ('<div class="hero" id="hero">'
-            '<div id="portal3d" role="img" aria-label="3D 展馆园区：拖动旋转、滚轮缩放，点击建筑查看分类"></div>'
-            '<div class="hero-top">'
-            f'<div class="hero-brand"><i></i><span>{escape(BRAND["product_name"])}</span></div>'
-            '<div class="hero-pills">'
-            + (f'<a class="hero-pill" href="{escape(WORKBENCH)}">进入工作台</a>' if user else "")
-            + '<button type="button" class="hero-pill" id="heroOverview">'
-            + _HERO_ICON["overview"] + '<span>展区总览</span></button></div></div>'
+    sec = section_map(db)
+    hero_on = sec["hero"]["enabled"]
+    overview_on = hero_on and sec["overview"]["enabled"]
+    signed = bool(user)
+    data = {
+        "brand": BRAND["product_name"], "categories": cats_data, "industries": grouped,
+        "signedIn": signed,
+        "overview": ({"enabled": True, "title": sec["overview"]["title"], "open": signed}
+                     if overview_on else {"enabled": False}),
+        "slogan": ({"enabled": True, "text": sec["slogan"]["title"]}
+                   if hero_on and sec["slogan"]["enabled"] else {"enabled": False}),
+    }
+    if rows:
+        note = "无法启用 3D 园区（浏览器未开放 WebGL），请使用下方栏目进入。"
+    else:
+        note = "园区正在建设中：请平台管理员在后台配置行业与分类。"
+    pills = (f'<a class="hero-pill" href="{escape(WORKBENCH)}">'
+             + ("进入工作台" if user else "企业登录") + "</a>")
+    if overview_on:
+        pills += ('<button type="button" class="hero-pill" id="heroOverview">'
+                  + _HERO_ICON["overview"]
+                  + f'<span>{escape(sec["overview"]["title"])}</span></button>')
+    brand = f'<div class="hero-brand"><i></i><span>{escape(BRAND["product_name"])}</span></div>'
+    overview_html = ""
+    if overview_on:
+        # 服务端直接渲染总览面板：登录时默认展开，匿名时 hidden；portal.mjs 只做开关与联动。
+        palette = ("#4d7dff", "#7b67ff", "#4d9bff", "#8a6bff", "#5a8bff")
+        ov_rows = []
+        for idx, cat in enumerate(cats_data):
+            links = f'<a href="{escape(cat["url"])}">展览馆</a>'
+            if cat["tour_url"]:
+                links += f'<a href="{escape(cat["tour_url"])}">3D 漫游</a>'
+            ov_rows.append(
+                f'<div class="hero-ov-row"><i style="background:{palette[idx % len(palette)]}"></i>'
+                f'<div><b>{escape(cat["name"])}</b>'
+                f'<small>{escape(cat["industry"])} · {cat["count"]} 家公开企业</small></div>'
+                f'<span class="hero-ov-links">{links}</span></div>')
+        overview_html = (
+            f'<div class="hero-overview" id="heroOverviewPanel"{" hidden" if not signed else ""}>'
+            f'<div class="hero-ov-head"><b>{escape(sec["overview"]["title"])}</b>'
+            '<button type="button" class="hero-x" id="heroOverviewClose" aria-label="关闭">✕</button></div>'
+            f'<p class="hero-ov-sub">共 {len(cats_data)} 个分类展馆 · 点击进入</p>'
+            f'<div class="hero-ov-list">{"".join(ov_rows)}</div></div>')
+    if hero_on:
+        hint = (f'<p class="hero-hint" id="heroHint">{escape(sec["hint"]["title"])}</p>'
+                if sec["hint"]["enabled"] else "")
+        if sec["controls"]["enabled"]:
+            ctrls = ('<div class="hero-ctrls" id="heroCtrls" aria-label="'
+                     + escape(sec["controls"]["title"]) + '">'
+                     '<button type="button" class="hero-cbtn" id="heroHome" title="回到总览" aria-label="回到总览">'
+                     + _HERO_ICON["home"] + '</button>'
+                     '<button type="button" class="hero-cbtn" id="heroRoam" title="自动漫游" aria-label="自动漫游">'
+                     + _HERO_ICON["roam"] + '</button>'
+                     '<button type="button" class="hero-cbtn" id="heroIn" title="放大" aria-label="放大">'
+                     + _HERO_ICON["in"] + '</button>'
+                     '<button type="button" class="hero-cbtn" id="heroOut" title="缩小" aria-label="缩小">'
+                     + _HERO_ICON["out"] + '</button>'
+                     '</div>')
+        else:
+            ctrls = ""
+        sig = ' data-signed-in="1"' if signed else ""
+        hero = (
+            f'<div class="hero" id="hero"{sig}>'
+            f'<div id="portal3d" role="img" aria-label="{escape(sec["hero"]["title"])}：'
+            '拖动旋转、滚轮缩放，点击建筑查看分类"></div>'
+            f'<div class="hero-top">{brand}<div class="hero-pills">{pills}</div></div>'
             '<div class="hero-labels" id="heroLabels"></div>'
             '<button type="button" class="hero-card off" id="heroCard">'
             + _HERO_ICON["cube"]
@@ -966,18 +1080,11 @@ def entrance_page(db, user=None, base=""):
             '<h2 id="heroInfoName"></h2><p id="heroInfoDesc"></p>'
             '<div class="hero-items" id="heroInfoList"></div>'
             '<div class="hero-go-wrap" id="heroInfoGo"></div></aside>'
-            f'<p class="hero-note" id="heroNote" hidden>{escape(note)}</p>'
-            '<p class="hero-hint" id="heroHint">拖动旋转 · 滚轮缩放 · 右键/Shift 拖动平移 · 点击建筑查看展区</p>'
-            '<div class="hero-ctrls" id="heroCtrls">'
-            '<button type="button" class="hero-cbtn" id="heroHome" title="回到总览" aria-label="回到总览">'
-            + _HERO_ICON["home"] + '</button>'
-            '<button type="button" class="hero-cbtn" id="heroRoam" title="自动漫游" aria-label="自动漫游">'
-            + _HERO_ICON["roam"] + '</button>'
-            '<button type="button" class="hero-cbtn" id="heroIn" title="放大" aria-label="放大">'
-            + _HERO_ICON["in"] + '</button>'
-            '<button type="button" class="hero-cbtn" id="heroOut" title="缩小" aria-label="缩小">'
-            + _HERO_ICON["out"] + '</button>'
-            '</div></div>')
+            + overview_html
+            + f'<p class="hero-note" id="heroNote" hidden>{escape(note)}</p>'
+            + hint + ctrls + '</div>')
+    else:
+        hero = f'<header class="portal-topbar">{brand}<div class="hero-pills">{pills}</div></header>'
     sols = solutions(db, True)
     if rows:
         nav_items = []
@@ -996,15 +1103,27 @@ def entrance_page(db, user=None, base=""):
         sol_chips = "".join(
             f'<a class="portal-chip" href="/portal/solution/{s["id"]}">'
             f'{escape(s["name"])}<span>→</span></a>' for s in sols)
-        # 分类导航收成纤细的横向胶囊条：首屏 90% 留给 3D 园区，其余内容紧凑地跟在下方
-        body = (hero
-                + '<div class="portal-dock">'
-                + '<div class="dock-row"><span class="dock-label">分类导航</span>'
-                + '<div class="cat-strip">' + "".join(nav_items) + '</div>'
-                + '<a class="dock-link" href="/portal/wall">企业 Logo 墙</a></div>'
-                + (('<div class="dock-row"><span class="dock-label">按解决方案浏览</span>'
-                    '<div class="sol-strip">' + sol_chips + '</div></div>') if sols else "")
-                + '</div>')
+        dock_rows = []
+        dock_order = sorted((sec[k] for k in ("categories", "solutions", "wall") if sec[k]["enabled"]),
+                            key=lambda s: (s["sort"], s["key"]))
+        for item in dock_order:
+            key = item["key"]
+            if key == "categories":
+                dock_rows.append(
+                    f'<div class="dock-row" data-section="categories">'
+                    f'<span class="dock-label">{escape(item["title"])}</span>'
+                    f'<div class="cat-strip">{"".join(nav_items)}</div></div>')
+            elif key == "solutions" and sols:
+                dock_rows.append(
+                    f'<div class="dock-row" data-section="solutions">'
+                    f'<span class="dock-label">{escape(item["title"])}</span>'
+                    f'<div class="sol-strip">{sol_chips}</div></div>')
+            elif key == "wall":
+                dock_rows.append(
+                    f'<div class="dock-row" data-section="wall">'
+                    f'<span class="dock-label">{escape(item["title"])}</span>'
+                    '<div class="dock-wall"><a class="dock-link" href="/portal/wall">进入 Logo 墙 →</a></div></div>')
+        body = hero + ('<div class="portal-dock">' + "".join(dock_rows) + '</div>' if dock_rows else "")
     else:
         body = hero + ui.section("还没有分类", ui.hint("请平台管理员在后台配置行业与分类。"))
     body += '<script type="application/json" id="portalData">' + \
@@ -1014,7 +1133,7 @@ def entrance_page(db, user=None, base=""):
     blocks = [seo.website(BRAND["product_name"], url, "按行业与分类浏览企业展厅与 3D 展览馆。")]
     if rows:
         blocks.append(seo.item_list([(r["name"], absolute(f'/portal/c/{r["slug"]}', base)) for r in rows]))
-    if sols:
+    if sols and sec["solutions"]["enabled"]:
         blocks.append(seo.item_list([(s["name"], absolute(f'/portal/solution/{s["id"]}', base))
                                      for s in sols]))
     page_seo = {"title": f'{BRAND["product_name"]} · 行业门户',
@@ -1411,19 +1530,41 @@ def _hall_form(db):
     return rows
 
 
+def _section_form(row):
+    key = row["key"]
+    label, hint = SECTION_LABELS.get(key, (key, ""))
+    checked = " checked" if row["enabled"] else ""
+    fields = (f'<input type="hidden" name="key" value="{escape(key)}">'
+              + f'<label>{escape(label)} · 标题 / 文案'
+                f'<input required name="title" maxlength="200" value="{escape(row["title"])}"></label>'
+              + f'<label>排序<input required name="sort" type="number" min="0" max="9999"'
+                f' value="{row["sort"]}"></label>'
+              + f'<label class="check"><input type="checkbox" name="enabled" value="1"{checked}> 显示</label>')
+    return ui.form("portal-section", fields, f"保存{label}") + (ui.hint(hint) if hint else "")
+
+
 def admin_page(db):
     """Platform-only 行业门户 configuration."""
     inds = industries(db)
     cats = categories(db)
     scs = scenarios(db)
     sols = solutions(db)
+    secs = sections(db)
     body = ui.section("概览", ui.pills([("行业", str(len(inds))), ("分类", str(len(cats))),
                                         ("场景", str(len(scs))), ("解决方案", str(len(sols))),
+                                        ("首页栏目", f'{sum(1 for r in secs if r["enabled"])}/{len(secs)} 显示'),
                                         ("一级地区", str(len(regions(db, level=1))))])
                       + ui.actions(ui.btn("预览门户", "/portal"),
                                    ui.btn("预览 Logo 墙", "/portal/wall"),
-                                   ui.btn("返回工作台", "/", ghost=True)),
+                                   ui.btn("返回工作台", "/workbench", ghost=True)),
                       cls="lead")
+    body += ui.section("首页栏目",
+                       "".join(f'<p><b>{escape(SECTION_LABELS.get(r["key"], (r["key"], ""))[0])}</b> · '
+                               f'{escape(r["title"])} · 排序 {r["sort"]}'
+                               f'{" · 已停用" if not r["enabled"] else ""}</p>' for r in secs)
+                       + ui.hint("首页 /portal 的每个栏目都可改标题/文案、排序或停用；"
+                                 "分类导航、按解决方案浏览、企业 Logo 墙按排序值从小到大显示。"))
+    body += ui.details("编辑首页栏目", ui.grid([_section_form(r) for r in secs], 2))
     body += ui.section("行业", "".join(f'<p><b>{escape(r["name"])}</b> · 排序 {r["sort"]}'
                                        f'{" · 已停用" if not r["enabled"] else ""}</p>' for r in inds)
                        or ui.hint("还没有行业。"))

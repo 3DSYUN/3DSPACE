@@ -65,6 +65,23 @@ class PilotServer(unittest.TestCase):
         finally:
             conn.close()
 
+    def resp(self, path, host="127.0.0.1", method="GET", data=None, headers=None):
+        port = self.server.server_port
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            local = host in ("127.0.0.1", "localhost")
+            sent = {"Host": f"127.0.0.1:{port}" if local else host,
+                    "Origin": f"http://127.0.0.1:{port}" if local else f"https://{host}"}
+            sent.update(headers or {})
+            body = urlencode(data) if data is not None else None
+            if data is not None:
+                sent["Content-Type"] = "application/x-www-form-urlencoded"
+            conn.request(method, "/" + path, body, sent)
+            res = conn.getresponse()
+            return res.status, dict(res.getheaders()), res.read().decode()
+        finally:
+            conn.close()
+
     def login(self, name):
         return self.request("login", data={"login":name,"password":self.password}, status=303)[0]
 
@@ -76,7 +93,7 @@ class PilotServer(unittest.TestCase):
 
 class PilotTest(PilotServer):
     def test_brand_shell_and_pwa_assets(self):
-        _, home = self.request("")
+        _, home = self.request("workbench")
         self.assertIn('/manifest.webmanifest', home)
         self.assertIn('name="theme-color"', home)
         self.assertIn('<link rel="stylesheet" href="/app.css">', home)
@@ -104,7 +121,7 @@ class PilotTest(PilotServer):
         original = dict(w.BRAND)
         self.addCleanup(w.BRAND.update, original)
         w.BRAND.update(footer="© 示例公司", powered_by="技术支持：示例科技", theme_color="#0a7d4f")
-        _, body = self.request("")
+        _, body = self.request("workbench")
         self.assertIn("© 示例公司", body)
         self.assertIn("技术支持：示例科技", body)
         _, css = self.request("app.css")
@@ -122,9 +139,9 @@ class PilotTest(PilotServer):
                                            "password": self.password}, 303)
             self.request("license", root, {"token": token[:-4] + "AAAA"}, 400)  # tampered
             self.request("license", root, {"token": token}, 303)
-            self.assertIn("Acme Ltd", self.request("", root)[1])
+            self.assertIn("Acme Ltd", self.request("workbench", root)[1])
             self.request("assign-plan", root, {"company": 1, "code": "trial"}, 303)
-            self.assertIn("试用版", self.request("", root)[1])
+            self.assertIn("试用版", self.request("workbench", root)[1])
             self.request("company", root, {"name": "bravo", "login": "bravo",
                                            "password": self.password}, 303)
             self.request("company", root, {"name": "charlie", "login": "charlie",
@@ -155,25 +172,25 @@ class PilotTest(PilotServer):
         grant = {"company":1,"template":1,"mode":"allow"}
         self.request("grant",root,grant,303)
         a,b = self.login("alpha"),self.login("bravo")
-        self.assertIn("Industrial",self.request("",a)[1])
-        self.assertNotIn("Industrial",self.request("",b)[1])
+        self.assertIn("Industrial",self.request("workbench",a)[1])
+        self.assertNotIn("Industrial",self.request("workbench",b)[1])
         hall = {"company":1,"name":"Alpha Hall","template":1}
         self.request("hall",b,hall,403)
         self.request("hall",a,hall,303)
         self.request("member",a,{"login":"visitor","password":self.password},303)
         viewer = self.login("visitor")
-        self.assertNotIn("Alpha Hall",self.request("",viewer)[1])
+        self.assertNotIn("Alpha Hall",self.request("workbench",viewer)[1])
         self.request("hall",viewer,hall,403)
         self.request("grant",a,grant,403)
         self.request("grant",root,dict(grant,mode="deny"),303)
         self.request("hall",a,dict(hall,name="Second"),403)
-        self.assertIn("Alpha Hall",self.request("",a)[1])
-        self.assertNotIn("Alpha Hall",self.request("",b)[1])
+        self.assertIn("Alpha Hall",self.request("workbench",a)[1])
+        self.assertNotIn("Alpha Hall",self.request("workbench",b)[1])
         with w.database() as db:
             row = db.execute("select draft from halls where company=1").fetchone()
             self.assertEqual(json.loads(row["draft"]),json.loads((w.ROOT/"standard.json").read_text("utf-8")))
         w.initialize()
-        self.assertIn("Alpha Hall",self.request("", self.login("alpha"))[1])
+        self.assertIn("Alpha Hall",self.request("workbench", self.login("alpha"))[1])
 
     def test_failed_creation_and_session_boundary(self):
         root = self.login("platform")
@@ -181,7 +198,7 @@ class PilotTest(PilotServer):
         self.request("company",root,data,409)
         self.request("company",root,dict(data,login="trial"),403,origin="http://other.invalid")
         self.request("company","",data,403)
-        self.assertNotIn("Trial", self.request("",root)[1])
+        self.assertNotIn("Trial", self.request("workbench",root)[1])
         self.request("logout",root,{},303)
         self.request("company",root,data,403)
         self.request("workbench.sqlite3",status=404)
@@ -219,7 +236,7 @@ class PilotTest(PilotServer):
         upload(a,image("green"),1,409)
         self.request("scene/2-publish",a,b"",409,rev=1)
         self.assertEqual(state("live",member)["logo"],saved["logo"])
-        self.assertIn("Alpha Hall",self.request("",member)[1])
+        self.assertIn("Alpha Hall",self.request("workbench",member)[1])
         self.request("scene/2-live",b,status=404)
         self.request("scene/2-publish",a,b"",200,rev=2)
         self.assertEqual(state("live",member)["logo"],state("preview",a)["logo"])
@@ -397,7 +414,7 @@ class PilotTest(PilotServer):
         self.request("company-state",root,{"id":1,"action":"enable"},303)
         self.login("alpha")
         self.request("new-admin",root,{"id":1,"login":"replacement","password":self.password},303)
-        self.assertIn("企业工作台",self.request("",self.login("replacement"))[1])
+        self.assertIn("企业工作台",self.request("workbench",self.login("replacement"))[1])
 
     def test_proxy_origin(self):
         self.server.external_origin="https://showroom.example.test"
@@ -407,7 +424,7 @@ class PilotTest(PilotServer):
         self.request("login",data={"login":"platform","password":self.password},headers=headers,status=403)
         sid,_=self.request("login",data={"login":"platform","password":self.password},
                            headers=headers,origin=self.server.external_origin,status=303)
-        self.assertIn("平台管理",self.request("",sid,headers=headers)[1])
+        self.assertIn("平台管理",self.request("workbench",sid,headers=headers)[1])
 
     def raw_login(self, host, origin, **extra):
         conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
@@ -750,6 +767,69 @@ class PortalTest(PortalSeedMixin, PilotServer):
             self.assertIn(hook, body)
         self.assertIn('class="hero-card off"', body)   # 初始隐藏，由脚本按场景指向展馆
         self.assertIn('class="hero-info"', body)       # 初始不展开，点击展馆/标签才出现
+        self.assertIn('id="heroOverviewPanel"', body)  # 服务端渲染的总览面板
+        self.assertIn('id="heroOverviewPanel" hidden', body)   # 匿名默认收起
+
+    def test_home_redirects_to_the_portal_and_login_opens_the_overview(self):
+        self.seed_portal()
+        status, headers, _ = self.resp("")
+        self.assertEqual(status, 302)                      # 首页默认走 /portal
+        self.assertEqual(headers.get("Location"), "/portal")
+        status, headers, _ = self.resp("login", method="POST",
+                                       data={"login": "platform", "password": self.password})
+        self.assertEqual(status, 303)
+        self.assertEqual(headers.get("Location"), "/portal")   # 登录后直接回到门户
+        cookie = headers["Set-Cookie"].split(";")[0]
+        _, page = self.request("portal", cookie)
+        self.assertIn('data-signed-in="1"', page)
+        self.assertIn('id="heroOverviewPanel"', page)
+        self.assertNotIn('id="heroOverviewPanel" hidden', page)   # 登录后服务端已展开
+        payload = json.loads(re.search(r'id="portalData">(.*?)</script>', page, re.S).group(1))
+        self.assertTrue(payload["signedIn"])
+        self.assertTrue(payload["overview"]["open"])
+        # 匿名门户不自动展开
+        _, anon = self.request("portal", "")
+        self.assertNotIn('"signedIn": true', anon)
+
+    def test_platform_configures_every_home_section(self):
+        self.seed_portal()
+        payload = {"key": "categories", "title": "行业分类", "sort": "1", "enabled": "1"}
+        self.request("portal-section", "", payload, 403)   # 匿名不能改
+        root = self.login("platform")
+        _, admin = self.request("portal-admin", root)
+        self.assertIn("首页栏目", admin)
+        self.assertIn("portal-section", admin)
+        self.assertIn("3D 展馆园区", admin)
+        self.assertIn("企业 Logo 墙", admin)
+        # 改标题 / 排序 / 停用
+        self.request("portal-section", root, payload, 303)
+        self.request("portal-section", root, {"key": "solutions", "title": "解决方案导航",
+                                              "sort": "2", "enabled": "1"}, 303)
+        self.request("portal-section", root, {"key": "wall", "title": "参展企业", "sort": "0"}, 303)
+        self.request("portal-section", root, {"key": "overview", "title": "展馆目录",
+                                              "sort": "20", "enabled": "1"}, 303)
+        self.request("portal-section", root, {"key": "hint", "title": "拖动查看园区",
+                                              "sort": "70", "enabled": "1"}, 303)
+        _, page = self.request("portal", "")
+        self.assertIn("行业分类", page)
+        self.assertNotIn("分类导航", page)               # 改标题后旧文案不再出现
+        self.assertIn("解决方案导航", page)
+        self.assertNotIn("按解决方案浏览", page)
+        self.assertNotIn("企业 Logo 墙", page)           # 已停用
+        self.assertNotIn("/portal/wall", page)
+        self.assertIn("展馆目录", page)
+        self.assertNotIn("展区总览", page)
+        self.assertIn("拖动查看园区", page)
+        self.assertLess(page.index('data-section="categories"'), page.index('data-section="solutions"'))
+        # 停用 3D 园区后只剩紧凑顶部栏，不再输出 3D 钩子
+        self.request("portal-section", root, {"key": "hero", "title": "3D 展馆园区", "sort": "10"}, 303)
+        _, plain = self.request("portal", "")
+        self.assertNotIn('id="portal3d"', plain)
+        self.assertNotIn('id="heroOverview"', plain)
+        self.assertIn('class="portal-topbar"', plain)
+        # 非法栏目 / 空标题被拒
+        self.request("portal-section", root, {"key": "nope", "title": "X", "sort": "0"}, 400)
+        self.request("portal-section", root, {"key": "hint", "title": "", "sort": "0"}, 400)
 
     def test_category_and_company_pages_with_search(self):
         self.seed_portal()
@@ -981,6 +1061,7 @@ class PortalTest(PortalSeedMixin, PilotServer):
         root = self.login("platform")
         _, body = self.request("portal-admin", root)
         self.assertIn("行业门户配置", body)
+        self.assertIn("首页栏目", body)
         self.assertIn("分类（每个分类 = 一座 3D 展览馆）", body)
 
     def test_platform_configures_the_portal_over_http(self):
@@ -1168,14 +1249,20 @@ class DomainTest(PilotServer):
 
     def test_canonical_host_is_the_workbench(self):
         self.seed()
-        _, page = self.req("")
-        self.assertIn("登录展厅", page)          # 规范地址上是工作台登录页
+        status, headers, _ = self.resp("", host="3d.abc.com")
+        self.assertEqual(status, 302)                       # 首页默认进入行业门户
+        self.assertEqual(headers.get("Location"), "/portal")
+        _, page = self.req("workbench")
+        self.assertIn("登录展厅", page)          # 工作台固定走 /workbench
         self.assertNotIn("portalData", page)     # 不是行业门户
 
     def test_base_and_www_show_the_industry_portal(self):
         self.seed()
-        self.assertIn("portalData", self.req("", host="abc.com")[1])
-        self.assertIn("portalData", self.req("", host="www.abc.com")[1])
+        for host in ("abc.com", "www.abc.com"):
+            status, headers, _ = self.resp("", host=host)
+            self.assertEqual(status, 302)
+            self.assertEqual(headers.get("Location"), "/portal")
+            self.assertIn("portalData", self.req("portal", host=host)[1])
 
     def test_tenant_subdomain_shows_its_own_portal(self):
         self.seed()
@@ -1280,7 +1367,7 @@ class SeoTest(PortalSeedMixin, PilotServer):
         self.seed_portal()
         self.assertIn('content="noindex,follow"', self.request("portal/c/robot?q=x", "")[1])
         self.assertNotIn("noindex", self.request("portal/c/robot", "")[1])
-        self.assertIn("noindex,nofollow", self.request("")[1])          # 工作台登录页
+        self.assertIn("noindex,nofollow", self.request("workbench")[1])          # 工作台登录页
         root = self.login("platform")
         self.assertIn("noindex,nofollow", self.request("portal-admin", root)[1])
         self.assertIn("noindex,nofollow", self.request("domain", self.login("boss"))[1])
@@ -1295,6 +1382,7 @@ class SeoTest(PortalSeedMixin, PilotServer):
             _, portal = self.request("robots.txt", "", headers={"Host": "abc.com"})
         self.assertIn("Allow: /", portal)
         self.assertIn("Disallow: /portal-admin", portal)
+        self.assertIn("Disallow: /workbench", portal)
         self.assertIn("Disallow: /media/", portal)
         self.assertIn("Disallow: /portal/tour.js", portal)
 

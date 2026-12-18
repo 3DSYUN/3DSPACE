@@ -284,6 +284,13 @@ body.portal-entry footer{
 .dock-link:hover{filter:brightness(1.05)}
 body.portal .dock-link,body.portal .cat-tour{color:#fff}
 body.portal .dock-link:hover,body.portal .cat-tour:hover{color:#fff}
+.dock-wall{display:flex;align-items:center;justify-content:flex-end;flex:1;min-width:0;gap:8px;padding-right:4px}
+/* 停用 3D 园区后的紧凑顶部栏（保留品牌与登录 / 工作台入口） */
+.portal-topbar{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:20px max(24px,env(safe-area-inset-right)) 14px max(24px,env(safe-area-inset-left));
+  background:linear-gradient(180deg,#f6f9ff,#e6ecfa);
+}
 .sol-strip .portal-chip{
   flex:none;min-height:36px;padding:0 13px;font-size:13px;background:#f3f7ff;
   border-color:#e0e8fb;box-shadow:none;
@@ -595,6 +602,7 @@ body.tour-entry main{max-width:none;margin:0;padding:0}
   .hero-go-wrap{padding-top:0;gap:6px;flex:none}
   .hero-go{min-height:42px;padding:9px 12px;font-size:14px;border-radius:12px}
   .hero-overview{right:10px;left:10px;width:auto;top:58px;max-height:calc(100% - 128px)}
+  .portal-topbar{padding:14px 14px 10px}
   .portal-dock{padding:0 12px;margin-top:8px}
   .dock-row{min-height:46px;padding:5px 7px;border-radius:14px;gap:6px}
   .dock-label{padding:0 2px 0 4px;font-size:12px;letter-spacing:.5px}

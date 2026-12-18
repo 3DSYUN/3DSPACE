@@ -133,7 +133,7 @@ def scene_page(h, row, mode, assets=(), *, studio=False, portal=False):
            'box-shadow:0 2px 12px #0002;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;'
            'max-width:96vw;width:max-content;font:14px/1.3 system-ui}#v2bar button,#v2bar a{font:inherit;color:#145581;cursor:pointer;min-height:44px;display:inline-flex;align-items:center;padding:0 6px}'
            'body.roaming #v2bar{display:none}@media(max-width:700px){#v2bar{top:auto;bottom:calc(80px + env(safe-area-inset-bottom,0px));font-size:13px;padding:6px 10px;gap:6px}}</style>'
-           '<nav id="v2bar">' + ('<a href="/portal">返回门户</a>' if portal else '<a href="/">工作台</a>')
+           '<nav id="v2bar">' + ('<a href="/portal">返回门户</a>' if portal else '<a href="/workbench">工作台</a>')
            + '<b>'+html.escape(row["name"])+'</b>')
     if mode == "edit":
         bar += ('<style>body.v2editing #views{display:flex!important;top:64px}#views>:not([data-v]):not(#roamBtn),#expCfg,#impCfg,#expAll,#exp,#gdLogoFile,[data-gd=logo]{display:none!important}'
