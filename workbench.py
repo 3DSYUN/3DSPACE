@@ -372,8 +372,11 @@ def portal_manage(db, user, path, data):
             raise Notice(400, "地址标识需为 1–48 位小写字母、数字或横线。")
         if not portal.THEME.fullmatch(theme):
             raise Notice(400, "主题色需形如 #155679。")
+        link = (data.get("link") or "").strip()
+        if link and not re.fullmatch(r"(?:https?://[^\s\"'<>]+|/[^\s\"'<>]*)", link):
+            raise Notice(400, "外部链接需为 http(s):// 或 / 开头的地址。")
         portal.save_category(db, number(data, "industry"), field(data, "name", 60), slug, theme.lower(),
-                             integer(data, "sort", 0, 9999, "排序"), bool(data.get("enabled")), ident)
+                             integer(data, "sort", 0, 9999, "排序"), bool(data.get("enabled")), ident, link)
     elif path == "/portal-scenario":
         portal.save_scenario(db, field(data, "name", 40), integer(data, "sort", 0, 9999, "排序"),
                              bool(data.get("enabled")), ident)

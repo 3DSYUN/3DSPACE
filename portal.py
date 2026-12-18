@@ -171,6 +171,8 @@ class PortalError(Exception):
 def migrate(db):
     db.executescript(SCHEMA)
     db.execute("begin immediate")
+    if "link" not in {r[1] for r in db.execute("pragma table_info(categories)")}:
+        db.execute("alter table categories add column link text not null default ''")
     # 首页栏目的默认值只补缺不覆盖：后台改过的标题 / 排序 / 开关在迁移后保留。
     for key, title, sort, enabled in SECTION_DEFAULTS:
         db.execute("insert or ignore into portal_sections(key,title,sort,enabled) values(?,?,?,?)",
@@ -582,13 +584,15 @@ def save_industry(db, name, sort=0, enabled=True, ident=None):
                       (name, sort, int(enabled))).lastrowid
 
 
-def save_category(db, industry, name, slug, theme, sort=0, enabled=True, ident=None):
+def save_category(db, industry, name, slug, theme, sort=0, enabled=True, ident=None, link=""):
     if ident:
-        db.execute("update categories set industry=?,name=?,slug=?,theme=?,sort=?,enabled=? where id=?",
-                   (industry, name, slug, theme, sort, int(enabled), ident))
+        db.execute("""update categories set industry=?,name=?,slug=?,theme=?,sort=?,enabled=?,link=?
+                      where id=?""",
+                   (industry, name, slug, theme, sort, int(enabled), link, ident))
         return ident
-    return db.execute("insert into categories(industry,name,slug,theme,sort,enabled) values(?,?,?,?,?,?)",
-                      (industry, name, slug, theme, sort, int(enabled))).lastrowid
+    return db.execute("""insert into categories(industry,name,slug,theme,sort,enabled,link)
+                         values(?,?,?,?,?,?,?)""",
+                      (industry, name, slug, theme, sort, int(enabled), link)).lastrowid
 
 
 def save_scenario(db, name, sort=0, enabled=True, ident=None):
@@ -1215,7 +1219,8 @@ def entrance_page(db, user=None, base=""):
             "name": row["name"], "slug": row["slug"], "industry": row["industry_name"],
             "theme": row["theme"] if THEME.fullmatch(row["theme"] or "") else BRAND["theme_color"],
             "count": counts.get(row["id"], 0), "tour": allowed,
-            "url": f'/portal/c/{row["slug"]}',
+            "url": (row["link"] or f'/portal/c/{row["slug"]}'),
+            "external": bool(row["link"]),
             "tour_url": f'/portal/tour/{row["slug"]}' if allowed else "",
             "companies": [{"name": c["name"], "url": f'/portal/company/{c["id"]}'} for c in top],
         })
@@ -1314,7 +1319,7 @@ def entrance_page(db, user=None, base=""):
                          if row["slug"] in tours else "")
             nav_items.append(
                 f'<div class="cat-item" style="--dot:{escape(dot)}">'
-                f'<a class="cat-link" href="/portal/c/{escape(row["slug"])}">'
+                f'<a class="cat-link" href="{escape(row["link"] or "/portal/c/" + row["slug"])}">'
                 f'<i class="cat-dot"></i><span class="cat-txt"><b>{escape(row["name"])}</b>'
                 f'<small>{escape(row["industry_name"])} · {count} 家</small></span></a>'
                 + tour_link + '</div>')
@@ -1722,6 +1727,7 @@ def _category_form(db, row=None):
             + ui.input_box("name", "分类名称", limit=60)
             + ui.input_box("slug", "地址标识（小写字母/数字/横线）", limit=48)
             + ui.input_box("theme", "主题色 #RRGGBB", limit=9)
+            + ui.input_box("link", "外部展馆链接（留空=站内分类页，https://…/expo.html）", limit=200)
             + ui.input_box("sort", "排序", "number")
             + f'<label class="check"><input type="checkbox" name="enabled" value="1"'
               f'{" checked" if not row or row["enabled"] else ""}> 启用</label>'
