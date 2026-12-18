@@ -398,13 +398,16 @@ def monogram_bytes(name, color, size=256):
     font = None
     if FONT_PATH.is_file():
         try:
-            font = ImageFont.truetype(str(FONT_PATH), int(size * 0.5))
+            font = ImageFont.truetype(str(FONT_PATH), int(size * 0.4))
         except OSError:
             font = None
     if font is not None:
         box = draw.textbbox((0, 0), char, font=font)
         draw.text(((size - (box[2] - box[0])) / 2 - box[0], (size - (box[3] - box[1])) / 2 - box[1]),
                   char, font=font, fill=(255, 255, 255))
+    pad = max(1, size // 22)
+    draw.rounded_rectangle([pad, pad, size - pad, size - pad],
+                           radius=max(2, size // 9), outline=(255, 255, 255, 70), width=max(1, size // 64))
     data = io.BytesIO()
     image.save(data, "PNG")
     _MONOGRAM[key] = payload = data.getvalue()
