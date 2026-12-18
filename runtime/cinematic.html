@@ -78,15 +78,15 @@
   .logo { position: relative; width: min(72vw, 520px); }
   .logo img { display: block; width: 100%; height: auto; }
   .logo canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
-  .is-playing .logo { animation: logoIn 1.5s .35s cubic-bezier(.2, .7, .2, 1) both; }
+  .is-playing .logo { animation: logoIn 1.6s 1.5s cubic-bezier(.2, .7, .2, 1) both; }
 
   .name { margin: 0; font-size: clamp(24px, 2.6vw + 12px, 56px); font-weight: 600; letter-spacing: .18em; text-indent: .18em; color: var(--fg); text-shadow: 0 0 30px rgba(var(--brand-rgb), var(--glow)); text-wrap: balance; }
-  .is-playing .name { animation: rise 1s .5s cubic-bezier(.2,.7,.2,1) both; }
+  .is-playing .name { animation: rise 1s 1.5s cubic-bezier(.2,.7,.2,1) both; }
   .rule {
     width: min(46vw, 220px); height: 1px; opacity: .45;
     background: linear-gradient(90deg, transparent, var(--fg), transparent);
   }
-  .is-playing .rule { animation: ruleIn 1.1s 1.05s cubic-bezier(.7, 0, .2, 1) both; }
+  .is-playing .rule { animation: ruleIn 1.3s 3.1s cubic-bezier(.7, 0, .2, 1) both; }
 
   .motto {
     margin: 0; font-weight: 300; line-height: 1.75; color: var(--fg);
@@ -95,7 +95,7 @@
     text-wrap: balance;
   }
   .motto .ch { display: inline-block; white-space: pre; }
-  .is-playing .motto .ch { animation: chIn .8s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(1.35s + var(--i) * 34ms); }
+  .is-playing .motto .ch { animation: chIn .9s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(3.4s + var(--i) * 55ms); }
 
   .cta {
     display: inline-flex; align-items: center; gap: .8em; padding: .9em 2.1em;
@@ -111,7 +111,7 @@
   }
   .cta:hover svg { transform: translateX(.25em); }
   .cta:focus-visible { outline: none; }
-  .is-playing .cta { animation: rise .9s 2.15s cubic-bezier(.2, .7, .2, 1) both; }
+  .is-playing .cta { animation: rise 1s 4.7s cubic-bezier(.2, .7, .2, 1) both; }
 
   /* ---------- 影片细节 ---------- */
   .hud {
@@ -122,7 +122,7 @@
   .hud.left { left: calc(28px + var(--safe-l)); }
   .hud.right { right: calc(28px + var(--safe-r)); }
   .hud i { width: 7px; height: 7px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 12px var(--brand); animation: blink 1.6s steps(2, jump-none) infinite; }
-  .is-playing .hud { animation: rise .9s 2.25s cubic-bezier(.2, .7, .2, 1) both; }
+  .is-playing .hud { animation: rise 1s 4.9s cubic-bezier(.2, .7, .2, 1) both; }
 
   /* ---------- 预览按钮 ---------- */
   .ctrl {
@@ -151,7 +151,7 @@
   /* ---------- 开场黑场 ---------- */
   .veil { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 9; background: var(--bg); pointer-events: none; opacity: 0; }
   .js .veil { opacity: 1; }
-  .is-playing .veil { animation: veil 1.1s .05s cubic-bezier(.4, 0, .2, 1) both; }
+  .is-playing .veil { animation: veil 1.5s .1s cubic-bezier(.4, 0, .2, 1) both; }
   .is-static .veil { opacity: 0; }
 
   @keyframes veil { from { opacity: 1; } to { opacity: 0; } }
@@ -571,7 +571,7 @@
     gl.useProgram(progSky);
     gl.uniform2f(U.uRes, w, h); gl.uniform2f(U.uPtr, ptr.x, ptr.y);
     gl.uniform1f(U.uTime, time); gl.uniform1f(U.uFlow, flow); gl.uniform1f(U.uTheme, themeMix);
-    gl.uniform1f(U.uWarp, 0.);   // ????????????????????? gl.uniform1f(U.uLight, light); gl.uniform1f(U.uFade, fade);
+    gl.uniform1f(U.uWarp, warp); gl.uniform1f(U.uLight, light); gl.uniform1f(U.uFade, fade);
     gl.uniform3f(U.uBrand, brand[0] / 255, brand[1] / 255, brand[2] / 255);
     gl.bindBuffer(gl.ARRAY_BUFFER, tri);
     gl.enableVertexAttribArray(0);
