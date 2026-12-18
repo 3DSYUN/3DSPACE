@@ -20,6 +20,10 @@ create table if not exists company_domains(
  verified integer not null default 0, token text not null,
  created text not null default current_timestamp);
 create unique index if not exists company_domains_company on company_domains(company, domain);
+create table if not exists domain_checks(
+ company integer not null references companies on delete cascade,
+ host text not null, ok integer not null default 0, detail text not null default '',
+ at text not null default current_timestamp, primary key(company, host));
 """
 
 
@@ -125,6 +129,51 @@ def token_of(db, company, domain):
     return row[0] if row else ""
 
 
+def record_check(db, company, host, ok, detail):
+    db.execute("""insert into domain_checks(company,host,ok,detail,at)
+                  values(?,?,?,?,current_timestamp)
+                  on conflict(company,host) do update set ok=excluded.ok, detail=excluded.detail,
+                  at=current_timestamp""", (company, host, int(bool(ok)), (detail or "")[:200]))
+
+
+def check_of(db, company, host):
+    return db.execute("select ok,detail,at from domain_checks where company=? and host=?",
+                      (company, host)).fetchone()
+
+
+def slug_host(db, company, base):
+    slug = slug_of(db, company)
+    base = hosts.base_domain(base)
+    return f"{slug}.{base}" if slug and base else ""
+
+
+def check_slug(db, company, base, resolve=None, probe=None):
+    """检测二级域名：DNS 是否解析到公网地址、服务是否可访问。Returns (ok, host, detail)。"""
+    host = slug_host(db, company, base)
+    if not host:
+        return False, "", "尚未设置二级域名"
+    if not (resolve or _resolvable_public)(host):
+        ok, detail = False, "未解析到公网地址（请在 DNS 里添加 A 记录）"
+    elif (probe or _probe)(host):
+        ok, detail = True, "解析正常，服务可访问"
+    else:
+        ok, detail = False, "已解析，但暂时访问不到（检查 nginx、证书与端口）"
+    record_check(db, company, host, ok, detail)
+    return ok, host, detail
+
+
+def check_domain(db, company, domain, fetch=None, resolve=None):
+    """验证独立域名归属并记录检测结果。Returns (ok, host, detail)。"""
+    host = hosts.hostname(domain)
+    try:
+        verify(db, company, host, fetch=fetch or _fetch, resolve=resolve or _resolvable_public)
+    except DomainError as exc:
+        record_check(db, company, host, False, str(exc))
+        return False, host, str(exc)
+    record_check(db, company, host, True, "令牌匹配，已验证")
+    return True, host, "令牌匹配，已验证"
+
+
 class _NoRedirect(HTTPRedirectHandler):
     """A redirect could bounce us onto an internal address; refuse to follow."""
 
@@ -165,6 +214,18 @@ def _resolvable_public(domain):
         if not address.is_global:
             return False
     return True
+
+
+def _probe(domain):
+    """域名已解析后，再看服务是否真的可访问（https 优先，失败再 http）。"""
+    for scheme in ("https", "http"):
+        try:
+            with _opener().open(f"{scheme}://{domain}/health", timeout=5) as response:
+                if response.status == 200:
+                    return True
+        except Exception:
+            continue
+    return False
 
 
 def verify(db, company, domain, fetch=_fetch, resolve=_resolvable_public):

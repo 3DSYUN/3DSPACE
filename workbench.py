@@ -383,6 +383,43 @@ def portal_manage(db, user, path, data):
         portal.add_region(db, field(data, "name", 40), chosen("parent") or None)
     elif path == "/portal-logo-remove":
         portal.clear_portal_logo(db)
+    elif path in ("/portal-slug", "/portal-slug-check", "/portal-domain",
+                  "/portal-domain-verify", "/portal-domain-remove"):
+        company = number(data, "company")
+        if not db.execute("select 1 from companies where id=? and id>0", (company,)).fetchone():
+            raise Notice(404, "企业不存在。")
+        if path.startswith("/portal-slug"):
+            if not BASE_DOMAIN:
+                raise Notice(400, "平台未开启企业二级域名（config [server] base_domain）。")
+            if path == "/portal-slug":
+                try:
+                    slug = domains.set_slug(db, company, data.get("slug", ""), BASE_DOMAIN)
+                except domains.DomainError as exc:
+                    raise Notice(exc.status, str(exc))
+                releases.audit(db, company, user["login"], "设置二级域名", slug or "（清除）")
+                return
+            ok, host, detail = domains.check_slug(db, company, BASE_DOMAIN)
+            releases.audit(db, company, user["login"], "检测二级域名", f"{host or '（未设置）'}：{detail}")
+            if not ok:
+                raise Notice(400, detail)
+            return
+        name = hosts.hostname(data.get("domain", ""))
+        if path == "/portal-domain":
+            try:
+                domains.add_domain(db, company, name, BASE_DOMAIN)
+            except domains.DomainError as exc:
+                raise Notice(exc.status, str(exc))
+            releases.audit(db, company, user["login"], "添加独立域名", name)
+            return
+        if path == "/portal-domain-verify":
+            ok, host, detail = domains.check_domain(db, company, name)
+            releases.audit(db, company, user["login"], "检测独立域名", f"{host}：{detail}")
+            if not ok:
+                raise Notice(400, detail)
+            return
+        domains.remove_domain(db, company, name)
+        releases.audit(db, company, user["login"], "移除独立域名", name)
+        return
     elif path == "/portal-section":
         key = (data.get("key") or data.get("id") or data.get("section") or "").strip()
         if key not in portal.SECTION_KEYS:
@@ -1028,7 +1065,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not user or user["role"] != "platform":
                     raise Notice(403, "仅平台管理员可配置行业门户。")
                 return self.reply(200, ui.page_header("行业门户配置", form("logout", "", "退出"))
-                                  + portal.admin_page(db) + stats_section(db),
+                                  + portal.admin_page(db, BASE_DOMAIN) + stats_section(db),
                                   seo={"robots": "noindex,nofollow"})
             if not post and self.path == "/robots.txt":
                 return scene.send(self, portal.robots_text(

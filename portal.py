@@ -20,6 +20,7 @@ import seo
 import settings
 import share
 import ui
+import domains
 
 ROOT = Path(__file__).resolve().parent
 escape = ui.escape
@@ -1643,7 +1644,55 @@ def _section_form(row):
     return ui.form("portal-section", fields, f"保存{label}") + (ui.hint(hint) if hint else "")
 
 
-def admin_page(db):
+def _domain_admin(db, company, base=""):
+    """平台代管：为某企业设置二级域名、绑定/验证独立域名，并显示最近一次检测状态。"""
+    cid = company["id"]
+    base = hosts.base_domain(base)
+    bits = [f'<b>{escape(company["name"])}</b>']
+    if not base:
+        bits.append(ui.hint("平台未开启企业二级域名（config [server] base_domain）。"))
+    else:
+        host = domains.slug_host(db, cid, base)
+        if host:
+            check = domains.check_of(db, cid, host)
+            state = (f'{"✅" if check["ok"] else "⚠"} {check["detail"]}（{check["at"]} UTC）'
+                     if check else "未检测")
+            bits.append(f'<p>二级域名：<a href="http://{escape(host)}/" target="_blank" '
+                        f'rel="noopener">{escape(host)}</a> · {escape(state)}</p>')
+        else:
+            bits.append('<p>二级域名：（未设置）</p>')
+        bits.append(ui.form("portal-slug",
+                            f'<input type="hidden" name="company" value="{cid}">'
+                            + ui.input_box("slug", "英文简称（留空清除）", limit=32), "保存简称")
+                    + ui.form("portal-slug-check",
+                              f'<input type="hidden" name="company" value="{cid}">', "检测二级域名"))
+    rows = domains.domains_of(db, cid)
+    if not rows:
+        bits.append(ui.hint("还没绑定独立域名。"))
+    for row in rows:
+        check = domains.check_of(db, cid, row["domain"])
+        state = "已验证" if row["verified"] else "待验证"
+        detail = f' · {check["detail"]}（{check["at"]} UTC）' if check else ""
+        bits.append(f'<p><code>{escape(row["domain"])}</code> · {state}{escape(detail)}</p>')
+        if not row["verified"]:
+            bits.append(ui.hint(f'验证文件：https://{row["domain"]}{domains.VERIFY_PATH}'
+                                f' 内容为 {row["token"]}'))
+        bits.append(ui.form("portal-domain-verify",
+                            f'<input type="hidden" name="company" value="{cid}">'
+                            f'<input type="hidden" name="domain" value="{escape(row["domain"])}">',
+                            "验证 / 检测")
+                    + ui.form("portal-domain-remove",
+                              f'<input type="hidden" name="company" value="{cid}">'
+                              f'<input type="hidden" name="domain" value="{escape(row["domain"])}">',
+                              "移除"))
+    bits.append(ui.form("portal-domain",
+                        f'<input type="hidden" name="company" value="{cid}">'
+                        + ui.input_box("domain", "独立域名，例如 showroom.acme.com", limit=253),
+                        "添加独立域名"))
+    return ui.card("".join(bits))
+
+
+def admin_page(db, base=""):
     """Platform-only 行业门户 configuration."""
     inds = industries(db)
     cats = categories(db)
@@ -1677,6 +1726,12 @@ def admin_page(db):
           '<button>上传 Logo</button></form>'
         + (ui.form("portal-logo-remove", "", "恢复为文字品牌") if logo else "")
         + ui.hint("上传后门户首页左上角显示该 Logo；未上传时显示品牌名称文字。"))
+    companies = db.execute("select id,name from companies where id>0 order by name").fetchall()
+    body += ui.details("门户域名（平台代管）",
+                       ui.hint("在这里直接为企业设置二级域名、绑定 / 验证独立域名，不需要企业登录。"
+                               "「检测」会做 DNS 解析与实际访问探测；独立域名的「验证 / 检测」会读取域名的验证文件。")
+                       + (ui.grid([_domain_admin(db, c, base) for c in companies], 2) if companies
+                          else ui.hint("还没有企业。")))
     body += ui.section("行业", "".join(f'<p><b>{escape(r["name"])}</b> · 排序 {r["sort"]}'
                                        f'{" · 已停用" if not r["enabled"] else ""}</p>' for r in inds)
                        or ui.hint("还没有行业。"))

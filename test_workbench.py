@@ -1374,6 +1374,48 @@ class DomainTest(PilotServer):
         with w.database() as db:
             self.assertEqual(db.execute("select count(*) from companies where id>0").fetchone()[0], 1)
 
+    def test_platform_manages_tenant_domains_with_checks(self):
+        self.seed()
+        with w.database() as db:
+            w.add_user(db, "acme", self.password, "admin", 1)
+        root = self.req("login", data={"login": "platform", "password": self.password}, status=303)[0]
+        acme = self.req("login", data={"login": "acme", "password": self.password}, status=303)[0]
+        self.req("portal-slug", "", {"company": "1", "slug": "acme2"}, 403)    # 匿名
+        self.req("portal-slug", acme, {"company": "1", "slug": "acme2"}, 403)  # 企业管理员也不能代管
+        self.req("portal-slug", root, {"company": "999", "slug": "acme2"}, 404)
+        self.req("portal-slug", root, {"company": "1", "slug": "www"}, 400)    # 保留名
+        self.req("portal-slug", root, {"company": "1", "slug": "acme2"}, 303)
+        with w.database() as db:
+            self.assertEqual(domains.slug_of(db, 1), "acme2")
+        page = self.req("portal-admin", root)[1]
+        self.assertIn("门户域名", page)
+        self.assertIn("acme2.abc.com", page)
+        # 检测二级域名：未解析 / 已解析但不可访问 / 正常
+        with mock.patch.object(domains, "_resolvable_public", lambda h: False):
+            self.req("portal-slug-check", root, {"company": "1"}, 400)
+        with mock.patch.object(domains, "_resolvable_public", lambda h: True), \
+             mock.patch.object(domains, "_probe", lambda h: False):
+            self.req("portal-slug-check", root, {"company": "1"}, 400)
+        with mock.patch.object(domains, "_resolvable_public", lambda h: True), \
+             mock.patch.object(domains, "_probe", lambda h: True):
+            self.req("portal-slug-check", root, {"company": "1"}, 303)
+        with w.database() as db:
+            self.assertTrue(domains.check_of(db, 1, "acme2.abc.com")["ok"])
+        # 代管独立域名：添加 / 重复 / 验证 / 移除
+        self.req("portal-domain", root, {"company": "1", "domain": "showroom.acme.test"}, 303)
+        self.req("portal-domain", root, {"company": "1", "domain": "showroom.acme.test"}, 409)
+        with w.database() as db:
+            token = domains.token_of(db, 1, "showroom.acme.test")
+        self.req("portal-domain-verify", root, {"company": "1", "domain": "showroom.acme.test"}, 400)
+        with mock.patch.object(domains, "_resolvable_public", lambda d: True), \
+             mock.patch.object(domains, "_fetch", lambda d: token):
+            self.req("portal-domain-verify", root, {"company": "1", "domain": "showroom.acme.test"}, 303)
+        with w.database() as db:
+            self.assertEqual(domains.company_by_domain(db, "showroom.acme.test"), 1)
+        self.req("portal-domain-remove", root, {"company": "1", "domain": "showroom.acme.test"}, 303)
+        with w.database() as db:
+            self.assertEqual(domains.domains_of(db, 1), [])
+
     def test_custom_domain_flow_over_http(self):
         self.seed()
         with w.database() as db:
