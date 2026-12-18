@@ -5,6 +5,7 @@
 
 默认什么都不公开：企业要在后台归类并勾选「发布到门户」，展厅要单独勾选「发布到门户」。
 """
+import hashlib
 import io
 import json
 import re
@@ -16,6 +17,7 @@ import metrics
 import scene
 import seo
 import settings
+import share
 import ui
 
 ROOT = Path(__file__).resolve().parent
@@ -629,8 +631,12 @@ def _company_view(db, row, prof, user=None, back="/portal", base="", root=""):
     if halls:
         blocks.append(seo.item_list([(h["name"], absolute(f'/portal/hall/{h["id"]}', base))
                                      for h in halls]))
+    # 只有已发布到门户的企业才出企业专属分享图（接口同样只放行公开企业，避免泄露私有信息）
+    image = absolute(f'/portal/share/company/{row["id"]}.png', base) if prof and prof["portal"] \
+        else absolute("/portal/share/portal.png", base)
     page_seo = {"title": f"{row['name']} · 企业展厅",
-                "description": description[:160], "canonical": url, "jsonld": blocks}
+                "description": description[:160], "canonical": url, "jsonld": blocks,
+                "image": image}
     return body, page_seo
 
 
@@ -699,6 +705,7 @@ def wall_page(db, query, user=None, base="", root=""):
     page_seo = {"title": "企业 Logo 墙 · 行业门户",
                 "description": "按行业、分类、场景、解决方案与地区筛选企业，一屏看完。",
                 "canonical": url,
+                "image": absolute("/portal/share/wall.png", base),
                 "robots": "noindex,follow" if filtered else "",
                 "jsonld": seo.collection(
                     "企业 Logo 墙", url,
@@ -713,6 +720,127 @@ def wall_logo(db, company):
     if not row:
         raise PortalError(404, "企业未公开。")
     return brand_logo(db, company)
+
+
+# ---------------------------------------------------- 分享图（og:image）-
+
+_SHARE_CACHE = {}
+_SHARE_LIMIT = 48
+
+
+def _digest(value):
+    return hashlib.sha1(value if isinstance(value, bytes) else repr(value).encode("utf-8")).digest()
+
+
+def _company_theme(db, company, default):
+    row = db.execute("""select cat.theme from company_profiles p join categories cat on cat.id=p.category
+                        where p.company=?""", (company,)).fetchone()
+    theme = row[0] if row and row[0] and THEME.fullmatch(row[0]) else None
+    return theme or default
+
+
+def _share_items(db, rows, default_theme):
+    items = []
+    for row in rows[:4]:
+        data, _ = brand_logo(db, row["id"])
+        items.append({"name": row["name"], "logo": data,
+                      "theme": _company_theme(db, row["id"], default_theme)})
+    return items
+
+
+def _share_cached(key, fingerprint, build):
+    """按页面缓存分享图字节；数据/Logo/主题色变了指纹就变，立刻重画。"""
+    hit = _SHARE_CACHE.get(key)
+    if hit and hit[0] == fingerprint:
+        return hit[1]
+    data = build()
+    if len(_SHARE_CACHE) >= _SHARE_LIMIT:
+        _SHARE_CACHE.clear()
+    _SHARE_CACHE[key] = (fingerprint, data)
+    return data
+
+
+def share_image(db, kind, ident=""):
+    """生成公开页面的 1200x630 等距分享图（JPEG 字节）；私有/不存在一律 404。"""
+    accent = BRAND["theme_color"]
+    if kind == "portal":
+        cats = categories(db, only_enabled=True)
+        inds = industries(db, only_enabled=True)
+        items = [{"name": c["name"], "theme": c["theme"]} for c in cats[:6]]
+        fp = _digest((BRAND["product_name"], items, len(inds), len(cats)))
+
+        def build():
+            lines = [f"{len(inds)} 个行业 · {len(cats)} 个分类"] if cats else ["平台正在配置行业与分类"]
+            lines.append("按分类、场景、解决方案与地区发现企业展厅")
+            return share.cover_portal(BRAND["product_name"], "行业门户 · 展馆街区", lines, items, accent=accent)
+        return _share_cached(("portal",), fp, build)
+    if kind == "wall":
+        rows = search(db, limit=4)
+        items = _share_items(db, rows, accent) if rows else [
+            {"name": c["name"], "theme": c["theme"]} for c in categories(db, only_enabled=True)[:4]]
+        fp = _digest(([(it["name"], it["theme"],
+                        _digest(it["logo"]) if it.get("logo") else b"") for it in items]))
+
+        def build():
+            return share.cover_collection("企业 Logo 墙", "行业门户 · Logo 墙",
+                                          ["一屏看完企业 · 六维筛选",
+                                           "行业 / 分类 / 场景 / 解决方案 / 地区 / 关键词"],
+                                          items, accent=accent)
+        return _share_cached(("wall",), fp, build)
+    if kind == "category":
+        row = category_by_slug(db, str(ident))
+        if not row or not row["enabled"]:
+            raise PortalError(404, "分类不存在。")
+        rows = search(db, category=row["id"], limit=200)
+        items = _share_items(db, rows[:4], row["theme"])
+        fp = _digest((row["id"], row["name"], row["industry_name"], row["theme"], len(rows),
+                      [(it["name"], _digest(it["logo"])) for it in items]))
+
+        def build():
+            return share.cover_collection(
+                f'{row["industry_name"]} / {row["name"]}', "行业门户 · 分类展馆",
+                [f"{len(rows)} 家企业的线上展厅", "点进企业主页与 3D 展厅"], items, accent=row["theme"])
+        return _share_cached(("category", row["id"]), fp, build)
+    if kind == "solution":
+        row = db.execute("select id,name,enabled from solutions where id=?", (int(ident),)).fetchone()
+        if not row or not row["enabled"]:
+            raise PortalError(404, "解决方案不存在。")
+        rows = search(db, solution=row["id"], limit=200)
+        items = _share_items(db, rows[:4], accent)
+        fp = _digest((row["id"], row["name"], len(rows),
+                      [(it["name"], _digest(it["logo"])) for it in items]))
+
+        def build():
+            return share.cover_collection(
+                f'解决方案：{row["name"]}', "行业门户 · 解决方案专题",
+                [f"{len(rows)} 家企业的线上展厅", "按行业、场景与地区筛选"], items, accent=accent)
+        return _share_cached(("solution", row["id"]), fp, build)
+    if kind == "company":
+        row = db.execute("select id,name,enabled from companies where id=?", (int(ident),)).fetchone()
+        prof = profile(db, int(ident))
+        if not row or not row["enabled"] or not prof or not prof["portal"]:
+            raise PortalError(404, "企业未公开或不存在。")
+        style = _company_theme(db, row["id"], accent)
+        cat = db.execute("select name from categories where id=?", (prof["category"],)).fetchone() \
+            if prof["category"] else None
+        ind = db.execute("select name from industries where id=?", (prof["industry"],)).fetchone() \
+            if prof["industry"] else None
+        lines = []
+        if cat:
+            lines.append((ind[0] + " / " if ind else "") + cat[0])
+        elif ind:
+            lines.append(ind[0])
+        if prof["region"]:
+            lines.append(region_label(db, prof["region"]))
+        halls = published_halls(db, row["id"])
+        lines.append(f"{len(halls)} 个展厅 · 行业门户" if halls else "企业主页 · 行业门户")
+        logo, _ = brand_logo(db, row["id"])
+        fp = _digest((row["id"], row["name"], lines, style, _digest(logo)))
+
+        def build():
+            return share.cover_company(row["name"], "行业门户 · 企业展厅", lines, logo, accent=style)
+        return _share_cached(("company", row["id"]), fp, build)
+    raise PortalError(404, "分享图不存在。")
 
 
 def entrance_page(db, user=None, base=""):
@@ -756,7 +884,8 @@ def entrance_page(db, user=None, base=""):
                                      for s in sols]))
     page_seo = {"title": f'{BRAND["product_name"]} · 行业门户',
                 "description": "按行业与分类浏览企业展厅：3D 展览馆入口、企业主页与线上展厅。",
-                "canonical": url, "jsonld": blocks}
+                "canonical": url, "jsonld": blocks,
+                "image": absolute("/portal/share/portal.png", base)}
     return body, page_seo
 
 
@@ -786,6 +915,7 @@ def category_page(db, slug, query, user=None, base="", root=""):
     page_seo = {"title": f"{title} · 企业展厅",
                 "description": f'{row["industry_name"]} / {row["name"]} 分类下的企业列表与线上展厅入口。',
                 "canonical": url,
+                "image": absolute(f"/portal/share/category/{slug}.png", base),
                 # 搜索结果页不要被收录成规范内容
                 "robots": "noindex,follow" if shown else "",
                 "jsonld": blocks}
@@ -820,9 +950,15 @@ def solution_page(db, ident, query, user=None, base="", root=""):
     page_seo = {"title": f'{row["name"]} · 解决方案 · 企业展厅',
                 "description": f'{row["name"]} 解决方案下的企业列表与线上展厅入口。',
                 "canonical": url,
+                "image": absolute(f"/portal/share/solution/{row['id']}.png", base),
                 "robots": "noindex,follow" if shown else "",
                 "jsonld": blocks}
     return body, page_seo
+
+
+def _share_response(h, data):
+    etag = '"' + hashlib.sha256(data).hexdigest()[:32] + '"'
+    return scene.send(h, data, "image/jpeg", cache="public, max-age=3600", etag=etag, packed=False)
 
 
 def handle(h, db, user, post, root=""):
@@ -838,6 +974,15 @@ def handle(h, db, user, post, root=""):
         body, page_seo = wall_page(db, _query(h.path), user, base, root)
         metrics.record_view(h, db, "wall")
         return h.reply(200, body, body_class="portal", seo=page_seo)
+    match = re.fullmatch(r"/portal/share/(portal|wall)\.png", path)
+    if match:
+        return _share_response(h, share_image(db, match[1]))
+    match = re.fullmatch(r"/portal/share/category/([a-z0-9-]{1,48})\.png", path)
+    if match:
+        return _share_response(h, share_image(db, "category", match[1]))
+    match = re.fullmatch(r"/portal/share/(solution|company)/([1-9]\d{0,14})\.png", path)
+    if match:
+        return _share_response(h, share_image(db, match[1], int(match[2])))
     match = re.fullmatch(r"/portal/logo/([1-9]\d{0,14})\.png", path)
     if match:
         data, mime = wall_logo(db, int(match[1]))

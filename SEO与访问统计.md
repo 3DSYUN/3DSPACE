@@ -18,7 +18,10 @@
 | 企业主页 `/portal/company/<id>` | `Acme · 企业展厅` | **企业自有域名优先**（见下） |
 | 工作台 / 后台 / 域名 / 流量页 | 各自的标题 | 无 canonical，且 `noindex,nofollow` |
 
-同时输出 Open Graph（`og:title` / `og:description` / `og:url` / `og:site_name`），微信、钉钉里分享会显示正确摘要。
+同时输出 Open Graph（`og:title` / `og:description` / `og:url` / `og:site_name` /
+**`og:image`** 1200×630 等距分享图）与 Twitter 卡片标签，微信、钉钉里分享会显示正确摘要与封面。
+分享图的地址、画面与缓存规则见《行业门户设计》的「分享图（og:image）」。`[server] origin` 配置后
+`og:image` 为绝对地址（外链抓取需要绝对地址）；本机未配置时为站内绝对路径。
 
 ### canonical 的唯一性（避免重复内容）
 
@@ -65,8 +68,8 @@
 
 1. **展厅页（`/portal/hall/<id>`）是 3D 引擎页**，可索引文字少。真正承载内容的是**企业主页**
    （`Organization` + 展厅清单）。展厅页仍列进 sitemap，因为它带着展厅名称与返回门户的链接。
-2. **图片没有 Open Graph 封面图**。如果以后要好看，可以给企业资料加一个「门户封面图」字段并输出
-   `og:image`（现在只有主题色生成的 PWA 图标）。
+2. **分享图是按页面生成的封面，不是可任意裁剪的企业相册**。企业 Logo 已接入；
+   如果以后要“企业自定义封面”，可在企业资料里加封面字段，优先于自动生成的等距图。
 
 ---
 

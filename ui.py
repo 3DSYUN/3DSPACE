@@ -255,7 +255,8 @@ def hint(text):
 # 文档
 # --------------------------------------------------------------------------
 def document(body, *, title="", theme_color="#155679", product_name="企业展厅", footer="",
-             scripts=("/app.js",), body_class="", description="", canonical="", jsonld=(), robots=""):
+             scripts=("/app.js",), body_class="", description="", canonical="", jsonld=(),
+             robots="", image=""):
     """Full HTML document. SEO fields are optional; every page gets Open Graph defaults."""
     title = title or product_name
     meta = [f"<title>{escape(title)}</title>"]
@@ -272,6 +273,16 @@ def document(body, *, title="", theme_color="#155679", product_name="企业展�
         meta.append(f'<meta property="og:description" content="{escape(description)}">')
     if canonical:
         meta.append(f'<meta property="og:url" content="{escape(canonical)}">')
+    if image:
+        meta.append(f'<meta property="og:image" content="{escape(image)}">')
+        meta.append('<meta property="og:image:width" content="1200">')
+        meta.append('<meta property="og:image:height" content="630">')
+    meta.append(f'<meta name="twitter:card" content="{"summary_large_image" if image else "summary"}">')
+    meta.append(f'<meta name="twitter:title" content="{escape(title)}">')
+    if description:
+        meta.append(f'<meta name="twitter:description" content="{escape(description)}">')
+    if image:
+        meta.append(f'<meta name="twitter:image" content="{escape(image)}">')
     for block in jsonld:
         payload = json.dumps(block, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
         meta.append('<script type="application/ld+json">' + payload + "</script>")

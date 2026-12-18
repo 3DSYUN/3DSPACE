@@ -871,7 +871,8 @@ class Handler(BaseHTTPRequestHandler):
                            description=seo.get("description", ""),
                            canonical=seo.get("canonical", ""),
                            jsonld=seo.get("jsonld", ()),
-                           robots=seo.get("robots", "")).encode()
+                           robots=seo.get("robots", ""),
+                           image=seo.get("image", "")).encode()
         self.send_response(status)
         external = (getattr(self.server, "external_origin", None) or "").lower()
         if cookie:

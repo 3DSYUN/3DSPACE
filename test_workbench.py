@@ -840,6 +840,37 @@ class PortalTest(PortalSeedMixin, PilotServer):
         self.assertIn("/portal/solution/1", self.request("portal/wall", "")[1])
         self.assertIn('href="/portal/solution/1"', self.request("portal/company/1", "")[1])
 
+    def test_share_images_are_isometric_jpeg_covers(self):
+        self.seed_portal()
+        for path in ("portal/share/portal.png", "portal/share/wall.png",
+                     "portal/share/category/robot.png", "portal/share/solution/1.png",
+                     "portal/share/company/1.png"):
+            _, data = self.request(path, "", binary=True)
+            self.assertTrue(data.startswith(b"\xff\xd8\xff"), path)   # JPEG
+            image = Image.open(io.BytesIO(data))
+            self.assertEqual(image.size, (1200, 630), path)
+            image.close()
+        # 未公开 / 停用 / 不存在的一律 404（不能拿来枚举私有企业）
+        self.request("portal/share/company/2.png", "", status=404)
+        self.request("portal/share/company/999.png", "", status=404)
+        self.request("portal/share/category/nope.png", "", status=404)
+        self.request("portal/share/solution/999.png", "", status=404)
+        with w.database() as db:
+            portal.save_solution(db, "停用方案", 1, enabled=False, ident=2)
+            portal.save_category(db, 1, "停用分类", "off", "#155679", 1, enabled=False, ident=2)
+        self.request("portal/share/solution/2.png", "", status=404)
+        self.request("portal/share/category/off.png", "", status=404)
+
+    def test_share_image_cache_refreshes_when_content_changes(self):
+        self.seed_portal()
+        first = self.request("portal/share/category/robot.png", "", binary=True)[1]
+        same = self.request("portal/share/category/robot.png", "", binary=True)[1]
+        self.assertEqual(first, same)                      # 命中缓存，字节完全一致
+        with w.database() as db:
+            portal.save_category(db, 1, "机器人", "robot", "#7a2f4f", 0, ident=1)
+        changed = self.request("portal/share/category/robot.png", "", binary=True)[1]
+        self.assertNotEqual(first, changed)                # 主题色/名称变了会重画
+
     def test_portal_admin_page_is_platform_only(self):
         self.request("portal-admin", "", status=403)
         root = self.login("platform")
@@ -1125,6 +1156,13 @@ class SeoTest(PortalSeedMixin, PilotServer):
         self.assertIn('"@type":"Organization"', company)
         self.assertIn('"telephone":"0755"', company)
         self.assertIn('"@type":"ItemList"', company)
+        self.assertIn('property="og:image"', home)
+        self.assertIn('/portal/share/portal.png', home)
+        self.assertIn('name="twitter:card" content="summary_large_image"', home)
+        self.assertIn('/portal/share/category/robot.png', category)
+        self.assertIn('/portal/share/solution/1.png', self.request("portal/solution/1", "")[1])
+        self.assertIn('/portal/share/company/1.png', company)
+        self.assertIn('/portal/share/wall.png', self.request("portal/wall", "")[1])
         self.assertNotIn("application/ld+json", self.request("portal/company/2", status=404)[1])
 
     def test_search_results_and_workbench_are_noindex(self):
