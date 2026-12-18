@@ -339,7 +339,7 @@ body.portal .dock-link:hover,body.portal .cat-tour:hover{color:#fff}
 .hero.failed{min-height:280px;display:grid;place-items:center}
 .hero.failed::after{display:none}
 .hero.failed .hero-top{left:18px;right:18px}
-.hero.failed .hero-pills,.hero.failed .hero-hint,.hero.failed .hero-ctrls{display:none}
+.hero.failed .hero-hint,.hero.failed .hero-ctrls{display:none}
 
 .hero-top{
   position:absolute;left:30px;right:30px;top:22px;display:flex;align-items:center;
