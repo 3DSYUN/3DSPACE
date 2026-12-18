@@ -1114,15 +1114,6 @@ _HERO_ICON = {
 }
 
 
-def _brand_html(db):
-    """门户首页左上角：上传了 Logo 就用图片，否则用品牌文字。"""
-    row = portal_logo(db)
-    if row:
-        return (f'<div class="hero-brand logo"><img src="/portal/brand/logo.png" '
-                f'alt="{escape(BRAND["product_name"])}"></div>')
-    return f'<div class="hero-brand"><i></i><span>{escape(BRAND["product_name"])}</span></div>'
-
-
 def entrance_page(db, user=None, base=""):
     """3D 展馆园区入口：等距感的白天博览会园区（每个分类一座玻璃展馆）+ 分类导航。
 
