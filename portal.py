@@ -1158,8 +1158,12 @@ def cinematic_html(db, company, hall, base=""):
         motto = prof["summary"].strip().splitlines()[0]
     motto = (motto or "为您的企业，造一座永不落幕的展厅")[:60]
     seconds = int(row["seconds"]) if row and 1 <= int(row["seconds"]) <= 60 else 3
-    logo, mime = brand_logo(db, company)
-    logo_uri = "data:" + (mime or "image/png") + ";base64," + base64.b64encode(logo).decode()
+    raw_logo = logo_bytes(db, company)
+    if raw_logo:
+        logo_uri = "data:image/png;base64," + base64.b64encode(raw_logo).decode()
+        name_text = ""
+    else:
+        logo_uri, name_text = "", name
     nonce = secrets.token_urlsafe(18)
     site = {"title": f"{name} · 企业展厅", "logoOnDark": logo_uri, "logoOnLight": logo_uri,
             "logoAlt": name, "motto": motto, "brand": intro_color(db, company),
@@ -1170,10 +1174,13 @@ def cinematic_html(db, company, hall, base=""):
             .replace("__NONCE__", nonce)
             .replace("__TITLE__", escape(site["title"]))
             .replace("__DESC__", escape(motto))
+            .replace("__NAME__", escape(name))
+            .replace("__NAME_JSON__", json.dumps(name, ensure_ascii=False).replace("<", "\\u003c"))
             .replace("__HREF_JSON__", json.dumps(f"/portal/hall/{hall}"))
             .replace("__AUTO_MS__", str(seconds * 1000)))
     csp = (f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; "
-           "img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+           "img-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; "
+           "frame-ancestors 'none'")
     return html.encode(), csp
 
 

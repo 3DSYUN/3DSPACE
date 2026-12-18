@@ -80,6 +80,8 @@
   .logo canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
   .is-playing .logo { animation: logoIn 1.5s .35s cubic-bezier(.2, .7, .2, 1) both; }
 
+  .name { margin: 0; font-size: clamp(24px, 2.6vw + 12px, 56px); font-weight: 600; letter-spacing: .18em; text-indent: .18em; color: var(--fg); text-shadow: 0 0 30px rgba(var(--brand-rgb), var(--glow)); text-wrap: balance; }
+  .is-playing .name { animation: rise 1s .5s cubic-bezier(.2,.7,.2,1) both; }
   .rule {
     width: min(46vw, 220px); height: 1px; opacity: .45;
     background: linear-gradient(90deg, transparent, var(--fg), transparent);
@@ -191,7 +193,8 @@
 
 <main class="hero">
   <div class="title">
-    <div class="logo" id="logoBox"><img id="logo" src="assets/logo-white.svg" alt="3D Space"></div>
+    <div class="logo" id="logoBox"><img id="logo" src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=" alt="3D Space"></div>
+    <h1 class="name" id="name" hidden>__NAME__</h1>
     <span class="rule" aria-hidden="true"></span>
     <p class="motto" id="motto">为您的企业，造一座永不落幕的展厅</p>
     <a class="cta" id="cta" href="#">
@@ -513,53 +516,7 @@
   for (let q = 0; q < NC * 12; q++) indices.set([q * 4, q * 4 + 1, q * 4 + 2, q * 4 + 2, q * 4 + 1, q * 4 + 3], q * 6);
   const W = new Float32Array(24); // 8 个角：x, y, 深度
 
-  function buildCubes(time, warp, aspect) {
-    const stretch = 1 + warp * 9;
-    order.sort((a, b) => a.z - b.z);
-    let o = 0, quads = 0;
-    for (const c of order) {
-      const l = Math.hypot(c.ax, c.ay, c.az) || 1, x = c.ax / l, y = c.ay / l, z = c.az / l;
-      const a = c.rot + time * c.spin, s = Math.sin(a), co = Math.cos(a), t = 1 - co;
-      const m0 = t * x * x + co, m1 = t * x * y - s * z, m2 = t * x * z + s * y;
-      const m3 = t * x * y + s * z, m4 = t * y * y + co, m5 = t * y * z - s * x;
-      const m6 = t * x * z - s * y, m7 = t * y * z + s * x, m8 = t * z * z + co;
-      // 立方体绕开标题区：按屏幕比例算出一个圆角矩形通道，离得越近越靠外
-      const ea = Math.min(1, .5 * 1.6 / aspect), eb = aspect >= 1 ? .6 : .5;
-      const ca = Math.cos(c.ang), sa = Math.sin(c.ang);
-      const cx = Math.sign(ca) * Math.sqrt(Math.abs(ca)) * ea * c.rad * 10 * aspect / FOCAL - ptr.x * .8;
-      const cy = Math.sign(sa) * Math.sqrt(Math.abs(sa)) * eb * c.rad * 10 / FOCAL - ptr.y * .8;
-      const fog = ease(seg(c.z, -SPAN, -SPAN + 4)) * (1 - ease(seg(c.z, -3, -.6)));
-      const alpha = c.alpha * fog * (1 + warp * .6);
-      for (let i = 0; i < 8; i++) {
-        const lx = (i & 1 ? 1 : -1) * c.size, ly = (i & 2 ? 1 : -1) * c.size, lz = (i & 4 ? 1 : -1) * c.size * stretch;
-        W[i * 3] = m0 * lx + m1 * ly + m2 * lz + cx;
-        W[i * 3 + 1] = m3 * lx + m4 * ly + m5 * lz + cy;
-        W[i * 3 + 2] = -(m6 * lx + m7 * ly + m8 * lz + c.z);
-      }
-      if (alpha < .01) continue;
-      // ???????????????????????
-      const rays = 1, len = (1.1 + c.size * 1.9) * (1 + warp * 3.2);
-      for (let r = 0; r < rays; r++) {
-        const k = r - (rays - 1) / 2;
-        const ox = cx + k * c.size * 1.7, oy = cy + k * c.size * .85;
-        const d0 = Math.max(NEAR, -c.z), d1 = Math.max(NEAR, d0 - len);
-        if (d0 <= NEAR + .002 && d1 <= NEAR + .002) continue;
-        const x0 = ox * FOCAL / d0 / aspect, y0 = oy * FOCAL / d0;
-        const x1 = ox * FOCAL / d1 / aspect, y1 = oy * FOCAL / d1;
-        const hw = Math.min(1.8 * px, Math.max(.4 * px, (.25 + .9 * c.size) * px));
-        const a2 = alpha * .45;
-        for (let v = 0; v < 4; v++) {
-          const first = v < 2;
-          vdata[o++] = first ? x0 : x1; vdata[o++] = first ? y0 : y1;
-          vdata[o++] = first ? x1 : x0; vdata[o++] = first ? y1 : y0;
-          vdata[o++] = v & 1 ? 1 : -1; vdata[o++] = hw;
-          vdata[o++] = a2; vdata[o++] = c.tint;
-        }
-        quads++;
-      }
-    }
-    return quads;
-  }
+  function buildCubes() { return 0; }
 
   /* ---------- 尺寸 ---------- */
   function resize() {
@@ -694,6 +651,22 @@
   requestAnimationFrame(frame);
 })();
 </script>
-<script nonce="__NONCE__">(function(){var ms=__AUTO_MS__;if(ms>0&&!(window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches)){setTimeout(function(){location.href=__HREF_JSON__;},ms);}})();</script>
+<script nonce="__NONCE__">(function(){
+  var s = window.SITE || {}, ms = __AUTO_MS__, NAME = __NAME_JSON__;
+  if (!s.logoOnDark) { var lb=document.getElementById('logoBox'); if(lb) lb.hidden=true; var n=document.getElementById('name'); if(n){ n.textContent=NAME; n.hidden=false; } }
+  var hall = __HREF_JSON__, entered = false, minAt = performance.now() + 2200;
+  function go(){ if(entered) return; var w = minAt - performance.now(); if (w > 0) { setTimeout(go, w); return; } entered=true; location.href=hall; }
+  var a = document.getElementById('cta'); if(a) a.addEventListener('click', function(e){ e.preventDefault(); go(); });
+  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { go(); return; }
+  try {
+    var fr = document.createElement('iframe');
+    fr.setAttribute('aria-hidden','true'); fr.tabIndex = -1;
+    fr.style.cssText='position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;opacity:0;pointer-events:none';
+    fr.src = hall + '?embed=1';
+    addEventListener('message', function(ev){ if(ev.origin!==location.origin) return; var d=ev.data; if(d&&d.src==='showroom-view'&&d.type==='ready') go(); });
+    document.body.appendChild(fr);
+  } catch(e) {}
+  setTimeout(go, ms);
+})();</script>
 </body>
 </html>
