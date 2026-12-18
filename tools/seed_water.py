@@ -8,6 +8,7 @@
   · 分类（= 展馆）：工业节水 / 农业节水 / 生活节水 / 非常规水利用 / 用水计量与监控
     → 默认走站内分类页；如需外链用 --expo <url>；「其他」始终站内
   · 场景 / 解决方案：替换成节水产业词表（保留企业已打的标签关系）
+  · 地区：确保「江苏省 / 无锡市 / 宜兴市」存在，并把宜兴置顶到地区列表最前
 """
 import argparse
 import sqlite3
@@ -82,12 +83,40 @@ def main():
         for i in range(len(rows), len(words)):
             cur.execute(f"insert into {table}(name,sort,enabled) values(?,?,1)", (words[i], i))
 
+    # 地区：确保「江苏省 / 无锡市 / 宜兴市」存在，并把宜兴置顶（sort<0 即排在地区列表最前）。
+    root = cur.execute("select id from regions where parent is null and name='江苏省'").fetchone()
+    if root:
+        def region(parent, name, level):
+            row = cur.execute("select id from regions where parent is ? and name=?",
+                              (parent, name)).fetchone()
+            if row:
+                return row["id"]
+            return cur.execute("insert into regions(parent,name,level,sort) values(?,?,?,0)",
+                               (parent, name, level)).lastrowid
+
+        wuxi = region(root["id"], "无锡市", 2)
+        yixing = region(wuxi, "宜兴市", 3)
+        cur.execute("update regions set sort=-1 where id=?", (yixing,))
+
     con.commit()
     print("完成：", db_path)
     print("  行业：", [r["name"] for r in cur.execute("select name from industries where enabled=1")])
     print("  展馆：", [(r["name"], r["slug"], r["link"] or "（站内）")
                       for r in cur.execute("select name,slug,link from categories order by sort")])
+    print("  地区置顶：", [portal_region_label(cur, rid) for rid in
+                          [r["id"] for r in cur.execute("select id from regions where sort<0 order by sort")]])
     con.close()
+
+
+def portal_region_label(cur, rid):
+    names = []
+    while rid:
+        row = cur.execute("select parent,name from regions where id=?", (rid,)).fetchone()
+        if not row:
+            break
+        names.append(row["name"])
+        rid = row["parent"]
+    return " / ".join(reversed(names))
 
 
 if __name__ == "__main__":

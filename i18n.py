@@ -107,15 +107,15 @@ EN = {
     "3D 漫游": "3D tour",
     "进入 3D 展馆漫游": "Enter 3D tour",
     "还没有分类": "No categories yet",
-    "请平台管理员在后台配置行业与分类。": "Ask the platform admin to configure industries and categories.",
-    "园区正在建设中：请平台管理员在后台配置行业与分类。":
-        "The park is under construction: the platform admin needs to configure industries and categories.",
+    "请平台管理员在后台配置展馆与分类。": "Ask the platform admin to configure pavilions and categories.",
+    "园区正在建设中：请平台管理员在后台配置展馆与分类。":
+        "The park is under construction: the platform admin needs to configure pavilions and categories.",
     "无法启用 3D 园区（浏览器未开放 WebGL），请使用下方栏目进入。":
         "3D park unavailable (WebGL is disabled). Use the sections below.",
     # 筛选与列表
     "企业 Logo 墙 · 行业门户": "Company logo wall · Portal",
     "企业主页 · 行业门户": "Company · Portal",
-    "一屏看完企业 · 六维筛选": "Every company at a glance · six-way filters",
+    "一屏看完企业 · 多维筛选": "Every company at a glance · multi-way filters",
     "筛选企业": "Filter companies",
     "名称或关键词": "Name or keyword",
     "行业": "Industry",

@@ -375,7 +375,8 @@ def portal_manage(db, user, path, data):
         link = (data.get("link") or "").strip()
         if link and not re.fullmatch(r"(?:https?://[^\s\"'<>]+|/[^\s\"'<>]*)", link):
             raise Notice(400, "外部链接需为 http(s):// 或 / 开头的地址。")
-        portal.save_category(db, number(data, "industry"), field(data, "name", 60), slug, theme.lower(),
+        # 单行业门户：表单不再选行业，未指定时由 portal.save_category 落到门户主行业。
+        portal.save_category(db, chosen("industry"), field(data, "name", 60), slug, theme.lower(),
                              integer(data, "sort", 0, 9999, "排序"), bool(data.get("enabled")), ident, link)
     elif path == "/portal-scenario":
         portal.save_scenario(db, field(data, "name", 40), integer(data, "sort", 0, 9999, "排序"),
@@ -384,7 +385,9 @@ def portal_manage(db, user, path, data):
         portal.save_solution(db, field(data, "name", 40), integer(data, "sort", 0, 9999, "排序"),
                              bool(data.get("enabled")), ident)
     elif path == "/portal-region":
-        portal.add_region(db, field(data, "name", 40), chosen("parent") or None)
+        raw_sort = (data.get("sort") or "").strip()
+        sort = int(raw_sort) if re.fullmatch(r"-?\d{1,4}", raw_sort) else 0
+        portal.add_region(db, field(data, "name", 40), chosen("parent") or None, sort)
     elif path == "/portal-logo-remove":
         portal.clear_portal_logo(db, "logo")
     elif path == "/portal-logo-remove-dark":
@@ -893,7 +896,16 @@ APP_JS = ('if("serviceWorker" in navigator){addEventListener("load",()=>'
           "var b=e.target.closest&&e.target.closest('[data-device]');if(!b)return;"
           "document.querySelectorAll('[data-device]').forEach(function(x){x.classList.toggle('on',x===b)});"
           "var f=document.getElementById('devFrame');"
-          "if(f)f.setAttribute('data-device',b.getAttribute('data-device'));});")
+          "if(f)f.setAttribute('data-device',b.getAttribute('data-device'));});"
+          # 筛选器自动提交：下拉一改就筛选，关键词输入停顿 400ms 后也自动筛选。
+          "document.querySelectorAll('form[data-autofilter]').forEach(function(f){"
+          "var t=null;function fire(){if(t){clearTimeout(t);t=null;}f.submit();}"
+          "f.addEventListener('change',function(e){"
+          "if(e.target&&e.target.tagName==='SELECT')fire();});"
+          "f.addEventListener('input',function(e){"
+          "if(!e.target||e.target.tagName!=='INPUT')return;"
+          "if(t)clearTimeout(t);t=setTimeout(fire,400);});"
+          "f.addEventListener('keydown',function(e){if(e.key==='Enter')fire();});});")
 # 极简 Service Worker：只为“添加到主屏幕”，不缓存任何内容，避免影响 3D 展厅与视频拖动。
 SW_JS = ("self.addEventListener('install',()=>self.skipWaiting());\n"
          "self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));\n"

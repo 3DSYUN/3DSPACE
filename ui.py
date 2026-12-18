@@ -915,8 +915,10 @@ def form(action, fields, button, cls=""):
     return f'<form method="post" action="/{action}" class="{cls}">{fields}<button>{escape(button)}</button></form>'
 
 
-def input_box(name, label, kind="text", limit=80):
-    return f'<label>{escape(label)}<input required name="{name}" type="{kind}" maxlength="{limit}"></label>'
+def input_box(name, label, kind="text", limit=80, required=True):
+    mark = " required" if required else ""
+    return (f'<label>{escape(label)}<input{mark} name="{name}" type="{kind}" '
+            f'maxlength="{limit}"></label>')
 
 
 def textarea(name, label, rows=4):

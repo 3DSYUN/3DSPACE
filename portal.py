@@ -91,7 +91,8 @@ create table if not exists company_solutions(
  solution integer not null references solutions on delete cascade, primary key(company,solution));
 create table if not exists regions(
  id integer primary key autoincrement, parent integer references regions on delete cascade,
- name text not null, level integer not null check(level between 1 and 3), unique(parent,name));
+ name text not null, level integer not null check(level between 1 and 3),
+ sort integer not null default 0, unique(parent,name));
 create table if not exists company_profiles(
  company integer primary key references companies on delete cascade,
  industry integer references industries, category integer references categories,
@@ -173,6 +174,8 @@ def migrate(db):
     db.execute("begin immediate")
     if "link" not in {r[1] for r in db.execute("pragma table_info(categories)")}:
         db.execute("alter table categories add column link text not null default ''")
+    if "sort" not in {r[1] for r in db.execute("pragma table_info(regions)")}:
+        db.execute("alter table regions add column sort integer not null default 0")
     # 首页栏目的默认值只补缺不覆盖：后台改过的标题 / 排序 / 开关在迁移后保留。
     for key, title, sort, enabled in SECTION_DEFAULTS:
         db.execute("insert or ignore into portal_sections(key,title,sort,enabled) values(?,?,?,?)",
@@ -188,6 +191,18 @@ def migrate(db):
 def industries(db, only_enabled=False):
     sql = "select * from industries" + (" where enabled=1" if only_enabled else "") + " order by sort, name"
     return db.execute(sql).fetchall()
+
+
+def default_industry(db):
+    """单行业门户：没有显式行业时，一律落到唯一 / 第一个启用的行业。
+
+    行业表仍然保留（白标可做多行业），但门户界面不再暴露「行业」这一维，
+    分类、企业归类都默认挂在节水产业这样的门户主行业上。
+    """
+    row = db.execute("select id from industries where enabled=1 order by sort, id limit 1").fetchone()
+    if not row:
+        row = db.execute("select id from industries order by sort, id limit 1").fetchone()
+    return row[0] if row else None
 
 
 def categories(db, industry=None, only_enabled=False):
@@ -446,18 +461,28 @@ def regions(db, level=None, parent=None):
     if parent is not None:
         where.append("parent=?")
         params.append(parent)
-    sql = "select * from regions" + (" where " + " and ".join(where) if where else "") + " order by name"
+    sql = ("select * from regions"
+           + (" where " + " and ".join(where) if where else "")
+           + " order by sort, name")
     return db.execute(sql, params).fetchall()
 
 
 def region_tree(db):
-    """Flat list with a depth prefix, ready for one <select>."""
+    """Flat list with a depth prefix, ready for one <select>.
+
+    `sort < 0` 的地区是「置顶项」：排在最前，并用完整路径显示（如 江苏省 / 无锡市 / 宜兴市），
+    方便行业客户快速选中自家所在地；其余地区仍按 sort、名称走三级缩进树。
+    """
     out = []
+    pinned = [r["id"] for r in db.execute("select id from regions where sort<0 order by sort, name")]
+    for rid in pinned:
+        out.append({"id": rid, "label": region_label(db, rid), "level": 3})
 
     def walk(parent, depth):
-        for row in db.execute("select * from regions where parent is ? order by name",
+        for row in db.execute("select * from regions where parent is ? order by sort, name",
                               (parent,)):
-            out.append({"id": row["id"], "label": ("　" * depth) + row["name"], "level": row["level"]})
+            if row["id"] not in pinned:
+                out.append({"id": row["id"], "label": ("　" * depth) + row["name"], "level": row["level"]})
             walk(row["id"], depth + 1)
 
     walk(None, 0)
@@ -585,6 +610,11 @@ def save_industry(db, name, sort=0, enabled=True, ident=None):
 
 
 def save_category(db, industry, name, slug, theme, sort=0, enabled=True, ident=None, link=""):
+    if not industry:
+        # 单行业门户：界面不再选行业，分类默认挂在门户主行业上。
+        industry = default_industry(db)
+        if not industry:
+            raise PortalError(400, "请先在后台配置门户行业。")
     if ident:
         db.execute("""update categories set industry=?,name=?,slug=?,theme=?,sort=?,enabled=?,link=?
                       where id=?""",
@@ -603,7 +633,7 @@ def save_scenario(db, name, sort=0, enabled=True, ident=None):
                       (name, sort, int(enabled))).lastrowid
 
 
-def add_region(db, name, parent=None):
+def add_region(db, name, parent=None, sort=0):
     if parent:
         row = db.execute("select level from regions where id=?", (parent,)).fetchone()
         if not row:
@@ -613,8 +643,8 @@ def add_region(db, name, parent=None):
             raise PortalError(400, "地区最多三级。")
     else:
         level = 1
-    return db.execute("insert into regions(parent,name,level) values(?,?,?)",
-                      (parent, name, level)).lastrowid
+    return db.execute("insert into regions(parent,name,level,sort) values(?,?,?,?)",
+                      (parent, name, level, int(sort))).lastrowid
 
 
 def save_profile(db, company, industry, category, region, summary, site, phone, portal):
@@ -741,7 +771,6 @@ def _search_form(db, action, state, lock_solution=None):
                        f'{escape(label)}</option>' for value, label in options)
         return f'<label>{escape(label)}<select name="{name}">{body}</select></label>'
 
-    industries_options = [("", "全部行业")] + [(r["id"], r["name"]) for r in industries(db, True)]
     scenarios_options = [("", "全部场景")] + [(r["id"], r["name"]) for r in scenarios(db, True)]
     solutions_options = [("", "全部解决方案")] + [(r["id"], r["name"]) for r in solutions(db, True)]
     regions_options = [("", "全部地区")] + [(r["id"], r["label"]) for r in region_tree(db)]
@@ -750,16 +779,17 @@ def _search_form(db, action, state, lock_solution=None):
         solution_field = f'<input type="hidden" name="solution" value="{int(lock_solution)}">'
     else:
         solution_field = pick("solution", "解决方案", solutions_options, state.get("solution", ""))
-    return ('<form method="get" action="' + escape(action) + '" class="toolbar">'
+    # data-autofilter：任一条件下拉一旦改变就立刻筛选（关键词输入也会自动提交），
+    # 不用再点「筛选」按钮；按钮保留给键盘用户与不支持 JS 的环境。
+    return ('<form method="get" action="' + escape(action) + '" class="toolbar" data-autofilter>'
             '<label>名称或关键词<input name="q" value="' + escape(state.get("q", "")) + '"></label>'
-            + pick("industry", "行业", industries_options, state.get("industry", ""))
             + pick("scenario", "场景", scenarios_options, state.get("scenario", ""))
             + solution_field
             + pick("region", "地区", regions_options, state.get("region", ""))
             + ui.select("category", "分类",
                         "".join(f'<option value="{r["id"]}"'
                                 f'{" selected" if str(r["id"]) == str(state.get("category", "")) else ""}>'
-                                f'{escape(r["industry_name"])} / {escape(r["name"])}</option>'
+                                f'{escape(r["name"])}</option>'
                                 for r in categories(db, only_enabled=True)),
                         required=False)
             + "<button>筛选</button></form>")
@@ -932,11 +962,11 @@ def _wall_items(db, rows):
 
 
 def wall_page(db, query, user=None, base="", root=""):
-    """Logo 墙：一屏看完一批企业，可按 行业/分类/场景/解决方案/地区/关键词 过滤。"""
-    state = {"q": query.get("q", ""), "industry": query.get("industry", ""),
+    """Logo 墙：一屏看完一批企业，可按 分类/场景/解决方案/地区/关键词 过滤。"""
+    state = {"q": query.get("q", ""),
              "category": query.get("category", ""), "scenario": query.get("scenario", ""),
              "solution": query.get("solution", ""), "region": query.get("region", "")}
-    rows = search(db, q=state["q"], industry=state["industry"], category=state["category"],
+    rows = search(db, q=state["q"], category=state["category"],
                   scenario=state["scenario"], solution=state["solution"], region=state["region"],
                   limit=200)
     filtered = any(state.values())
@@ -953,7 +983,7 @@ def wall_page(db, query, user=None, base="", root=""):
             + ui.actions(ui.btn("返回门户", "/portal", ghost=True)))
     url = absolute("/portal/wall", base)
     page_seo = {"title": "企业 Logo 墙 · 行业门户",
-                "description": "按行业、分类、场景、解决方案与地区筛选企业，一屏看完。",
+                "description": "按分类、场景、解决方案与地区筛选企业，一屏看完。",
                 "canonical": url,
                 "image": absolute("/portal/share/wall.png", base),
                 "robots": "noindex,follow" if filtered else "",
@@ -1015,12 +1045,12 @@ def share_image(db, kind, ident=""):
     accent = BRAND["theme_color"]
     if kind == "portal":
         cats = categories(db, only_enabled=True)
-        inds = industries(db, only_enabled=True)
         items = [{"name": c["name"], "theme": c["theme"]} for c in cats[:6]]
-        fp = _digest((BRAND["product_name"], items, len(inds), len(cats)))
+        fp = _digest((BRAND["product_name"], items, len(cats)))
 
         def build():
-            lines = [f"{len(inds)} 个行业 · {len(cats)} 个分类"] if cats else ["平台正在配置行业与分类"]
+            lines = ([f"{len(cats)} 座展馆 · 线上博览会"] if cats
+                     else ["平台正在配置展馆与分类"])
             lines.append("按分类、场景、解决方案与地区发现企业展厅")
             return share.cover_portal(BRAND["product_name"], "行业门户 · 展馆街区", lines, items, accent=accent)
         return _share_cached(("portal",), fp, build)
@@ -1033,8 +1063,8 @@ def share_image(db, kind, ident=""):
 
         def build():
             return share.cover_collection("企业 Logo 墙", "行业门户 · Logo 墙",
-                                          ["一屏看完企业 · 六维筛选",
-                                           "行业 / 分类 / 场景 / 解决方案 / 地区 / 关键词"],
+                                          ["一屏看完企业 · 多维筛选",
+                                           "分类 / 场景 / 解决方案 / 地区 / 关键词"],
                                           items, accent=accent)
         return _share_cached(("wall",), fp, build)
     if kind == "category":
@@ -1043,12 +1073,12 @@ def share_image(db, kind, ident=""):
             raise PortalError(404, "分类不存在。")
         rows = search(db, category=row["id"], limit=200)
         items = _share_items(db, rows[:4], row["theme"])
-        fp = _digest((row["id"], row["name"], row["industry_name"], row["theme"], len(rows),
+        fp = _digest((row["id"], row["name"], row["theme"], len(rows),
                       [(it["name"], _digest(it["logo"])) for it in items]))
 
         def build():
             return share.cover_collection(
-                f'{row["industry_name"]} / {row["name"]}', "行业门户 · 分类展馆",
+                row["name"], "行业门户 · 分类展馆",
                 [f"{len(rows)} 家企业的线上展厅", "点进企业主页与 3D 展厅"], items, accent=row["theme"])
         return _share_cached(("category", row["id"]), fp, build)
     if kind == "solution":
@@ -1063,7 +1093,7 @@ def share_image(db, kind, ident=""):
         def build():
             return share.cover_collection(
                 f'解决方案：{row["name"]}', "行业门户 · 解决方案专题",
-                [f"{len(rows)} 家企业的线上展厅", "按行业、场景与地区筛选"], items, accent=accent)
+                [f"{len(rows)} 家企业的线上展厅", "按场景与地区筛选"], items, accent=accent)
         return _share_cached(("solution", row["id"]), fp, build)
     if kind == "company":
         row = db.execute("select id,name,enabled from companies where id=?", (int(ident),)).fetchone()
@@ -1073,13 +1103,9 @@ def share_image(db, kind, ident=""):
         style = _company_theme(db, row["id"], accent)
         cat = db.execute("select name from categories where id=?", (prof["category"],)).fetchone() \
             if prof["category"] else None
-        ind = db.execute("select name from industries where id=?", (prof["industry"],)).fetchone() \
-            if prof["industry"] else None
         lines = []
         if cat:
-            lines.append((ind[0] + " / " if ind else "") + cat[0])
-        elif ind:
-            lines.append(ind[0])
+            lines.append(cat[0])
         if prof["region"]:
             lines.append(region_label(db, prof["region"]))
         halls = published_halls(db, row["id"])
@@ -1200,12 +1226,6 @@ def entrance_page(db, user=None, base=""):
     首页栏目由 portal_sections 配置（超级管理员在 /portal-admin 编辑）。
     """
     rows = categories(db, only_enabled=True)
-    grouped = []
-    for row in rows:
-        if not grouped or grouped[-1]["name"] != row["industry_name"]:
-            grouped.append({"name": row["industry_name"], "categories": []})
-        grouped[-1]["categories"].append({"name": row["name"], "slug": row["slug"],
-                                          "theme": row["theme"]})
     tours = tour_slugs(db)
     counts = {r["category"]: r["n"] for r in db.execute(
         "select p.category as category, count(*) as n from company_profiles p "
@@ -1216,7 +1236,7 @@ def entrance_page(db, user=None, base=""):
         top = search(db, category=row["id"], limit=3)
         allowed = row["slug"] in tours
         cats_data.append({
-            "name": row["name"], "slug": row["slug"], "industry": row["industry_name"],
+            "name": row["name"], "slug": row["slug"],
             "theme": row["theme"] if THEME.fullmatch(row["theme"] or "") else BRAND["theme_color"],
             "count": counts.get(row["id"], 0), "tour": allowed,
             "url": (row["link"] or f'/portal/c/{row["slug"]}'),
@@ -1229,7 +1249,7 @@ def entrance_page(db, user=None, base=""):
     overview_on = hero_on and sec["overview"]["enabled"]
     signed = bool(user)
     data = {
-        "brand": BRAND["product_name"], "categories": cats_data, "industries": grouped,
+        "brand": BRAND["product_name"], "categories": cats_data,
         "signedIn": signed,
         "overview": ({"enabled": True, "title": sec["overview"]["title"], "open": signed}
                      if overview_on else {"enabled": False}),
@@ -1239,7 +1259,7 @@ def entrance_page(db, user=None, base=""):
     if rows:
         note = "无法启用 3D 园区（浏览器未开放 WebGL），请使用下方栏目进入。"
     else:
-        note = "园区正在建设中：请平台管理员在后台配置行业与分类。"
+        note = "园区正在建设中：请平台管理员在后台配置展馆与分类。"
     pills = (f'<a class="hero-pill" href="{escape(WORKBENCH)}">'
              + ("进入工作台" if user else "企业登录") + "</a>")
     if overview_on:
@@ -1261,7 +1281,7 @@ def entrance_page(db, user=None, base=""):
             ov_rows.append(
                 f'<div class="hero-ov-row"><i style="background:{palette[idx % len(palette)]}"></i>'
                 f'<div><b>{escape(cat["name"])}</b>'
-                f'<small>{escape(cat["industry"])} · {cat["count"]} 家公开企业</small></div>'
+                f'<small>{cat["count"]} 家公开企业</small></div>'
                 f'<span class="hero-ov-links">{links}</span></div>')
         overview_html = (
             f'<div class="hero-overview" id="heroOverviewPanel"{" hidden" if not signed else ""}>'
@@ -1321,7 +1341,7 @@ def entrance_page(db, user=None, base=""):
                 f'<div class="cat-item" style="--dot:{escape(dot)}">'
                 f'<a class="cat-link" href="{escape(row["link"] or "/portal/c/" + row["slug"])}">'
                 f'<i class="cat-dot"></i><span class="cat-txt"><b>{escape(row["name"])}</b>'
-                f'<small>{escape(row["industry_name"])} · {count} 家</small></span></a>'
+                f'<small>{count} 家</small></span></a>'
                 + tour_link + '</div>')
         sol_chips = "".join(
             f'<a class="portal-chip" href="/portal/solution/{s["id"]}">'
@@ -1348,19 +1368,19 @@ def entrance_page(db, user=None, base=""):
                     '<div class="dock-wall"><a class="dock-link" href="/portal/wall">进入 Logo 墙 →</a></div></div>')
         body = hero + ('<div class="portal-dock">' + "".join(dock_rows) + '</div>' if dock_rows else "")
     else:
-        body = hero + ui.section("还没有分类", ui.hint("请平台管理员在后台配置行业与分类。"))
+        body = hero + ui.section("还没有分类", ui.hint("请平台管理员在后台配置展馆与分类。"))
     body += '<script type="application/json" id="portalData">' + \
             json.dumps(data, ensure_ascii=False).replace("<", "\\u003c") + "</script>"
     body += '<script type="module" src="/portal.js"></script>'
     url = absolute("/portal", base)
-    blocks = [seo.website(BRAND["product_name"], url, "按行业与分类浏览企业展厅与 3D 展览馆。")]
+    blocks = [seo.website(BRAND["product_name"], url, "按展馆与分类浏览企业展厅与 3D 展览馆。")]
     if rows:
         blocks.append(seo.item_list([(r["name"], absolute(f'/portal/c/{r["slug"]}', base)) for r in rows]))
     if sols and sec["solutions"]["enabled"]:
         blocks.append(seo.item_list([(s["name"], absolute(f'/portal/solution/{s["id"]}', base))
                                      for s in sols]))
     page_seo = {"title": f'{BRAND["product_name"]} · 行业门户',
-                "description": "按行业与分类浏览企业展厅：3D 展览馆入口、企业主页与线上展厅。",
+                "description": "按展馆与分类浏览企业展厅：3D 展览馆入口、企业主页与线上展厅。",
                 "canonical": url, "jsonld": blocks,
                 "image": absolute("/portal/share/portal.png", base)}
     return body, page_seo
@@ -1370,14 +1390,14 @@ def category_page(db, slug, query, user=None, base="", root=""):
     row = category_by_slug(db, slug)
     if not row or not row["enabled"]:
         raise PortalError(404, "分类不存在。")
-    state = {"q": query.get("q", ""), "industry": query.get("industry", ""),
+    state = {"q": query.get("q", ""),
              "scenario": query.get("scenario", ""), "solution": query.get("solution", ""),
              "region": query.get("region", ""), "category": query.get("category", "") or row["id"]}
-    rows = search(db, q=state["q"], industry=state["industry"], category=state["category"],
+    rows = search(db, q=state["q"], category=state["category"],
                   scenario=state["scenario"], solution=state["solution"], region=state["region"])
-    shown = bool(state["q"] or state["industry"] or state["scenario"] or state["solution"]
+    shown = bool(state["q"] or state["scenario"] or state["solution"]
                  or state["region"])
-    title = f'{row["industry_name"]} / {row["name"]}'
+    title = row["name"]
     tours = tour_booths(db, row["id"])
     if tours:
         tour_call = ui.section(
@@ -1403,9 +1423,9 @@ def category_page(db, slug, query, user=None, base="", root=""):
     url = absolute(f"/portal/c/{slug}", base)
     blocks = seo.collection(title, url,
                             [(r["name"], company_canonical(db, r["id"], base, root)) for r in rows],
-                            f'{row["industry_name"]} 的 {row["name"]} 分类下共 {len(rows)} 家企业。')
+                            f'{row["name"]} 分类下共 {len(rows)} 家企业。')
     page_seo = {"title": f"{title} · 企业展厅",
-                "description": f'{row["industry_name"]} / {row["name"]} 分类下的企业列表与线上展厅入口。',
+                "description": f'{row["name"]} 分类下的企业列表与线上展厅入口。',
                 "canonical": url,
                 "image": absolute(f"/portal/share/category/{slug}.png", base),
                 # 搜索结果页不要被收录成规范内容
@@ -1415,16 +1435,16 @@ def category_page(db, slug, query, user=None, base="", root=""):
 
 
 def solution_page(db, ident, query, user=None, base="", root=""):
-    """解决方案专题页：固定在一个解决方案下，可再用行业/分类/场景/地区/关键词收窄。"""
+    """解决方案专题页：固定在一个解决方案下，可再用分类/场景/地区/关键词收窄。"""
     row = db.execute("select id,name,sort,enabled from solutions where id=?", (int(ident),)).fetchone()
     if not row or not row["enabled"]:
         raise PortalError(404, "解决方案不存在。")
-    state = {"q": query.get("q", ""), "industry": query.get("industry", ""),
+    state = {"q": query.get("q", ""),
              "category": query.get("category", ""), "scenario": query.get("scenario", ""),
              "solution": str(row["id"]), "region": query.get("region", "")}
-    rows = search(db, q=state["q"], industry=state["industry"], category=state["category"],
+    rows = search(db, q=state["q"], category=state["category"],
                   scenario=state["scenario"], solution=state["solution"], region=state["region"])
-    shown = bool(state["q"] or state["industry"] or state["category"] or state["scenario"]
+    shown = bool(state["q"] or state["category"] or state["scenario"]
                  or state["region"])
     title = f'解决方案：{row["name"]}'
     body = (ui.page_header(title, _nav(user))
@@ -1473,7 +1493,7 @@ def tour_page(db, slug, user=None, base="", root=""):
     rows = tour_booths(db, row["id"])
     public_total = len(search(db, category=row["id"], limit=200))
     accent = row["theme"] if THEME.fullmatch(row["theme"] or "") else BRAND["theme_color"]
-    title = f'{row["industry_name"]} / {row["name"]}'
+    title = row["name"]
     back = ui.actions(ui.btn(f'返回 {row["name"]} 分类页', f'/portal/c/{slug}'),
                       ui.btn("看本分类的 Logo 墙", f'/portal/wall?category={row["id"]}', ghost=True),
                       ui.btn("返回门户", "/portal", ghost=True))
@@ -1485,18 +1505,17 @@ def tour_page(db, slug, user=None, base="", root=""):
                              cls="lead")
                 + back)
         page_seo = {"title": f"{title} · 3D 展馆漫游 · 企业展厅",
-                    "description": f'{row["industry_name"]} / {row["name"]} 分类的 3D 展馆漫游。',
+                    "description": f'{row["name"]} 分类的 3D 展馆漫游。',
                     "canonical": absolute(f"/portal/tour/{slug}", base),
                     "image": absolute(f"/portal/share/category/{slug}.png", base),
                     "robots": "noindex,follow",
                     "jsonld": seo.collection(title, absolute(f"/portal/tour/{slug}", base), [],
-                                             f'{row["industry_name"]} / {row["name"]} 分类的 3D 展馆漫游。')}
+                                             f'{row["name"]} 分类的 3D 展馆漫游。')}
         return body, page_seo
 
     shown = rows[:TOUR_LIMIT]
     payload = {
-        "category": {"name": row["name"], "industry": row["industry_name"],
-                     "slug": slug, "theme": accent},
+        "category": {"name": row["name"], "slug": slug, "theme": accent},
         "booths": [{"id": r["id"], "name": r["name"], "url": f'/portal/company/{r["id"]}',
                     "logo": f'/portal/logo/{r["id"]}.png', "meta": _booth_meta(db, r)}
                    for r in shown],
@@ -1548,7 +1567,7 @@ def tour_page(db, slug, user=None, base="", root=""):
             + json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c") + "</script>"
             + '<script type="module" src="/portal/tour.js"></script>')
     url = absolute(f"/portal/tour/{slug}", base)
-    description = (f'进入 {row["industry_name"]} / {row["name"]} 分类的 3D 展馆，'
+    description = (f'进入 {row["name"]} 分类的 3D 展馆，'
                    f'漫游 {len(rows)} 家企业的线上展位。')
     blocks = seo.collection(f"{title} · 3D 展馆漫游", url,
                             [(r["name"], company_canonical(db, r["id"], base, root)) for r in rows],
@@ -1721,9 +1740,8 @@ def _industry_form(row=None):
 
 
 def _category_form(db, row=None):
-    inds = industries(db)
+    # 单行业门户：不再选行业，分类自动挂在门户主行业上（多行业留作白标能力）。
     return (f'<input type="hidden" name="id" value="{row["id"] if row else ""}">'
-            + ui.select("industry", "所属行业", _options(inds, current=row["industry"] if row else None, blank=None))
             + ui.input_box("name", "分类名称", limit=60)
             + ui.input_box("slug", "地址标识（小写字母/数字/横线）", limit=48)
             + ui.input_box("theme", "主题色 #RRGGBB", limit=9)
@@ -1754,6 +1772,8 @@ def _region_form(db):
     return (ui.select("parent", "上级地区（留空 = 新增一级）",
                       _options(region_tree(db), "label", blank="（作为一级地区）"), required=False)
             + ui.input_box("name", "地区名称", limit=40)
+            + ui.input_box("sort", "置顶排序（填负数＝排在地区列表最前，留空＝普通）",
+                           "number", limit=9, required=False)
             + ui.form("portal-region", "", "新增地区"))
 
 
@@ -1766,10 +1786,9 @@ def _profile_form(db):
     sc_boxes = "".join(ui.checkbox(f"sc{s['id']}", s["name"]) for s in scs) or ui.hint("还没有场景标签。")
     so_boxes = "".join(ui.checkbox(f"so{s['id']}", s["name"]) for s in sols) or ui.hint("还没有解决方案。")
     return (ui.select("company", "企业", _options(companies, blank=None))
-            + ui.select("industry", "行业", _options(industries(db), blank="（不限）"), required=False)
             + ui.select("category", "主分类",
-                        _options([{"id": r["id"], "name": r["industry_name"] + " / " + r["name"]}
-                                  for r in categories(db)], blank="（不限）"), required=False)
+                        _options([{"id": r["id"], "name": r["name"]} for r in categories(db)],
+                                 blank="（不限）"), required=False)
             + ui.select("region", "地区", _options(region_tree(db), "label", blank="（不限）"), required=False)
             + ui.textarea("summary", "企业简介（≤600 字）")
             + ui.input_box("site", "网址", limit=120) + ui.input_box("phone", "电话", limit=120)
@@ -1863,12 +1882,11 @@ def _domain_admin(db, company, base=""):
 
 def admin_page(db, base=""):
     """Platform-only 行业门户 configuration."""
-    inds = industries(db)
     cats = categories(db)
     scs = scenarios(db)
     sols = solutions(db)
     secs = sections(db)
-    body = ui.section("概览", ui.pills([("行业", str(len(inds))), ("分类", str(len(cats))),
+    body = ui.section("概览", ui.pills([("分类", str(len(cats))),
                                         ("场景", str(len(scs))), ("解决方案", str(len(sols))),
                                         ("首页栏目", f'{sum(1 for r in secs if r["enabled"])}/{len(secs)} 显示'),
                                         ("一级地区", str(len(regions(db, level=1))))])
@@ -1918,12 +1936,9 @@ def admin_page(db, base=""):
                                "「检测」会做 DNS 解析与实际访问探测；独立域名的「验证 / 检测」会读取域名的验证文件。")
                        + (ui.grid([_domain_admin(db, c, base) for c in companies], 2) if companies
                           else ui.hint("还没有企业。")))
-    body += ui.section("行业", "".join(f'<p><b>{escape(r["name"])}</b> · 排序 {r["sort"]}'
-                                       f'{" · 已停用" if not r["enabled"] else ""}</p>' for r in inds)
-                       or ui.hint("还没有行业。"))
-    body += ui.details("新增 / 修改行业", _industry_form())
+    body += ui.hint("门户按「行业门户」单行业运行：分类就是一座座展馆，不需要再配置行业。")
     body += ui.section("分类（每个分类 = 一座 3D 展览馆）",
-                       "".join(f'<p><b>{escape(r["name"])}</b> · {escape(r["industry_name"])} · '
+                       "".join(f'<p><b>{escape(r["name"])}</b> · '
                                f'<code>{escape(r["slug"])}</code> · {escape(r["theme"])}'
                                f'{" · 已停用" if not r["enabled"] else ""}</p>' for r in cats)
                        or ui.hint("还没有分类。"))

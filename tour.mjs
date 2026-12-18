@@ -217,7 +217,7 @@ function start() {
         ctx.textAlign = "left";
         ctx.fillStyle = accent;
         ctx.font = `700 32px ${FONT}`;
-        ctx.fillText(`${data.category.industry} · 3D 展馆漫游`, 40, 62);
+        ctx.fillText(`${data.category.name} · 3D 展馆漫游`, 40, 62);
         ctx.fillStyle = "#26385f";
         fitFont(ctx, data.category.name, 700, 82, 44, 944);
         ctx.fillText(data.category.name, 40, 132, 944);
@@ -407,7 +407,7 @@ function start() {
         ctx.textAlign = "left";
         ctx.fillStyle = accent;
         ctx.font = `700 28px ${FONT}`;
-        ctx.fillText(`${data.category.industry} / 行业门户`, 64, 60);
+        ctx.fillText(`${data.category.name} · 行业门户`, 64, 60);
         ctx.fillStyle = "#26385f";
         fitFont(ctx, data.category.name, 700, 82, 44, 800);
         ctx.fillText(data.category.name, 64, 148, 800);

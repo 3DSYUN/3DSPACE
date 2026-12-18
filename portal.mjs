@@ -1324,7 +1324,7 @@ function start() {
       const nm = document.createElement("b");
       nm.textContent = cat.name;
       const meta = document.createElement("small");
-      meta.textContent = `${cat.industry} · ${cat.count || 0} 家公开企业`;
+      meta.textContent = `${cat.count || 0} 家公开企业`;
       txt.append(nm, meta);
       const links = document.createElement("span");
       links.className = "hero-ov-links";
@@ -1390,15 +1390,15 @@ function start() {
     }
     const cat = zones[idx].cat;
     cardTitle.textContent = `进入${cat.name}展馆`;
-    cardSub.textContent = `${cat.industry} · ${cat.count || 0} 家公开企业`;
+    cardSub.textContent = `${cat.count || 0} 家公开企业`;
     zcard.dataset.idx = String(idx);
     zcard.classList.remove("off");
   }
   function fillInfo(i) {
     const cat = zones[i].cat;
-    infoEye.textContent = `${cat.industry} · 展区 ${String(i + 1).padStart(2, "0")} / ${String(zones.length).padStart(2, "0")}`;
+    infoEye.textContent = `展区 ${String(i + 1).padStart(2, "0")} / ${String(zones.length).padStart(2, "0")}`;
     infoName.textContent = cat.name;
-    infoDesc.textContent = `${cat.industry}分类展馆，汇聚 ${cat.count || 0} 家已公开发布的企业。` +
+    infoDesc.textContent = `${cat.name} 展馆，汇聚 ${cat.count || 0} 家已公开发布的企业。` +
       (cat.tour_url ? "已开通 3D 展馆漫游，可第一人称走进企业展位。" : "可进入分类展览馆筛选企业、直达线上展厅。");
     infoList.innerHTML = "";
     if (Array.isArray(cat.companies) && cat.companies.length) {
