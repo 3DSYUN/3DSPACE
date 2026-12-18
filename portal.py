@@ -9,6 +9,8 @@ import hashlib
 import io
 import json
 import re
+import base64
+import secrets
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -106,6 +108,11 @@ create table if not exists portal_sections(
  sort integer not null default 0, enabled integer not null default 1);
 create table if not exists portal_brand(
  slot text primary key, mime text not null, data blob not null,
+ updated text not null default current_timestamp);
+create table if not exists company_intro(
+ company integer primary key references companies on delete cascade,
+ motto text not null default '', color text not null default '',
+ seconds integer not null default 3, enabled integer not null default 1,
  updated text not null default current_timestamp);
 """
 
@@ -847,7 +854,8 @@ def _company_view(db, row, prof, user=None, back="/portal", base="", root="", st
                          cls="lead")
             + ui.section("展厅",
                          ui.grid([ui.card(f'<b>{escape(h["name"])}</b>'
-                                          + ui.actions(ui.btn("进入 3D 展厅", f'/portal/hall/{h["id"]}')))
+                                          + ui.actions(ui.btn("进入 3D 展厅", f'/portal/intro/{h["id"]}'),
+                                                       ui.btn("跳过片头", f'/portal/hall/{h["id"]}', ghost=True)))
                                   for h in halls], 3) if halls
                          else ui.hint("这家企业暂未公开展厅。")))
     if back != "/portal":
@@ -1111,6 +1119,62 @@ _HERO_ICON = {
                  'stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9 '
                  '9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>',
 }
+
+
+def intro_of(db, company):
+    return db.execute("select * from company_intro where company=?", (company,)).fetchone()
+
+
+def save_intro(db, company, motto, color, seconds, enabled):
+    db.execute("""insert into company_intro(company,motto,color,seconds,enabled,updated)
+                  values(?,?,?,?,?,current_timestamp)
+                  on conflict(company) do update set motto=excluded.motto, color=excluded.color,
+                  seconds=excluded.seconds, enabled=excluded.enabled, updated=current_timestamp""",
+               (company, motto, color, seconds, int(bool(enabled))))
+
+
+def intro_color(db, company):
+    """片头主色：企业设置 > 所属分类主题色（3D 场景主色）> 品牌色。"""
+    row = intro_of(db, company)
+    if row and THEME.fullmatch(row["color"] or ""):
+        return row["color"]
+    prof = profile(db, company)
+    if prof and prof["category"]:
+        cat = db.execute("select theme from categories where id=?", (prof["category"],)).fetchone()
+        if cat and THEME.fullmatch(cat["theme"] or ""):
+            return cat["theme"]
+    return BRAND["theme_color"]
+
+
+def cinematic_html(db, company, hall, base=""):
+    """企业片头页：logo + 口号 + 主色，约 N 秒后自动进入 3D 展厅。"""
+    template = (ROOT / "runtime" / "cinematic.html").read_text("utf-8")
+    name = db.execute("select name from companies where id=?", (company,)).fetchone()
+    name = name["name"] if name else BRAND["product_name"]
+    prof = profile(db, company)
+    row = intro_of(db, company)
+    motto = ((row["motto"] if row else "") or "").strip()
+    if not motto and prof and prof["summary"]:
+        motto = prof["summary"].strip().splitlines()[0]
+    motto = (motto or "为您的企业，造一座永不落幕的展厅")[:60]
+    seconds = int(row["seconds"]) if row and 1 <= int(row["seconds"]) <= 60 else 3
+    logo, mime = brand_logo(db, company)
+    logo_uri = "data:" + (mime or "image/png") + ";base64," + base64.b64encode(logo).decode()
+    nonce = secrets.token_urlsafe(18)
+    site = {"title": f"{name} · 企业展厅", "logoOnDark": logo_uri, "logoOnLight": logo_uri,
+            "logoAlt": name, "motto": motto, "brand": intro_color(db, company),
+            "theme": "dark", "cta": {"text": "进入展厅", "href": f"/portal/hall/{hall}"},
+            "controls": False}
+    html = (template
+            .replace("__SITE_JSON__", json.dumps(site, ensure_ascii=False).replace("<", "\\u003c"))
+            .replace("__NONCE__", nonce)
+            .replace("__TITLE__", escape(site["title"]))
+            .replace("__DESC__", escape(motto))
+            .replace("__HREF_JSON__", json.dumps(f"/portal/hall/{hall}"))
+            .replace("__AUTO_MS__", str(seconds * 1000)))
+    csp = (f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; "
+           "img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+    return html.encode(), csp
 
 
 def entrance_page(db, user=None, base=""):
@@ -1546,6 +1610,26 @@ def handle(h, db, user, post, root=""):
         body, page_seo = company_page(db, company, user, base, root)
         metrics.record_view(h, db, "company", company)
         return h.reply(200, body, body_class="portal", seo=page_seo)
+    match = re.fullmatch(r"/portal/intro/([1-9]\d{0,14})", path)
+    if match:
+        hid = int(match[1])
+        if tenant:
+            row = db.execute("""select h.id,h.company from halls h join hall_state s on s.hall=h.id
+                                where h.id=? and h.company=? and s.live_revision is not null""",
+                             (hid, tenant)).fetchone()
+        else:
+            row = db.execute("""select h.id,h.company from halls h join hall_portal hp on hp.hall=h.id
+                                join hall_state s on s.hall=h.id
+                                where h.id=? and hp.published=1 and s.live_revision is not null""",
+                             (hid,)).fetchone()
+        if not row:
+            raise PortalError(404, "展厅未公开或不存在。")
+        cfg = intro_of(db, row["company"])
+        if cfg and not cfg["enabled"]:
+            return h.redirect(f"/portal/hall/{hid}")
+        metrics.record_view(h, db, "hall", hid)
+        body, csp = cinematic_html(db, row["company"], hid, base)
+        return scene.send(h, body, "text/html; charset=utf-8", csp)
     match = re.fullmatch(r"/portal/hall/([1-9]\d{0,14})", path)
     if match:
         # 匿名可读：门户入口只放行企业显式「发布到门户」的展厅；
@@ -1670,6 +1754,10 @@ def _profile_form(db):
             + ui.input_box("site", "网址", limit=120) + ui.input_box("phone", "电话", limit=120)
             + ui.fieldset("应用场景", sc_boxes)
             + ui.fieldset("解决方案", so_boxes)
+            + ui.input_box("intro_motto", "进入片头口号（≤60 字，留空用简介首行）", limit=60)
+            + ui.input_box("intro_color", "片头主色 #RRGGBB（留空=分类主题色）", limit=9)
+            + ui.input_box("intro_seconds", "片头秒数（1–60，默认 3）", "number")
+            + '<label class="check"><input type="checkbox" name="intro" value="1" checked> 启用进入片头</label>'
             + '<label class="check"><input type="checkbox" name="portal" value="1"> 发布到门户（公开可见）</label>'
             + ui.form("portal-profile", "", "保存企业资料"))
 

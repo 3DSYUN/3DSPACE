@@ -862,6 +862,24 @@ class PortalTest(PortalSeedMixin, PilotServer):
         self.assertIn('<div class="hero-brand"><i></i>', page)
         self.request("portal/brand/logo.png", "", status=404)
 
+    def test_cinematic_intro_then_hall(self):
+        self.seed_portal()
+        _, company = self.request("portal/company/1", "")
+        self.assertIn("/portal/intro/9", company)          # 企业页进入片头
+        _, intro = self.request("portal/intro/9", "")
+        self.assertIn("window.SITE", intro)
+        self.assertIn("/portal/hall/9", intro)             # 自动进入 + CTA
+        self.request("portal/intro/10", "", status=404)    # 未发布到门户
+        with w.database() as db:
+            portal.save_intro(db, 1, "片头口号", "#2b7fb8", 4, True)
+        _, intro = self.request("portal/intro/9", "")
+        self.assertIn("片头口号", intro)
+        self.assertIn("#2b7fb8", intro)
+        self.assertIn("4000", intro)
+        with w.database() as db:
+            portal.save_intro(db, 1, "", "", 3, False)
+        self.request("portal/intro/9", "", status=302)     # 停用后直接进厅
+
     def test_category_and_company_pages_with_search(self):
         self.seed_portal()
         _, body = self.request("portal/c/robot", "")

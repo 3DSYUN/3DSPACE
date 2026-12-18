@@ -441,6 +441,15 @@ def portal_manage(db, user, path, data):
                              [int(k[2:]) for k in data if k.startswith("sc") and k[2:].isdigit() and data[k]])
         portal.set_solutions(db, company,
                              [int(k[2:]) for k in data if k.startswith("so") and k[2:].isdigit() and data[k]])
+        motto = (data.get("intro_motto") or "").strip()
+        if len(motto) > 60:
+            raise Notice(400, "片头口号请控制在 60 字以内。")
+        color = (data.get("intro_color") or "").strip()
+        if color and not portal.THEME.fullmatch(color):
+            raise Notice(400, "片头主色需形如 #155679。")
+        raw = (data.get("intro_seconds") or "3").strip()
+        seconds = int(raw) if re.fullmatch(r"\d{1,2}", raw) and 1 <= int(raw) <= 60 else 3
+        portal.save_intro(db, company, motto, color.lower(), seconds, bool(data.get("intro")))
     elif path == "/portal-hall":
         hall = number(data, "hall")
         if not db.execute("select 1 from halls where id=? and company>0", (hall,)).fetchone():

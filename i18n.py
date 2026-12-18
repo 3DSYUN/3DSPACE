@@ -186,6 +186,12 @@ EN = {
     "桌面": "Desktop",
     "这是本机按设备逻辑分辨率渲染的预览；帧率与真机可能有差异。":
         "Preview rendered at each device's logical resolution on this machine; frame rate may differ from the real device.",
+    "跳过片头": "Skip intro",
+    "进入展厅": "Enter showroom",
+    "进入片头口号（≤60 字，留空用简介首行）": "Intro motto (≤60 chars; blank = first line of summary)",
+    "片头主色 #RRGGBB（留空=分类主题色）": "Intro primary colour #RRGGBB (blank = category theme)",
+    "片头秒数（1–60，默认 3）": "Intro seconds (1–60, default 3)",
+    "启用进入片头": "Enable cinematic intro",
 }
 
 # 带数字的句式：先用词典之外的正则处理。
