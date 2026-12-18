@@ -6,14 +6,14 @@
 做的事（幂等，可重复跑）：
   · 行业：合并为「节水产业」（其他行业停用）
   · 分类（= 展馆）：工业节水 / 农业节水 / 生活节水 / 非常规水利用 / 用水计量与监控
-    → 都配外部展馆链接 https://www.savewater.net.cn/expo.html；另加「其他」不配外链
+    → 默认走站内分类页；如需外链用 --expo <url>；「其他」始终站内
   · 场景 / 解决方案：替换成节水产业词表（保留企业已打的标签关系）
 """
 import argparse
 import sqlite3
 from pathlib import Path
 
-EXPO = "https://www.savewater.net.cn/expo.html"
+DEFAULT_EXPO = ""          # ???????????????????
 INDUSTRY = "节水产业"
 # 现有 slug -> (展馆名, 新 slug, 主题色)；顺序即后台排序
 CATEGORIES = [
@@ -30,7 +30,10 @@ SOLUTIONS = ["工业水循环改造", "废水回用与零排放", "管网漏损�
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", required=True)
+    parser.add_argument("--expo", default=DEFAULT_EXPO,
+                        help="???? 5 ???????????????=?????")
     args = parser.parse_args()
+    expo = args.expo.strip()
     db_path = Path(args.data_dir) / "workbench.sqlite3"
     con = sqlite3.connect(db_path)
     con.row_factory = sqlite3.Row
@@ -52,10 +55,10 @@ def main():
         row = cur.execute("select id from categories where slug=? or slug=?", (old_slug, slug)).fetchone()
         if row:
             cur.execute("""update categories set name=?, slug=?, theme=?, sort=?, enabled=1, link=?
-                           where id=?""", (name, slug, theme, sort, EXPO, row["id"]))
+                           where id=?""", (name, slug, theme, sort, expo, row["id"]))
         elif not cur.execute("select 1 from categories where slug=?", (slug,)).fetchone():
             cur.execute("""insert into categories(industry,name,slug,theme,sort,enabled,link)
-                           values(?,?,?,?,?,1,?)""", (industry, name, slug, theme, sort, EXPO))
+                           values(?,?,?,?,?,1,?)""", (industry, name, slug, theme, sort, expo))
     # 其他：站内，不配外链
     other = cur.execute("select id from categories where slug='service'").fetchone()
     if other:

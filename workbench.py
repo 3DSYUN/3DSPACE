@@ -55,7 +55,7 @@ def check_origin(value, https_only=False):
     """Accept only scheme://host[:port] without path, query or credentials.
 
     Scheme and host are case-insensitive, and browsers send them lowercased, so the
-    stored origin is normalised: https://3D.SAVEWATER.NET.CN becomes https://3d.savewater.net.cn.
+    stored origin is normalised: https://WWW.3DS.YUN becomes https://www.3ds.yun.
     """
     m = ORIGIN_PATTERN.fullmatch((value or "").strip())
     if not m or (https_only and m[1].lower() != "https") or (m[3] and int(m[3]) > 65535):

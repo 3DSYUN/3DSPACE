@@ -1727,7 +1727,7 @@ def _category_form(db, row=None):
             + ui.input_box("name", "分类名称", limit=60)
             + ui.input_box("slug", "地址标识（小写字母/数字/横线）", limit=48)
             + ui.input_box("theme", "主题色 #RRGGBB", limit=9)
-            + ui.input_box("link", "外部展馆链接（留空=站内分类页，https://…/expo.html）", limit=200)
+            + ui.input_box("link", "外部展馆链接（留空=站内分类页）", limit=200)
             + ui.input_box("sort", "排序", "number")
             + f'<label class="check"><input type="checkbox" name="enabled" value="1"'
               f'{" checked" if not row or row["enabled"] else ""}> 启用</label>'
