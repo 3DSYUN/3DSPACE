@@ -358,6 +358,7 @@ def search(db, q="", industry="", category="", scenario="", solution="", region=
         clauses.append("p.region in (" + ",".join("?" * len(ids)) + ")")
         params += ids
     sql = ("select c.id,c.name,p.summary,p.site,p.phone,p.industry,p.category,p.region,"
+           "(select theme from categories where id=p.category) as theme,"
            "(select group_concat(s.name,'、') from company_scenarios cs join scenarios s on s.id=cs.scenario"
            " where cs.company=c.id) as scenario_names,"
            "(select group_concat(s.name,'、') from company_solutions cs join solutions s on s.id=cs.solution"
@@ -582,6 +583,13 @@ def _search_form(db, action, state, lock_solution=None):
             + "<button>筛选</button></form>")
 
 
+def _monogram(name, theme=""):
+    """企业卡片上的主题色首字徽章；没有合法主题色时用品牌色。"""
+    ch = next((c for c in str(name or "").strip() if not c.isspace()), "?")
+    color = theme if theme and THEME.fullmatch(theme) else BRAND["theme_color"]
+    return f'<span class="mono" style="--mono:{escape(color)}" aria-hidden="true">{escape(ch.upper())}</span>'
+
+
 def _company_cards(db, rows):
     cards = []
     for row in rows:
@@ -592,7 +600,8 @@ def _company_cards(db, rows):
             bits.append(escape(row["scenario_names"]))
         level = ui.pill("已发布展厅") if row["halls"] else ""
         cards.append(ui.card(
-            f'<b>{escape(row["name"])}</b> {level}'
+            f'<div class="card-head">{_monogram(row["name"], row["theme"] if "theme" in row.keys() else "")}'
+            f'<div><b>{escape(row["name"])}</b> {level}</div></div>'
             + (f'<p>{escape(row["summary"])}</p>' if row["summary"] else "")
             + (f'<p class="muted">{" · ".join(bits)}</p>' if bits else "")
             + ui.actions(ui.btn("查看企业", f'/portal/company/{row["id"]}', ghost=True))))
@@ -869,10 +878,34 @@ def share_image(db, kind, ident=""):
     raise PortalError(404, "分享图不存在。")
 
 
-def entrance_page(db, user=None, base=""):
-    """3D 门厅（等距上帝视角的展馆街区）+ 分类卡片列表（无 WebGL 时的降级入口）。
+_HERO_ICON = {
+    "overview": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
+                'stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" '
+                'rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" '
+                'width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>',
+    "home": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" '
+            'stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 '
+            '1h-4v-5H9v5H5a1 1 0 0 1-1-1z"/></svg>',
+    "roam": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" '
+            'stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18M12 3l-3 3M12 '
+            '3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></svg>',
+    "in": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+          'stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+    "out": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+           'stroke-linecap="round"><path d="M5 12h14"/></svg>',
+    "cube": '<svg class="cube" viewBox="0 0 34 34" fill="none" stroke="#fff" stroke-width="1.8" '
+            'stroke-linejoin="round"><path d="M17 4 29 10.5v13L17 30 5 23.5v-13z"/>'
+            '<path d="M5 10.5 17 17l12-6.5M17 17v13"/></svg>',
+    "arrow": '<svg class="arr" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" '
+             'stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg>',
+}
 
-    前端按「一行 = 一个行业，一块 tile = 一个分类」排布，所以这里按行业分组下发。
+
+def entrance_page(db, user=None, base=""):
+    """3D 展馆园区入口：等距感的白天博览会园区（每个分类一座玻璃展馆）+ 分类导航。
+
+    园区最多展示前 5 个分类（空间布局按「中央主题广场 + 环绕展馆」排布），
+    其余分类仍在下方「分类导航」卡片里；没有 WebGL 时整块区域降级为分类卡片。
     """
     rows = categories(db, only_enabled=True)
     grouped = []
@@ -881,27 +914,79 @@ def entrance_page(db, user=None, base=""):
             grouped.append({"name": row["industry_name"], "categories": []})
         grouped[-1]["categories"].append({"name": row["name"], "slug": row["slug"],
                                           "theme": row["theme"]})
-    data = {"industries": grouped,
-            "categories": [{"name": r["name"], "slug": r["slug"], "theme": r["theme"]} for r in rows]}
-    hero = ('<div class="hero"><div id="portal3d"></div>'
-            '<p class="hero-note" id="heroNote" hidden>无法启用 3D，请从下方分类进入。</p>'
-            '<p class="hero-hint" id="heroHint">一行一个行业 · 拖动平移 · 滚轮/双指缩放 · 点击展馆进入</p></div>')
+    tours = tour_slugs(db)
+    counts = {r["category"]: r["n"] for r in db.execute(
+        "select p.category as category, count(*) as n from company_profiles p "
+        "join companies c on c.id=p.company where c.enabled=1 and p.portal=1 "
+        "and p.category is not null group by p.category")}
+    cats_data = []
+    for row in rows:
+        top = search(db, category=row["id"], limit=3)
+        allowed = row["slug"] in tours
+        cats_data.append({
+            "name": row["name"], "slug": row["slug"], "industry": row["industry_name"],
+            "theme": row["theme"] if THEME.fullmatch(row["theme"] or "") else BRAND["theme_color"],
+            "count": counts.get(row["id"], 0), "tour": allowed,
+            "url": f'/portal/c/{row["slug"]}',
+            "tour_url": f'/portal/tour/{row["slug"]}' if allowed else "",
+            "companies": [{"name": c["name"], "url": f'/portal/company/{c["id"]}'} for c in top],
+        })
+    data = {"brand": BRAND["product_name"], "categories": cats_data, "industries": grouped}
+    note = ("无法启用 3D 园区（浏览器未开放 WebGL），请从下方的分类导航进入。"
+            if rows else "园区正在建设中：请平台管理员在后台配置行业与分类。")
+    hero = ('<div class="hero" id="hero">'
+            '<div id="portal3d" role="img" aria-label="3D 展馆园区：拖动旋转、滚轮缩放，点击建筑查看分类"></div>'
+            '<div class="hero-top">'
+            f'<div class="hero-brand"><i></i><span>{escape(BRAND["product_name"])}</span></div>'
+            '<div class="hero-pills">'
+            + (f'<a class="hero-pill" href="{escape(WORKBENCH)}">进入工作台</a>' if user else "")
+            + '<button type="button" class="hero-pill" id="heroOverview">'
+            + _HERO_ICON["overview"] + '<span>展区总览</span></button></div></div>'
+            '<div class="hero-labels" id="heroLabels"></div>'
+            '<button type="button" class="hero-card off" id="heroCard">'
+            + _HERO_ICON["cube"]
+            + '<span class="hero-card-txt"><b id="heroCardTitle"></b><small id="heroCardSub"></small></span>'
+            + _HERO_ICON["arrow"] + '</button>'
+            '<aside class="hero-info" id="heroInfo" aria-live="polite">'
+            '<button type="button" class="hero-x" id="heroInfoClose" aria-label="关闭">✕</button>'
+            '<div class="hero-eyebrow" id="heroInfoEye"></div>'
+            '<h2 id="heroInfoName"></h2><p id="heroInfoDesc"></p>'
+            '<div class="hero-items" id="heroInfoList"></div>'
+            '<div class="hero-go-wrap" id="heroInfoGo"></div></aside>'
+            f'<p class="hero-note" id="heroNote" hidden>{escape(note)}</p>'
+            '<p class="hero-hint" id="heroHint">拖动旋转 · 滚轮缩放 · 右键/Shift 拖动平移 · 点击建筑查看展区</p>'
+            '<div class="hero-ctrls" id="heroCtrls">'
+            '<button type="button" class="hero-cbtn" id="heroHome" title="回到总览" aria-label="回到总览">'
+            + _HERO_ICON["home"] + '</button>'
+            '<button type="button" class="hero-cbtn" id="heroRoam" title="自动漫游" aria-label="自动漫游">'
+            + _HERO_ICON["roam"] + '</button>'
+            '<button type="button" class="hero-cbtn" id="heroIn" title="放大" aria-label="放大">'
+            + _HERO_ICON["in"] + '</button>'
+            '<button type="button" class="hero-cbtn" id="heroOut" title="缩小" aria-label="缩小">'
+            + _HERO_ICON["out"] + '</button>'
+            '</div></div>')
     sols = solutions(db, True)
     if rows:
-        tours = tour_slugs(db)
-        links = [ui.card(f'<b>{escape(r["name"])}</b><p class="muted">{escape(r["industry_name"])}</p>'
-                         + ui.actions(ui.btn("进入展览馆", f'/portal/c/{r["slug"]}'),
-                                      ui.btn("3D 漫游", f'/portal/tour/{r["slug"]}', ghost=True)
-                                      if r["slug"] in tours else ""))
-                 for r in rows]
-        body = hero + _nav(user) + ui.actions(ui.btn("企业 Logo 墙", "/portal/wall")) \
-            + ui.section("分类导航", ui.grid(links, 3))
-        if sols:
-            body += ui.section("按解决方案浏览",
-                               ui.actions(*[ui.btn(s["name"], f'/portal/solution/{s["id"]}', ghost=True)
-                                            for s in sols]))
+        links = []
+        for row in rows:
+            count = counts.get(row["id"], 0)
+            dot = row["theme"] if THEME.fullmatch(row["theme"] or "") else BRAND["theme_color"]
+            tour_btn = ui.btn("3D 漫游", f'/portal/tour/{row["slug"]}', ghost=True) \
+                if row["slug"] in tours else ""
+            links.append(ui.card(
+                f'<div class="cat-head"><i class="cat-dot" style="--dot:{escape(dot)}"></i>'
+                f'<b>{escape(row["name"])}</b></div>'
+                f'<p class="muted">{escape(row["industry_name"])} · {count} 家公开企业</p>'
+                + ui.actions(ui.btn("进入展览馆", f'/portal/c/{row["slug"]}'), tour_btn)))
+        body = (hero
+                + ui.actions(ui.btn("企业 Logo 墙", "/portal/wall"))
+                + ui.section("分类导航", ui.grid(links, 3))
+                + ('<section class="portal-solutions"><h2>按解决方案浏览</h2><div class="portal-chips">'
+                   + "".join(f'<a class="portal-chip" href="/portal/solution/{s["id"]}">'
+                             f'{escape(s["name"])}<span>→</span></a>' for s in sols)
+                   + '</div></section>' if sols else ""))
     else:
-        body = hero + _nav(user) + ui.section("还没有分类", ui.hint("请平台管理员在后台配置行业与分类。"))
+        body = hero + ui.section("还没有分类", ui.hint("请平台管理员在后台配置行业与分类。"))
     body += '<script type="application/json" id="portalData">' + \
             json.dumps(data, ensure_ascii=False).replace("<", "\\u003c") + "</script>"
     body += '<script type="module" src="/portal.js"></script>'

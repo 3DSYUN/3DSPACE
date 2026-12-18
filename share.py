@@ -18,12 +18,12 @@ W, H = 1200, 630
 DEFAULT_THEME = "#155679"
 
 PAL = {
-    "sky_top": (238, 244, 249), "sky_bottom": (212, 227, 241),
-    "grid": (176, 199, 219, 88), "shadow": (120, 145, 170, 92),
-    "caption": (22, 44, 60), "muted": (82, 101, 112),
-    "chip_bg": (255, 255, 255, 238), "chip_line": (203, 220, 234),
-    "label_fg": (23, 50, 74), "label_line": (202, 220, 234),
-    "top_lighten": 0.56, "side_lighten": 0.22, "side_darken": 0.20, "edge_lighten": 0.86,
+    "sky_top": (238, 243, 254), "sky_bottom": (214, 224, 249),
+    "grid": (168, 186, 232, 96), "shadow": (92, 112, 180, 78),
+    "caption": (38, 56, 95), "muted": (96, 116, 150),
+    "chip_bg": (255, 255, 255, 240), "chip_line": (210, 222, 250),
+    "label_fg": (38, 56, 95), "label_line": (206, 218, 248),
+    "top_lighten": 0.62, "side_lighten": 0.26, "side_darken": 0.16, "edge_lighten": 0.88,
 }
 
 
@@ -70,7 +70,8 @@ def _backdrop():
     # 轻微的斜向光带，让纯渐变不那么平
     glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(glow)
-    d.ellipse([620, -180, 1380, 420], fill=(255, 255, 255, 64))
+    d.ellipse([620, -180, 1380, 420], fill=(255, 255, 255, 70))
+    d.ellipse([-220, 280, 520, 820], fill=(168, 140, 255, 40))
     canvas.alpha_composite(glow.filter(ImageFilter.GaussianBlur(70)))
     return canvas
 

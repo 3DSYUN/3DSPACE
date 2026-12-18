@@ -737,6 +737,14 @@ class PortalTest(PortalSeedMixin, PilotServer):
         self.assertIn('id="portalData"', body)
         self.assertIn('id="heroNote"', body)          # 无 WebGL 时的降级提示
         self.assertIn("分类导航", body)                # 列表同时是降级入口
+        # 3D 园区 hero 的全部 DOM 钩子（portal.mjs 依赖，缺一会静默失效）
+        for hook in ('id="hero"', 'id="portal3d"', 'id="heroOverview"', 'id="heroLabels"',
+                     'id="heroCard"', 'id="heroCardTitle"', 'id="heroInfo"', 'id="heroInfoClose"',
+                     'id="heroInfoList"', 'id="heroInfoGo"', 'id="heroHint"', 'id="heroCtrls"',
+                     'id="heroHome"', 'id="heroRoam"', 'id="heroIn"', 'id="heroOut"'):
+            self.assertIn(hook, body)
+        self.assertIn('class="hero-card off"', body)   # 初始隐藏，由脚本按场景指向展馆
+        self.assertIn('class="hero-info"', body)       # 初始不展开，点击展馆/标签才出现
 
     def test_category_and_company_pages_with_search(self):
         self.seed_portal()

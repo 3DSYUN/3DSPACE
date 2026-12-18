@@ -8,9 +8,9 @@
 import * as THREE from "/portal/assets/ktx2/build/three.module.js";
 
 const STYLE = {
-  sky: 0xe8eff6,
+  sky: 0xe6ecfa,
   fog: { near: 26, far: 118 },
-  ground: { color: "#f7fafc", line: "#d7e3ee", tile: 1.4, width: 13.6 },
+  ground: { color: "#f1f5ff", line: "#cfdcfb", tile: 1.4, width: 13.6 },
   aisle: { width: 3.6, lighten: 0.86 },
   booth: { front: 2.85, depth: 2.9, length: 3.8, gap: 1.15, signW: 3.5, signH: 1.16, signY: 3.02,
            sideH: 1.0 },
@@ -130,12 +130,12 @@ function start() {
   const camera = new THREE.PerspectiveCamera(STYLE.camera.fov, 1, STYLE.camera.near, STYLE.camera.far);
   camera.rotation.order = "YXZ";
 
-  // 明亮的白天博览会灯光：半球环境光 + 主光 + 背侧补光。
-  scene.add(new THREE.HemisphereLight(0xffffff, 0xe3edf5, 1.65));
-  const key = new THREE.DirectionalLight(0xffffff, 1.75);
+  // 明亮的浅蓝紫白天博览会灯光（与门户 3D 园区同一套配色）
+  scene.add(new THREE.HemisphereLight(0xf0f4ff, 0xa9b9e2, 1.55));
+  const key = new THREE.DirectionalLight(0xfff6ea, 1.75);
   key.position.set(7, 15, 8);
   scene.add(key);
-  const fill = new THREE.DirectionalLight(0xffffff, 0.45);
+  const fill = new THREE.DirectionalLight(0xbcd4ff, 0.55);
   fill.position.set(-6, 8, -10);
   scene.add(fill);
 
@@ -206,17 +206,21 @@ function start() {
       map: canvasTexture(1024, 228, (ctx) => {
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, 1024, 228);
-        ctx.fillStyle = accent;
+        const ag = ctx.createLinearGradient(0, 0, 1024, 0);
+        ag.addColorStop(0, "#4d7dff");
+        ag.addColorStop(0.55, accent);
+        ag.addColorStop(1, "#7b67ff");
+        ctx.fillStyle = ag;
         ctx.fillRect(0, 0, 1024, 16);
         ctx.textBaseline = "middle";
         ctx.textAlign = "left";
         ctx.fillStyle = accent;
         ctx.font = `700 32px ${FONT}`;
         ctx.fillText(`${data.category.industry} · 3D 展馆漫游`, 40, 62);
-        ctx.fillStyle = "#17324a";
+        ctx.fillStyle = "#26385f";
         fitFont(ctx, data.category.name, 700, 82, 44, 944);
         ctx.fillText(data.category.name, 40, 132, 944);
-        ctx.fillStyle = "#5b768c";
+        ctx.fillStyle = "#5a6c90";
         ctx.font = `500 25px ${FONT}`;
         ctx.fillText(`共 ${data.total || booths.length} 家企业展位 · 点击展位进入企业主页`, 40, 194, 944);
       }),
@@ -258,7 +262,12 @@ function start() {
       ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
       ctx.fillStyle = ink;
       ctx.fillRect(0, 0, DESIGN_W, 20);
-      ctx.fillStyle = "#e2ecf4";
+      const sg = ctx.createLinearGradient(0, 20, 0, DESIGN_H);
+      sg.addColorStop(0, "rgba(240,245,255,0)");
+      sg.addColorStop(1, "rgba(222,232,252,.55)");
+      ctx.fillStyle = sg;
+      ctx.fillRect(0, 20, DESIGN_W, DESIGN_H - 20);
+      ctx.fillStyle = "#d7e2fb";
       ctx.fillRect(0, DESIGN_H - 2, DESIGN_W, 2);
 
       // 左侧 Logo 方块：上传的 Logo 或首字兜底
@@ -267,7 +276,7 @@ function start() {
       ctx.save();
       ctx.clip();
       if (logo) {
-        ctx.fillStyle = "#f4f8fb";
+        ctx.fillStyle = "#f2f6ff";
         ctx.fillRect(bx, by, bs, bs);
         drawContain(ctx, logo, bx, by, bs, bs, 18);
       } else {
@@ -281,19 +290,19 @@ function start() {
       }
       ctx.restore();
       roundPath(ctx, bx, by, bs, bs, br);
-      ctx.strokeStyle = "#d3e1ec";
+      ctx.strokeStyle = "#d2defb";
       ctx.lineWidth = 2;
       ctx.stroke();
 
       // 企业名（自动缩字，长名字也不溢出）
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      ctx.fillStyle = "#17324a";
+      ctx.fillStyle = "#26385f";
       fitFont(ctx, info.name || "", 700, 64, 34, 672);
       ctx.fillText(info.name || "", 312, 118, 672);
 
       if (info.meta) {
-        ctx.fillStyle = "#5b768c";
+        ctx.fillStyle = "#5a6c90";
         ctx.font = `500 30px ${FONT}`;
         ctx.fillText(info.meta, 312, 198, 672);
       }
@@ -374,10 +383,13 @@ function start() {
       map: canvasTexture(1024, 334, (ctx) => {
         const g = ctx.createLinearGradient(0, 0, 1024, 334);
         g.addColorStop(0, "#ffffff");
-        g.addColorStop(1, pale(0.84));
+        g.addColorStop(1, pale(0.82));
         ctx.fillStyle = g;
         ctx.fillRect(0, 0, 1024, 334);
-        ctx.fillStyle = accent;
+        const bg = ctx.createLinearGradient(0, 0, 0, 334);
+        bg.addColorStop(0, "#4d7dff");
+        bg.addColorStop(1, "#7b67ff");
+        ctx.fillStyle = bg;
         ctx.fillRect(0, 0, 26, 334);
         ctx.globalAlpha = 0.22;
         ctx.beginPath();
@@ -392,13 +404,13 @@ function start() {
         ctx.fillStyle = accent;
         ctx.font = `700 28px ${FONT}`;
         ctx.fillText(`${data.category.industry} / 行业门户`, 64, 60);
-        ctx.fillStyle = "#17324a";
+        ctx.fillStyle = "#26385f";
         fitFont(ctx, data.category.name, 700, 82, 44, 800);
         ctx.fillText(data.category.name, 64, 148, 800);
-        ctx.fillStyle = "#40566a";
+        ctx.fillStyle = "#3f5688";
         ctx.font = `500 29px ${FONT}`;
         ctx.fillText(`共 ${data.total || booths.length} 家企业展位 · 点击展位进入企业主页`, 64, 228, 880);
-        ctx.fillStyle = "#6b8296";
+        ctx.fillStyle = "#7a8bb3";
         ctx.font = `500 23px ${FONT}`;
         ctx.fillText("W A S D / 方向键 · 拖动转向 · 自动漫游", 64, 284, 880);
       }),
