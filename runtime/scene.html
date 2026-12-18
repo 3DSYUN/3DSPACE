@@ -12839,7 +12839,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
   ju.length=0}function LM(){
     ws=new pa(Ve),ws.renderToScreen=!1,qu=new ma(st,Be),ws.addPass(qu),Fc=new Mr(new $(innerWidth,innerHeight),Q.bloom,Q.bloomR,0),ws.addPass(Fc),fi=new pa(Ve),Xu=new ma(st,Be),fi.addPass(Xu),va=new vr(new It({
       uniforms:{baseTexture:{value:null},bloomTexture:{value:ws.renderTarget2.texture},gain:{value:1}},vertexShader:"varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",fragmentShader:"uniform sampler2D baseTexture; uniform sampler2D bloomTexture; uniform float gain; varying vec2 vUv; void main(){ gl_FragColor = texture2D(baseTexture, vUv) + vec4(texture2D(bloomTexture, vUv).rgb * gain, 0.0); }"
-    }),"baseTexture"),va.needsSwap=!0,fi.addPass(va),fi.addPass(new vc)
+    }),"baseTexture"),va.needsSwap=!0,fi.addPass(va),fi.addPass(new vc),aaComposers()
   }
   function Yc(){Fc.strength=Q.bloom,Fc.radius=Q.bloomR}function Yu(i,e,t){for(let n of[fi,ws])n.setPixelRatio(t),n.setSize(i,e)}function Rm(){
     if(typeof v4PlanarFrame==="function")v4PlanarFrame();
@@ -12874,11 +12874,58 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     });
     xa.map&&xa.map.dispose(),xa.map=n,xa.needsUpdate=!0
   }
+  function composerSamples(){
+    if(!Ve.capabilities.isWebGL2)return 0;
+    try{
+      // 合成器 RT 是 HalfFloat，多重采样解析需要这个扩展；没有就退回无 MSAA。
+      if(!Ve.extensions.has("EXT_color_buffer_half_float"))return 0;
+    }catch(e){return 0}
+    return 4;
+  }
+  // EffectComposer 会把场景渲进普通 RT，`new WebGLRenderer({antialias:true})` 对场景边缘
+  // 其实不起作用（只在最后那次全屏 passthrough 上生效）。这里给合成器的 RT 打开 WebGL2
+  // 多重采样，手机/平板的斜边与细描线才不会一条条锯齿。
+  function aaComposers(){
+    const s=composerSamples();
+    for(const c of [ws,fi])for(const rt of [c&&c.renderTarget1,c&&c.renderTarget2]){
+      if(!rt||rt.samples===s)continue;
+      try{rt.samples=s,rt.dispose()}catch(e){}
+    }
+  }
   function showroomShadowTier(){const coarse=matchMedia('(pointer:coarse)').matches;if(coarse&&innerWidth<=650)return {name:'mobile',enabled:false,size:0};if(coarse)return {name:'tablet',enabled:true,size:512};return Ii==='high'?{name:'desktop-high',enabled:true,size:2048}:{name:'desktop-balanced',enabled:true,size:1024};}
   function applyShowroomShadowTier(){const t=showroomShadowTier(),z=t.size;Ve.shadowMap.enabled=t.enabled;Ut.castShadow=t.enabled;if(z&&(Ut.shadow.mapSize.x!==z||Ut.shadow.mapSize.y!==z)){Ut.shadow.mapSize.set(z,z);if(Ut.shadow.map){Ut.shadow.map.dispose();Ut.shadow.map=null}}if(!t.enabled&&Ut.shadow.map){Ut.shadow.map.dispose();Ut.shadow.map=null}Ve.shadowMap.needsUpdate=true;return t;}
   window.ShowroomShadowQuality={get current(){return showroomShadowTier()},apply:applyShowroomShadowTier};
+  // 分辨率与「高清 / 轻量」解耦：手机 / 平板也按最高 2x 渲染（原来固定 1.25x，
+  // 在 DPR≈3 的手机上等于把画面放大 2.4 倍，边缘与细描线全是锯齿）。再按画布总像素
+  // 预算自动降档，避免高分屏大屏手机 / 平板发热掉帧。
+  function showroomPixelRatio(){
+    // 允许临时覆盖，便于在真机上对比：?pr=1.25 或 window.__DEVOPT.pr
+    let forced=null;
+    try{
+      if(window.__DEVOPT&&window.__DEVOPT.pr!=null)forced=Number(window.__DEVOPT.pr);
+      else{
+        const q=new URLSearchParams(location.search).get("pr");
+        if(q!=null&&q!=="")forced=Number(q);
+      }
+    }catch(e){}
+    if(forced&&isFinite(forced)&&forced>0)return Math.max(0.75,Math.min(3,Math.round(forced*100)/100));
+    const dpr=Math.max(1,devicePixelRatio||1);
+    let pr=Math.min(dpr,2);
+    const budget=3.0e6;
+    while(pr>1.25&&innerWidth*innerHeight*pr*pr>budget)pr-=0.25;
+    return Math.max(1,Math.round(pr*100)/100);
+  }
+  // 真机自检：在控制台输入 ShowroomQuality 就能看到当前分辨率倍数与多重采样。
+  window.ShowroomQuality={
+    get pixelRatio(){return Ve.getPixelRatio()},
+    get devicePixelRatio(){return devicePixelRatio},
+    get samples(){return [ws&&ws.renderTarget1&&ws.renderTarget1.samples,fi&&fi.renderTarget1&&fi.renderTarget1.samples]},
+    get webgl2(){return !!Ve.capabilities.isWebGL2},
+    get tier(){return Ii},
+    recompute(){Cm();return this.pixelRatio},
+  };
   function Cm(){
-    Ve.setPixelRatio(Ii==="high"?Math.min(devicePixelRatio,2):Math.min(devicePixelRatio,1.25)),applyShowroomShadowTier(),Wu(showroomShadowTier().enabled),st.traverse(i=>{i.material&&[].concat(i.material).forEach(e=>e.needsUpdate=!0)}),mi(),eg(),document.querySelectorAll("[data-q]").forEach(i=>i.classList.toggle("on",i.dataset.q===Ii)),W("qinfo").textContent=(pm?"\u68C0\u6D4B\u5230\u624B\u673A/\u5E73\u677F":"\u68C0\u6D4B\u5230\u7535\u8111")+" \xB7 "+(Ii==="high"?"\u9AD8\u6E05\uFF1A\u5B9E\u65F6\u9634\u5F71 + 1024 \u5149\u7167\u8D34\u56FE":"\u8F7B\u91CF\uFF1A\u70D8\u7119\u5149\u7167 + 512 \u8D34\u56FE")
+    Ve.setPixelRatio(showroomPixelRatio()),applyShowroomShadowTier(),Wu(showroomShadowTier().enabled),st.traverse(i=>{i.material&&[].concat(i.material).forEach(e=>e.needsUpdate=!0)}),mi(),eg(),document.querySelectorAll("[data-q]").forEach(i=>i.classList.toggle("on",i.dataset.q===Ii)),W("qinfo").textContent=(pm?"\u68C0\u6D4B\u5230\u624B\u673A/\u5E73\u677F":"\u68C0\u6D4B\u5230\u7535\u8111")+" \xB7 "+(Ii==="high"?"\u9AD8\u6E05\uFF1A\u5B9E\u65F6\u9634\u5F71 + 1024 \u5149\u7167\u8D34\u56FE":"\u8F7B\u91CF\uFF1A\u70D8\u7119\u5149\u7167 + 512 \u8D34\u56FE")
   }
 
   /* ============================================================
@@ -13818,6 +13865,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
   }
   function eg(){
     let i=innerWidth,e=innerHeight;
+    showroomPixelRatio()!==Ve.getPixelRatio()&&Ve.setPixelRatio(showroomPixelRatio());
     if(Ve.setSize(i,e,!1),Be.aspect=i/e,Be.updateProjectionMatrix(),yt.userData.fit){let t=yt.zoom;
     Cc(...yt.userData.fit),yt.zoom=t,yt.updateProjectionMatrix()}fi&&Yu(i,e,Ve.getPixelRatio()),rd()
   }
