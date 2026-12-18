@@ -1,0 +1,89 @@
+"""把行业门户数据切换成「节水产业」一套（分类=展馆，其他站内）。
+
+用法：
+    python tools/seed_water.py --data-dir D:\\ShowroomDemo          # 或 /var/lib/showroom
+
+做的事（幂等，可重复跑）：
+  · 行业：合并为「节水产业」（其他行业停用）
+  · 分类（= 展馆）：工业节水 / 农业节水 / 生活节水 / 非常规水利用 / 用水计量与监控
+    → 都配外部展馆链接 https://www.savewater.net.cn/expo.html；另加「其他」不配外链
+  · 场景 / 解决方案：替换成节水产业词表（保留企业已打的标签关系）
+"""
+import argparse
+import sqlite3
+from pathlib import Path
+
+EXPO = "https://www.savewater.net.cn/expo.html"
+INDUSTRY = "节水产业"
+# 现有 slug -> (展馆名, 新 slug, 主题色)；顺序即后台排序
+CATEGORIES = [
+    ("cnc", "工业节水", "industrial", "#2b7fb8"),
+    ("vision", "农业节水", "agriculture", "#0f8f6f"),
+    ("window", "生活节水", "domestic", "#4d7dff"),
+    ("prefab", "非常规水利用", "unconventional", "#6d5cff"),
+    ("robot", "用水计量与监控", "metering", "#00a5b5"),
+]
+SCENARIOS = ["钢铁化工循环水", "电力与电子超纯水", "园区水系统", "新能源与水处理", "公共建筑节水"]
+SOLUTIONS = ["工业水循环改造", "废水回用与零排放", "管网漏损控制", "智慧水务平台", "合同节水管理"]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data-dir", required=True)
+    args = parser.parse_args()
+    db_path = Path(args.data_dir) / "workbench.sqlite3"
+    con = sqlite3.connect(db_path)
+    con.row_factory = sqlite3.Row
+    cur = con.cursor()
+
+    # 行业：只留一个
+    first = cur.execute("select id from industries order by sort, id limit 1").fetchone()
+    if first:
+        cur.execute("update industries set name=?, sort=0, enabled=1 where id=?", (INDUSTRY, first["id"]))
+        cur.execute("update industries set enabled=0 where id<>?", (first["id"],))
+        industry = first["id"]
+    else:
+        industry = cur.execute("insert into industries(name,sort,enabled) values(?,0,1)",
+                               (INDUSTRY,)).lastrowid
+
+    # 分类：所有分类归到该行业，再把 5 个已知 slug 改成展馆
+    cur.execute("update categories set industry=?", (industry,))
+    for sort, (old_slug, name, slug, theme) in enumerate(CATEGORIES):
+        row = cur.execute("select id from categories where slug=? or slug=?", (old_slug, slug)).fetchone()
+        if row:
+            cur.execute("""update categories set name=?, slug=?, theme=?, sort=?, enabled=1, link=?
+                           where id=?""", (name, slug, theme, sort, EXPO, row["id"]))
+        elif not cur.execute("select 1 from categories where slug=?", (slug,)).fetchone():
+            cur.execute("""insert into categories(industry,name,slug,theme,sort,enabled,link)
+                           values(?,?,?,?,?,1,?)""", (industry, name, slug, theme, sort, EXPO))
+    # 其他：站内，不配外链
+    other = cur.execute("select id from categories where slug='service'").fetchone()
+    if other:
+        cur.execute("update categories set name='其他', theme='#6a6a75', sort=9, enabled=1, link='' where id=?",
+                    (other["id"],))
+    else:
+        cur.execute("""insert into categories(industry,name,slug,theme,sort,enabled,link)
+                       values(?, '其他', 'service', '#6a6a75', 9, 1, '')""", (industry,))
+
+    # 场景 / 解决方案：替换词表（id 保留，企业标签关系不动）
+    for table, words in (("scenarios", SCENARIOS), ("solutions", SOLUTIONS)):
+        rows = cur.execute(f"select id from {table} order by sort, id").fetchall()
+        for i, row in enumerate(rows):
+            if i < len(words):
+                cur.execute(f"update {table} set name=?, sort=?, enabled=1 where id=?",
+                            (words[i], i, row["id"]))
+            else:
+                cur.execute(f"update {table} set enabled=0 where id=?", (row["id"],))
+        for i in range(len(rows), len(words)):
+            cur.execute(f"insert into {table}(name,sort,enabled) values(?,?,1)", (words[i], i))
+
+    con.commit()
+    print("完成：", db_path)
+    print("  行业：", [r["name"] for r in cur.execute("select name from industries where enabled=1")])
+    print("  展馆：", [(r["name"], r["slug"], r["link"] or "（站内）")
+                      for r in cur.execute("select name,slug,link from categories order by sort")])
+    con.close()
+
+
+if __name__ == "__main__":
+    main()
