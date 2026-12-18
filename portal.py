@@ -384,7 +384,7 @@ def logo_bytes(db, company):
 
 
 def monogram_bytes(name, color, size=256):
-    """没 Logo 时的首字方块：颜色稳定（同一家企业永远同一个色）。"""
+    """没 Logo 时的首字方块：中性浅底 + 深色字，只留一圈企业主题色做点缀。"""
     key = ((name or "?")[:1], color, size)
     if key in _MONOGRAM:
         return _MONOGRAM[key]
@@ -392,7 +392,8 @@ def monogram_bytes(name, color, size=256):
     raw = color.lstrip("#")
     if len(raw) == 3:
         raw = "".join(ch * 2 for ch in raw)
-    image = Image.new("RGB", (size, size), tuple(int(raw[i:i + 2], 16) for i in (0, 2, 4)))
+    accent = tuple(int(raw[i:i + 2], 16) for i in (0, 2, 4))
+    image = Image.new("RGB", (size, size), (241, 244, 249))
     draw = ImageDraw.Draw(image)
     char = (name or "?").strip()[:1] or "?"
     font = None
@@ -404,10 +405,10 @@ def monogram_bytes(name, color, size=256):
     if font is not None:
         box = draw.textbbox((0, 0), char, font=font)
         draw.text(((size - (box[2] - box[0])) / 2 - box[0], (size - (box[3] - box[1])) / 2 - box[1]),
-                  char, font=font, fill=(255, 255, 255))
+                  char, font=font, fill=(44, 61, 104))
     pad = max(1, size // 22)
     draw.rounded_rectangle([pad, pad, size - pad, size - pad],
-                           radius=max(2, size // 9), outline=(255, 255, 255, 70), width=max(1, size // 64))
+                           radius=max(2, size // 9), outline=accent, width=max(1, size // 48))
     data = io.BytesIO()
     image.save(data, "PNG")
     _MONOGRAM[key] = payload = data.getvalue()

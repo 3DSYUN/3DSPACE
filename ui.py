@@ -297,10 +297,12 @@ body.portal .dock-link:hover,body.portal .cat-tour:hover{color:#fff}
 }
 
 /* Logo 墙：一屏看完一批企业 */
-.wall{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(132px,1fr))}
+.wall{display:grid;gap:18px;grid-template-columns:repeat(2,1fr)}
+@media(min-width:640px){.wall{grid-template-columns:repeat(3,1fr)}}
+@media(min-width:1000px){.wall{grid-template-columns:repeat(4,1fr)}}
 .wall-item{
-  display:flex;flex-direction:column;align-items:center;gap:7px;padding:12px 12px 11px;
-  background:linear-gradient(150deg,#fff,#f7f9fd);border:1px solid #e6ebf6;border-radius:16px;
+  display:flex;flex-direction:column;align-items:center;gap:9px;padding:18px 16px 16px;
+  background:#fff;border:1px solid #e6ebf6;border-radius:18px;
   text-decoration:none;color:inherit;text-align:center;
   box-shadow:0 4px 14px rgba(110,140,205,.07);
   transition:transform .16s ease,box-shadow .16s ease,border-color .16s ease;
@@ -308,9 +310,12 @@ body.portal .dock-link:hover,body.portal .cat-tour:hover{color:#fff}
 .wall-item:hover{
   border-color:#c7d5fb;box-shadow:0 14px 34px rgba(100,130,210,.18);transform:translateY(-3px);color:inherit;
 }
+.wall-item:hover img{filter:none;opacity:1}
 .wall-item img{
-  width:76px;height:76px;aspect-ratio:1/1;object-fit:contain;border-radius:12px;
-  background:#f6f8fd;border:1px solid #e8edf8;padding:6px;
+  width:88px;height:88px;aspect-ratio:1/1;object-fit:contain;border-radius:16px;
+  background:#f6f8fd;border:1px solid #e8edf8;padding:8px;
+  filter:grayscale(1) contrast(.96);opacity:.92;
+  transition:filter .22s ease,opacity .22s ease,transform .16s ease;
 }
 .wall-item b{font-size:14px;font-weight:600;line-height:1.3;color:#2c3d68}
 .wall-item small{color:#8394b8;font-size:11.5px;line-height:1.4}
