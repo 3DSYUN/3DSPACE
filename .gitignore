@@ -76,3 +76,7 @@ vendor-private.key
 *~
 Thumbs.db
 Desktop.ini
+
+# 部署产物（含数据库备份，勿入库）
+dist/
+
