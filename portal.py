@@ -898,6 +898,19 @@ _HERO_ICON = {
             '<path d="M5 10.5 17 17l12-6.5M17 17v13"/></svg>',
     "arrow": '<svg class="arr" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" '
              'stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg>',
+    # 分类 3D 展馆漫游的图标：与入口共用同一套描边圆角风格
+    "play": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" '
+            'stroke-linejoin="round"><path d="M8.5 5.8v12.4L19 12z"/></svg>',
+    "up": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" '
+          'stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+    "down": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" '
+            'stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>',
+    "turnLeft": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" '
+                'stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 '
+                '9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>',
+    "turnRight": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" '
+                 'stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9 '
+                 '9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>',
 }
 
 
@@ -967,24 +980,31 @@ def entrance_page(db, user=None, base=""):
             '</div></div>')
     sols = solutions(db, True)
     if rows:
-        links = []
+        nav_items = []
         for row in rows:
             count = counts.get(row["id"], 0)
             dot = row["theme"] if THEME.fullmatch(row["theme"] or "") else BRAND["theme_color"]
-            tour_btn = ui.btn("3D 漫游", f'/portal/tour/{row["slug"]}', ghost=True) \
-                if row["slug"] in tours else ""
-            links.append(ui.card(
-                f'<div class="cat-head"><i class="cat-dot" style="--dot:{escape(dot)}"></i>'
-                f'<b>{escape(row["name"])}</b></div>'
-                f'<p class="muted">{escape(row["industry_name"])} · {count} 家公开企业</p>'
-                + ui.actions(ui.btn("进入展览馆", f'/portal/c/{row["slug"]}'), tour_btn)))
+            tour_link = (f'<a class="cat-tour" href="/portal/tour/{escape(row["slug"])}" '
+                         f'title="进入 {escape(row["name"])} 3D 展馆漫游">3D 漫游</a>'
+                         if row["slug"] in tours else "")
+            nav_items.append(
+                f'<div class="cat-item" style="--dot:{escape(dot)}">'
+                f'<a class="cat-link" href="/portal/c/{escape(row["slug"])}">'
+                f'<i class="cat-dot"></i><span class="cat-txt"><b>{escape(row["name"])}</b>'
+                f'<small>{escape(row["industry_name"])} · {count} 家</small></span></a>'
+                + tour_link + '</div>')
+        sol_chips = "".join(
+            f'<a class="portal-chip" href="/portal/solution/{s["id"]}">'
+            f'{escape(s["name"])}<span>→</span></a>' for s in sols)
+        # 分类导航收成纤细的横向胶囊条：首屏 90% 留给 3D 园区，其余内容紧凑地跟在下方
         body = (hero
-                + ui.actions(ui.btn("企业 Logo 墙", "/portal/wall"))
-                + ui.section("分类导航", ui.grid(links, 3))
-                + ('<section class="portal-solutions"><h2>按解决方案浏览</h2><div class="portal-chips">'
-                   + "".join(f'<a class="portal-chip" href="/portal/solution/{s["id"]}">'
-                             f'{escape(s["name"])}<span>→</span></a>' for s in sols)
-                   + '</div></section>' if sols else ""))
+                + '<div class="portal-dock">'
+                + '<div class="dock-row"><span class="dock-label">分类导航</span>'
+                + '<div class="cat-strip">' + "".join(nav_items) + '</div>'
+                + '<a class="dock-link" href="/portal/wall">企业 Logo 墙</a></div>'
+                + (('<div class="dock-row"><span class="dock-label">按解决方案浏览</span>'
+                    '<div class="sol-strip">' + sol_chips + '</div></div>') if sols else "")
+                + '</div>')
     else:
         body = hero + ui.section("还没有分类", ui.hint("请平台管理员在后台配置行业与分类。"))
     body += '<script type="application/json" id="portalData">' + \
@@ -1147,17 +1167,24 @@ def tour_page(db, slug, user=None, base="", root=""):
             '<p class="hero-note" id="tourNote" hidden>无法启用 3D 漫游，请从下方展位企业进入。</p>'
             '<p class="tour-hint" id="tourHint">拖动转向 · W A S D / 方向键移动 · 点击展位进入企业</p>'
             '<div class="tour-menu" id="tourMenu">'
-            '<button type="button" class="tour-btn" data-tour="auto" id="tourAuto">自动漫游</button>'
-            '<button type="button" class="tour-btn" data-tour="reset">回到入口</button>'
+            '<button type="button" class="hero-pill tour-pill" data-tour="auto" id="tourAuto" '
+            'aria-label="自动漫游">' + _HERO_ICON["play"]
+            + '<span class="tour-btn-label">自动漫游</span></button>'
+            '<button type="button" class="hero-pill tour-pill" data-tour="reset" '
+            'aria-label="回到入口">' + _HERO_ICON["home"] + '<span>回到入口</span></button>'
             '</div>'
             '<div class="tour-controls" id="tourControls">'
             '<div class="tour-pad">'
-            '<button type="button" class="tour-btn" data-move="back" aria-label="后退">▼ 后退</button>'
-            '<button type="button" class="tour-btn" data-move="forward" aria-label="前进">▲ 前进</button>'
+            '<button type="button" class="hero-cbtn tour-btn" data-move="back" '
+            'title="后退 (S / ↓)" aria-label="后退">' + _HERO_ICON["down"] + '</button>'
+            '<button type="button" class="hero-cbtn tour-btn" data-move="forward" '
+            'title="前进 (W / ↑)" aria-label="前进">' + _HERO_ICON["up"] + '</button>'
             '</div>'
             '<div class="tour-pad">'
-            '<button type="button" class="tour-btn" data-turn="left" aria-label="左转">◀ 左转</button>'
-            '<button type="button" class="tour-btn" data-turn="right" aria-label="右转">右转 ▶</button>'
+            '<button type="button" class="hero-cbtn tour-btn" data-turn="left" '
+            'title="左转 (A / ←)" aria-label="左转">' + _HERO_ICON["turnLeft"] + '</button>'
+            '<button type="button" class="hero-cbtn tour-btn" data-turn="right" '
+            'title="右转 (D / →)" aria-label="右转">' + _HERO_ICON["turnRight"] + '</button>'
             '</div>'
             '</div>'
             '</div>')
@@ -1168,11 +1195,13 @@ def tour_page(db, slug, user=None, base="", root=""):
     if len(rows) > len(shown):
         extra += ui.hint(f"共 {len(rows)} 家企业开通 3D 展位；3D 展馆先排前 {len(shown)} 家，"
                          f"其余在下方列表里。")
-    body = (ui.page_header(f'{title} · 3D 展馆漫游', _nav(user))
+    body = ('<div class="tour-head">' + ui.page_header(f'{title} · 3D 展馆漫游', _nav(user)) + '</div>'
             + hero
+            + '<div class="tour-body">'
             + ui.section(f"漫游展位企业（{len(rows)} 家）",
                          extra + ui.grid(_company_cards(db, rows), 3))
             + back
+            + '</div>'
             + '<script type="application/json" id="tourData">'
             + json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c") + "</script>"
             + '<script type="module" src="/portal/tour.js"></script>')
@@ -1202,7 +1231,7 @@ def handle(h, db, user, post, root=""):
     if path == "/portal":
         body, page_seo = entrance_page(db, user, base)
         metrics.record_view(h, db, "portal")
-        return h.reply(200, body, body_class="portal", seo=page_seo)
+        return h.reply(200, body, body_class="portal portal-entry", seo=page_seo)
     if path == "/portal/wall":
         body, page_seo = wall_page(db, _query(h.path), user, base, root)
         metrics.record_view(h, db, "wall")
@@ -1211,7 +1240,7 @@ def handle(h, db, user, post, root=""):
     if match:
         body, page_seo = tour_page(db, match[1], user, base, root)
         metrics.record_view(h, db, "tour", match[1])
-        return h.reply(200, body, body_class="portal", seo=page_seo)
+        return h.reply(200, body, body_class="portal tour-entry", seo=page_seo)
     match = re.fullmatch(r"/portal/share/(portal|wall)\.png", path)
     if match:
         return _share_response(h, share_image(db, match[1]))

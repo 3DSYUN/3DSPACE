@@ -949,7 +949,7 @@ class Handler(BaseHTTPRequestHandler):
             return portal.static(self, self.path)
         if not post and self.path == "/app.css":
             css = stylesheet()
-            return scene.send(self, css, "text/css; charset=utf-8", cache="private, max-age=604800",
+            return scene.send(self, css, "text/css; charset=utf-8", cache="private, no-cache",
                               etag='"' + hashlib.sha256(css).hexdigest()[:32] + '"')
         jar = http.cookies.SimpleCookie()
         jar.load(self.headers.get("Cookie", ""))

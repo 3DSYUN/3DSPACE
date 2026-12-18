@@ -737,6 +737,11 @@ class PortalTest(PortalSeedMixin, PilotServer):
         self.assertIn('id="portalData"', body)
         self.assertIn('id="heroNote"', body)          # 无 WebGL 时的降级提示
         self.assertIn("分类导航", body)                # 列表同时是降级入口
+        # 入口全屏化：3D 园区占满宽度与约 90% 首屏高度，分类导航收成纤细胶囊条
+        self.assertIn('<body class="portal portal-entry">', body)
+        self.assertIn('class="portal-dock"', body)
+        self.assertIn('class="cat-strip"', body)
+        self.assertIn('class="cat-tour"', body)      # 已开通 3D 展位的分类直达漫游
         # 3D 园区 hero 的全部 DOM 钩子（portal.mjs 依赖，缺一会静默失效）
         for hook in ('id="hero"', 'id="portal3d"', 'id="heroOverview"', 'id="heroLabels"',
                      'id="heroCard"', 'id="heroCardTitle"', 'id="heroInfo"', 'id="heroInfoClose"',
@@ -773,6 +778,13 @@ class PortalTest(PortalSeedMixin, PilotServer):
         self.assertIn('id="tourData"', tour)
         self.assertIn('<script type="module" src="/portal/tour.js">', tour)
         self.assertIn('id="tourNote"', tour)                  # 无 WebGL 时的降级提示
+        # 全屏漫游舞台 + 参考风格 SVG 玻璃按钮（不再用文字三角字符）
+        self.assertIn('<body class="portal tour-entry">', tour)
+        self.assertIn('id="tourAuto"', tour)
+        self.assertIn('class="tour-btn-label"', tour)
+        self.assertIn('data-move="forward"', tour)
+        self.assertIn('data-turn="left"', tour)
+        self.assertNotIn("▲ 前进", tour)
         self.assertIn("漫游展位企业（1 家）", tour)
         self.assertIn('"name": "Acme"', tour)
         self.assertIn('"/portal/logo/1.png"', tour)

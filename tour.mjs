@@ -10,11 +10,11 @@ import * as THREE from "/portal/assets/ktx2/build/three.module.js";
 const STYLE = {
   sky: 0xe6ecfa,
   fog: { near: 26, far: 118 },
-  ground: { color: "#f1f5ff", line: "#cfdcfb", tile: 1.4, width: 13.6 },
+  ground: { color: "#f4f7ff", line: "#cfdcfb", tile: 1.4, width: 13.6 },
   aisle: { width: 3.6, lighten: 0.86 },
   booth: { front: 2.85, depth: 2.9, length: 3.8, gap: 1.15, signW: 3.5, signH: 1.16, signY: 3.02,
            sideH: 1.0 },
-  camera: { fov: 68, near: 0.08, far: 170, eye: 1.62, startZ: 7.9, maxZ: 8.1, pitch: -0.02 },
+  camera: { fov: 68, fovSmall: 88, near: 0.08, far: 170, eye: 1.62, startZ: 7.9, maxZ: 8.1, pitch: -0.02 },
   arch: { z: 2.7, height: 3.68, beamH: 1.2, beamW: 5.6, postX: 2.68, postH: 3.1 },
   bounds: { x: 1.82, padAtEnd: 2.2 },
   motion: { speed: 3.6, turn: 1.8, autoSpeed: 2.4, dragX: 0.0034, dragY: 0.0026, pitchMin: -0.5, pitchMax: 0.58 },
@@ -104,11 +104,12 @@ function drawContain(ctx, img, x, y, w, h, pad) {
 
 function start() {
   const small = matchMedia("(max-width: 760px)").matches;
-  const theme = /^#[0-9a-fA-F]{3,6}$/.test(data.category.theme || "")
-    ? new THREE.Color(data.category.theme) : new THREE.Color(0x155679);
-  const accent = "#" + theme.getHexString();
+  // 参考水展厅 3D 的浅蓝紫配色：白玻璃结构 + 蓝紫渐变，分类主题色只作小面积点缀
+  const PALETTE = ["#4d7dff", "#7b67ff", "#4d9bff", "#8a6bff", "#5a8bff"];
+  const base = new THREE.Color(0x6f8fff);
   const white = new THREE.Color(0xffffff);
-  const pale = (t) => "#" + theme.clone().lerp(white, t).getHexString();
+  const pale = (t) => "#" + base.clone().lerp(white, t).getHexString();
+  const accent = "#4d7dff";
   const B = STYLE.booth;
   const spacing = B.length + B.gap;
   const rows = Math.ceil(booths.length / 2);
@@ -127,7 +128,8 @@ function start() {
   scene.background = new THREE.Color(STYLE.sky);
   scene.fog = new THREE.Fog(STYLE.sky, STYLE.fog.near, STYLE.fog.far);
 
-  const camera = new THREE.PerspectiveCamera(STYLE.camera.fov, 1, STYLE.camera.near, STYLE.camera.far);
+  const camera = new THREE.PerspectiveCamera(small ? STYLE.camera.fovSmall : STYLE.camera.fov,
+                                             1, STYLE.camera.near, STYLE.camera.far);
   camera.rotation.order = "YXZ";
 
   // 明亮的浅蓝紫白天博览会灯光（与门户 3D 园区同一套配色）
@@ -208,7 +210,6 @@ function start() {
         ctx.fillRect(0, 0, 1024, 228);
         const ag = ctx.createLinearGradient(0, 0, 1024, 0);
         ag.addColorStop(0, "#4d7dff");
-        ag.addColorStop(0.55, accent);
         ag.addColorStop(1, "#7b67ff");
         ctx.fillStyle = ag;
         ctx.fillRect(0, 0, 1024, 16);
@@ -260,13 +261,16 @@ function start() {
       ctx.clearRect(0, 0, DESIGN_W, DESIGN_H);
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
-      ctx.fillStyle = ink;
-      ctx.fillRect(0, 0, DESIGN_W, 20);
       const sg = ctx.createLinearGradient(0, 20, 0, DESIGN_H);
       sg.addColorStop(0, "rgba(240,245,255,0)");
       sg.addColorStop(1, "rgba(222,232,252,.55)");
       ctx.fillStyle = sg;
       ctx.fillRect(0, 20, DESIGN_W, DESIGN_H - 20);
+      const top = ctx.createLinearGradient(0, 0, DESIGN_W, 0);
+      top.addColorStop(0, "#4d7dff");
+      top.addColorStop(1, "#7b67ff");
+      ctx.fillStyle = top;
+      ctx.fillRect(0, 0, DESIGN_W, 20);
       ctx.fillStyle = "#d7e2fb";
       ctx.fillRect(0, DESIGN_H - 2, DESIGN_W, 2);
 
@@ -333,7 +337,7 @@ function start() {
     const side = index % 2 === 0 ? -1 : 1;
     const row = Math.floor(index / 2);
     const z = -row * spacing;
-    const tint = theme.clone().offsetHSL(((index % 3) - 1) * 0.01, 0, 0);
+    const tint = new THREE.Color(PALETTE[index % PALETTE.length]);
     const c = (t) => "#" + tint.clone().lerp(white, t).getHexString();
     const group = new THREE.Group();
     group.position.z = z;
@@ -346,18 +350,18 @@ function start() {
     };
 
     // 地台、背墙、半高侧板、门柱、招牌横梁、展台
-    add(geo.platform, c(0.82), side * (B.front + B.depth / 2), 0.07, 0);
-    add(geo.back, c(0.52), side * (B.front + B.depth - 0.07), 1.54, 0);
-    add(geo.panel, c(0.30), side * (B.front + B.depth - 0.16), 1.85, 0);
+    add(geo.platform, c(0.88), side * (B.front + B.depth / 2), 0.07, 0);
+    add(geo.back, c(0.78), side * (B.front + B.depth - 0.07), 1.54, 0);
+    add(geo.panel, c(0.42), side * (B.front + B.depth - 0.16), 1.85, 0);
     for (const end of [-1, 1]) {
-      add(geo.side, c(0.70), side * (B.front + B.depth / 2), 0.14 + B.sideH / 2,
+      add(geo.side, c(0.82), side * (B.front + B.depth / 2), 0.14 + B.sideH / 2,
           end * (B.length / 2 - 0.06));
     }
     for (const end of [-1, 1]) {
-      add(geo.post, c(0.22), side * (B.front + 0.06), 1.76, end * (B.length / 2 - 0.09));
+      add(geo.post, c(0.62), side * (B.front + 0.06), 1.76, end * (B.length / 2 - 0.09));
     }
-    add(geo.header, c(0.24), side * (B.front + 0.08), B.signY + 0.02, 0);
-    add(geo.counter, c(0.80), side * 3.62, 0.615, 0);
+    add(geo.header, c(0.55), side * (B.front + 0.08), B.signY + 0.02, 0);
+    add(geo.counter, c(0.86), side * 3.62, 0.615, 0);
 
     const sign = new THREE.Mesh(geo.sign, new THREE.MeshBasicMaterial({
       map: signTexture(info, tint), toneMapped: false,
@@ -374,7 +378,7 @@ function start() {
 
   // ------------------------------------------------------------ 尽头主题墙 -
   const endFrame = new THREE.Mesh(
-    new THREE.BoxGeometry(10.8, 3.7, 0.24), material(pale(0.2), 0.74, 0.04));
+    new THREE.BoxGeometry(10.8, 3.7, 0.24), material(pale(0.5), 0.74, 0.04));
   endFrame.position.set(0, 2.0, endZ - 0.13);
   scene.add(endFrame);
   const endBoard = new THREE.Mesh(
@@ -449,13 +453,20 @@ function start() {
     return hit ? hit.object.userData.booth : null;
   }
 
+  function setAuto(on) {
+    if (autoBtn) {
+      autoBtn.classList.toggle("on", on);
+      autoBtn.setAttribute("aria-pressed", on ? "true" : "false");
+      autoBtn.setAttribute("aria-label", on ? "暂停漫游" : "自动漫游");
+      const label = autoBtn.querySelector(".tour-btn-label");
+      if (label) label.textContent = on ? "暂停漫游" : "自动漫游";
+    }
+  }
+
   function stopAuto() {
     if (!state.auto) return;
     state.auto = false;
-    if (autoBtn) {
-      autoBtn.classList.remove("on");
-      autoBtn.textContent = "自动漫游";
-    }
+    setAuto(false);
   }
 
   function reset() {
@@ -600,8 +611,7 @@ function start() {
       }
       state.auto = true;
       state.autoTime = 0;
-      autoBtn.classList.add("on");
-      autoBtn.textContent = "暂停漫游";
+      setAuto(true);
     });
   }
   const resetBtn = document.querySelector('[data-tour="reset"]');
