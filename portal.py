@@ -447,6 +447,7 @@ def set_hall_portal(db, hall, published):
 DEMO_INDUSTRIES = (("智能装备", (("数控机床", "cnc"), ("工业机器人", "robot"), ("视觉检测", "vision"))),
                    ("绿色建材", (("装配式构件", "prefab"), ("节能门窗", "window"))))
 DEMO_SCENARIOS = ("汽车产线", "3C 电子", "仓储物流", "新能源", "公共建筑")
+DEMO_SOLUTIONS = ("整线交付", "备件服务", "改造升级", "视觉方案", "工程交付")
 
 
 def load_demo(db):
@@ -460,6 +461,9 @@ def load_demo(db):
     for sort, name in enumerate(DEMO_SCENARIOS):
         if not db.execute("select 1 from scenarios where name=?", (name,)).fetchone():
             save_scenario(db, name, sort)
+    for sort, name in enumerate(DEMO_SOLUTIONS):
+        if not db.execute("select 1 from solutions where name=?", (name,)).fetchone():
+            save_solution(db, name, sort)
     return True
 
 
@@ -520,7 +524,7 @@ def _query(path):
         return {}
 
 
-def _search_form(db, action, state):
+def _search_form(db, action, state, lock_solution=None):
     def pick(name, label, options, current):
         body = "".join(f'<option value="{value}"{" selected" if str(value) == str(current) else ""}>'
                        f'{escape(label)}</option>' for value, label in options)
@@ -530,11 +534,16 @@ def _search_form(db, action, state):
     scenarios_options = [("", "全部场景")] + [(r["id"], r["name"]) for r in scenarios(db, True)]
     solutions_options = [("", "全部解决方案")] + [(r["id"], r["name"]) for r in solutions(db, True)]
     regions_options = [("", "全部地区")] + [(r["id"], r["label"]) for r in region_tree(db)]
+    if lock_solution is not None:
+        # 专题页固定在这个解决方案下：不再提供切换下拉，避免同页出现相互矛盾的结果。
+        solution_field = f'<input type="hidden" name="solution" value="{int(lock_solution)}">'
+    else:
+        solution_field = pick("solution", "解决方案", solutions_options, state.get("solution", ""))
     return ('<form method="get" action="' + escape(action) + '" class="toolbar">'
             '<label>名称或关键词<input name="q" value="' + escape(state.get("q", "")) + '"></label>'
             + pick("industry", "行业", industries_options, state.get("industry", ""))
             + pick("scenario", "场景", scenarios_options, state.get("scenario", ""))
-            + pick("solution", "解决方案", solutions_options, state.get("solution", ""))
+            + solution_field
             + pick("region", "地区", regions_options, state.get("region", ""))
             + ui.select("category", "分类",
                         "".join(f'<option value="{r["id"]}"'
@@ -578,16 +587,26 @@ def _company_view(db, row, prof, user=None, back="/portal", base="", root=""):
         bits.append("电话：" + prof["phone"])
     names = [r[0] for r in db.execute("""select s.name from company_scenarios cs join scenarios s on s.id=cs.scenario
                                          where cs.company=? order by s.sort,s.name""", (row["id"],))]
+    sols = db.execute("""select s.id,s.name from company_solutions cs join solutions s on s.id=cs.solution
+                         where cs.company=? order by s.sort,s.name""", (row["id"],)).fetchall()
     cat = None
     if prof and prof["category"]:
         cat = db.execute("select name,slug from categories where id=?", (prof["category"],)).fetchone()
     halls = published_halls(db, row["id"])
     summary = (f'<p>{escape(prof["summary"])}</p>' if prof and prof["summary"]
                else ui.hint("这家企业还没有填写简介。"))
+    tags = ""
+    if names:
+        tags += ('<p class="pills"><span class="muted">应用场景：</span>'
+                 + "".join(ui.pill(n) for n in names) + "</p>")
+    if sols:
+        tags += ('<p class="pills"><span class="muted">解决方案：</span>'
+                 + "".join(f'<a class="pill" href="/portal/solution/{s["id"]}">{escape(s["name"])}</a>'
+                           for s in sols) + "</p>")
     body = (ui.page_header(row["name"], _nav(user))
             + ui.section("关于我们", summary
                          + (f'<p class="muted">{" · ".join(escape(b) for b in bits)}</p>' if bits else "")
-                         + ('<p class="pills">' + "".join(ui.pill(n) for n in names) + "</p>" if names else "")
+                         + tags
                          + (ui.actions(ui.btn(f'所在分类：{cat["name"]}', f'/portal/c/{cat["slug"]}',
                                               ghost=True)) if cat else ""),
                          cls="lead")
@@ -665,7 +684,12 @@ def wall_page(db, query, user=None, base="", root=""):
                   scenario=state["scenario"], solution=state["solution"], region=state["region"],
                   limit=200)
     filtered = any(state.values())
+    sols = solutions(db, True)
+    quick = ('<p class="pills"><span class="muted">解决方案专题：</span>'
+             + "".join(f'<a class="pill" href="/portal/solution/{s["id"]}">{escape(s["name"])}</a>'
+                       for s in sols) + "</p>") if sols else ""
     body = (ui.page_header("企业 Logo 墙", _nav(user))
+            + quick
             + ui.section("筛选", _search_form(db, "/portal/wall", state), cls="lead")
             + ui.section(f"共 {len(rows)} 家企业",
                          ('<div class="wall">' + _wall_items(db, rows) + "</div>") if rows
@@ -708,11 +732,16 @@ def entrance_page(db, user=None, base=""):
     hero = ('<div class="hero"><div id="portal3d"></div>'
             '<p class="hero-note" id="heroNote" hidden>无法启用 3D，请从下方分类进入。</p>'
             '<p class="hero-hint" id="heroHint">一行一个行业 · 拖动平移 · 滚轮/双指缩放 · 点击展馆进入</p></div>')
+    sols = solutions(db, True)
     if rows:
         links = [ui.card(f'<b>{escape(r["name"])}</b><p class="muted">{escape(r["industry_name"])}</p>'
                          + ui.actions(ui.btn("进入展览馆", f'/portal/c/{r["slug"]}'))) for r in rows]
         body = hero + _nav(user) + ui.actions(ui.btn("企业 Logo 墙", "/portal/wall")) \
             + ui.section("分类导航", ui.grid(links, 3))
+        if sols:
+            body += ui.section("按解决方案浏览",
+                               ui.actions(*[ui.btn(s["name"], f'/portal/solution/{s["id"]}', ghost=True)
+                                            for s in sols]))
     else:
         body = hero + _nav(user) + ui.section("还没有分类", ui.hint("请平台管理员在后台配置行业与分类。"))
     body += '<script type="application/json" id="portalData">' + \
@@ -722,6 +751,9 @@ def entrance_page(db, user=None, base=""):
     blocks = [seo.website(BRAND["product_name"], url, "按行业与分类浏览企业展厅与 3D 展览馆。")]
     if rows:
         blocks.append(seo.item_list([(r["name"], absolute(f'/portal/c/{r["slug"]}', base)) for r in rows]))
+    if sols:
+        blocks.append(seo.item_list([(s["name"], absolute(f'/portal/solution/{s["id"]}', base))
+                                     for s in sols]))
     page_seo = {"title": f'{BRAND["product_name"]} · 行业门户',
                 "description": "按行业与分类浏览企业展厅：3D 展览馆入口、企业主页与线上展厅。",
                 "canonical": url, "jsonld": blocks}
@@ -760,6 +792,39 @@ def category_page(db, slug, query, user=None, base="", root=""):
     return body, page_seo
 
 
+def solution_page(db, ident, query, user=None, base="", root=""):
+    """解决方案专题页：固定在一个解决方案下，可再用行业/分类/场景/地区/关键词收窄。"""
+    row = db.execute("select id,name,sort,enabled from solutions where id=?", (int(ident),)).fetchone()
+    if not row or not row["enabled"]:
+        raise PortalError(404, "解决方案不存在。")
+    state = {"q": query.get("q", ""), "industry": query.get("industry", ""),
+             "category": query.get("category", ""), "scenario": query.get("scenario", ""),
+             "solution": str(row["id"]), "region": query.get("region", "")}
+    rows = search(db, q=state["q"], industry=state["industry"], category=state["category"],
+                  scenario=state["scenario"], solution=state["solution"], region=state["region"])
+    shown = bool(state["q"] or state["industry"] or state["category"] or state["scenario"]
+                 or state["region"])
+    title = f'解决方案：{row["name"]}'
+    body = (ui.page_header(title, _nav(user))
+            + ui.section("筛选企业", _search_form(db, f'/portal/solution/{row["id"]}', state,
+                                                  lock_solution=row["id"]), cls="lead")
+            + ui.section(f"共 {len(rows)} 家企业",
+                         ui.grid(_company_cards(db, rows), 3) if rows
+                         else ui.hint("这个解决方案下暂时没有公开的企业。"))
+            + ui.actions(ui.btn("看本解决方案的 Logo 墙", f'/portal/wall?solution={row["id"]}'),
+                         ui.btn("返回门户", "/portal", ghost=True)))
+    url = absolute(f'/portal/solution/{row["id"]}', base)
+    blocks = seo.collection(title, url,
+                            [(r["name"], company_canonical(db, r["id"], base, root)) for r in rows],
+                            f'{row["name"]} 解决方案下的企业列表与线上展厅入口。')
+    page_seo = {"title": f'{row["name"]} · 解决方案 · 企业展厅',
+                "description": f'{row["name"]} 解决方案下的企业列表与线上展厅入口。',
+                "canonical": url,
+                "robots": "noindex,follow" if shown else "",
+                "jsonld": blocks}
+    return body, page_seo
+
+
 def handle(h, db, user, post, root=""):
     if post:
         raise PortalError(404, "页面不存在。")
@@ -781,6 +846,11 @@ def handle(h, db, user, post, root=""):
     if match:
         body, page_seo = category_page(db, match[1], _query(h.path), user, base, root)
         metrics.record_view(h, db, "category", match[1])
+        return h.reply(200, body, body_class="portal", seo=page_seo)
+    match = re.fullmatch(r"/portal/solution/([1-9]\d{0,14})", path)
+    if match:
+        body, page_seo = solution_page(db, int(match[1]), _query(h.path), user, base, root)
+        metrics.record_view(h, db, "solution", match[1])
         return h.reply(200, body, body_class="portal", seo=page_seo)
     match = re.fullmatch(r"/portal/company/([1-9]\d{0,14})", path)
     if match:
@@ -818,6 +888,12 @@ def sitemap(db, origin="", root=""):
     entries = [(f"{base}/portal", "1.0", "daily")]
     for row in categories(db, only_enabled=True):
         entries.append((f"{base}/portal/c/{row['slug']}", "0.8", "weekly"))
+    for row in db.execute("""select distinct s.id from solutions s
+                             join company_solutions cs on cs.solution=s.id
+                             join company_profiles p on p.company=cs.company
+                             join companies c on c.id=p.company
+                             where s.enabled=1 and p.portal=1 and c.enabled=1 order by s.id"""):
+        entries.append((f"{base}/portal/solution/{row['id']}", "0.7", "weekly"))
     for row in db.execute("""select c.id from companies c join company_profiles p on p.company=c.id
                              where p.portal=1 and c.enabled=1 order by c.id"""):
         entries.append((company_canonical(db, row["id"], base, root), "0.7", "weekly"))

@@ -521,12 +521,12 @@ def stats_section(db):
         if kind == "category":
             row = db.execute("select name from categories where slug=?", (target,)).fetchone()
             return row[0] if row else target
-        table = "companies" if kind == "company" else "halls"
+        table = {"company": "companies", "solution": "solutions"}.get(kind, "halls")
         row = db.execute(f"select name from {table} where id=?", (target,)).fetchone()
         return row[0] if row else target
 
     blocks = []
-    for kind in ("category", "company", "hall"):
+    for kind in ("category", "solution", "company", "hall"):
         rows = metrics.top(db, kind, 30, 10)
         if rows:
             blocks.append(ui.details(f'{metrics.LABELS[kind]} · 前 10', "".join(

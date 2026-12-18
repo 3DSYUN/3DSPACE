@@ -96,6 +96,8 @@ button.ghost{background:#fff;color:var(--brand)}
 .stack>*+*{margin-top:10px}
 .pill{display:inline-block;padding:2px 10px;border-radius:999px;background:#eaf1f6;color:var(--brand);font-size:13px;font-weight:600}
 .pill b{font-weight:700}
+a.pill{text-decoration:none;border:1px solid #cfe0ec}
+a.pill:hover{border-color:var(--brand)}
 
 /* 概览：优先展示重要信息与主要动作 */
 section.lead{border-color:#c9dbe8;box-shadow:0 2px 10px #1020301a}

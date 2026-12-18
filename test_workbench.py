@@ -12,7 +12,7 @@ import sys
 from unittest import mock
 from PIL import Image
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import workbench as w
 import maintenance
@@ -617,6 +617,8 @@ class PortalModelTest(unittest.TestCase):
             self.assertEqual(len(portal.categories(db)), first)
             self.assertEqual(len(portal.industries(db)), 2)
             self.assertEqual(len(portal.regions(db, level=1)), 34)
+            self.assertEqual(len(portal.solutions(db)), 5)          # 示例解决方案也幂等
+            self.assertEqual(len(portal.scenarios(db)), 5)
 
     def test_search_hides_disabled_and_unpublished_companies(self):
         with w.database() as db:
@@ -796,6 +798,47 @@ class PortalTest(PortalSeedMixin, PilotServer):
         _, mono = self.request("portal/logo/3.png", binary=True)
         self.assertTrue(mono.startswith(b"\x89PNG\r\n\x1a\n"), mono[:8])
         self.request("portal/logo/2.png", status=404)         # 未公开的企业不可枚举
+
+    def test_solution_topic_page_and_links(self):
+        self.seed_portal()
+        with w.database() as db:
+            portal.save_solution(db, "备件服务", 1)
+            db.execute("insert into companies(name,enabled) values('Beta',1)")
+            portal.save_profile(db, 3, 1, 1, None, "做备件的", "", "", True)
+            portal.set_solutions(db, 3, [2])
+        _, page = self.request("portal/solution/1", "")
+        self.assertIn("解决方案：整线交付", page)
+        self.assertIn("Acme", page)
+        self.assertNotIn("Beta", page)                      # 别家企业的解决方案不串进来
+        self.assertNotIn("Hidden", page)
+        self.assertIn('action="/portal/solution/1"', page)
+        self.assertIn('name="solution" value="1"', page)    # 固定在当前解决方案
+        self.assertNotIn("全部解决方案", page)
+        self.assertIn('"@type":"CollectionPage"', page)
+        self.assertIn("/portal/company/1", page)
+        self.assertIn("整线交付", page)
+        # 其余维度可在专题内继续收窄
+        self.assertIn("Acme", self.request("portal/solution/1?scenario=1", "")[1])
+        search = "portal/solution/1?q=" + quote("机器")
+        self.assertIn("Acme", self.request(search, "")[1])
+        empty = self.request("portal/solution/1?q=zzz", "")[1]
+        self.assertNotIn("Acme", empty)
+        self.assertIn("暂时没有公开的企业", empty)
+        self.assertIn("noindex,follow", self.request(search, "")[1])
+        self.assertNotIn("noindex", page)
+        # 另一解决方案只列自己的企业；不存在 / 停用 404
+        other = self.request("portal/solution/2", "")[1]
+        self.assertIn("Beta", other)
+        self.assertNotIn("Acme", other)
+        self.request("portal/solution/99", "", status=404)
+        with w.database() as db:
+            portal.save_solution(db, "停用方案", 2, enabled=False, ident=3)
+        self.request("portal/solution/3", "", status=404)
+        # 入口、Logo 墙、企业页都能走到专题页
+        self.assertIn("/portal/solution/1", self.request("portal", "")[1])
+        self.assertIn("按解决方案浏览", self.request("portal", "")[1])
+        self.assertIn("/portal/solution/1", self.request("portal/wall", "")[1])
+        self.assertIn('href="/portal/solution/1"', self.request("portal/company/1", "")[1])
 
     def test_portal_admin_page_is_platform_only(self):
         self.request("portal-admin", "", status=403)
@@ -1107,10 +1150,14 @@ class SeoTest(PortalSeedMixin, PilotServer):
 
     def test_sitemap_lists_every_public_page(self):
         self.seed_portal()
+        with w.database() as db:
+            portal.save_solution(db, "备件服务", 1)          # 没有公开企业的解决方案不进 sitemap
         _, xml = self.request("sitemap.xml", "")
         self.assertIn("<urlset", xml)
         self.assertIn("/portal</loc>", xml)
         self.assertIn("/portal/c/robot</loc>", xml)
+        self.assertIn("/portal/solution/1</loc>", xml)
+        self.assertNotIn("/portal/solution/2</loc>", xml)
         self.assertIn("/portal/company/1</loc>", xml)
         self.assertIn("/portal/hall/9</loc>", xml)
         self.assertNotIn("/portal/hall/10</loc>", xml)      # 未发布到门户
@@ -1145,7 +1192,8 @@ class MetricsModelTest(unittest.TestCase):
             metrics.record(db, "company", 7)
             metrics.record(db, "hall", 9)
             self.assertEqual(metrics.totals(db, 30),
-                             {"portal": 3, "category": 0, "company": 1, "hall": 1, "wall": 0})
+                             {"portal": 3, "category": 0, "solution": 0, "company": 1,
+                              "hall": 1, "wall": 0})
             self.assertEqual(metrics.top(db, "hall")[0]["target"], "9")
             with self.assertRaises(ValueError):
                 metrics.record(db, "bogus")
@@ -1213,7 +1261,9 @@ class MetricsTest(PortalSeedMixin, PilotServer):
         self.request("portal/company/1", "")
         self.request("portal/hall/9", "")
         self.request("portal/wall", "")
-        expected = {"portal": 2, "category": 1, "company": 1, "hall": 1, "wall": 1}
+        self.request("portal/solution/1", "")
+        expected = {"portal": 2, "category": 1, "solution": 1, "company": 1,
+                    "hall": 1, "wall": 1}
         totals, data = self.wait_views(expected)
         self.assertEqual(totals, expected)
         self.assertEqual((data["company"], data["halls"][9]), (1, 1))
@@ -1237,12 +1287,15 @@ class MetricsTest(PortalSeedMixin, PilotServer):
             for _ in range(4):
                 metrics.record(db, "portal")
             metrics.record(db, "category", "robot")
+            metrics.record(db, "solution", 1)
             metrics.record(db, "hall", 9)
         root = self.login("platform")
         _, page = self.request("portal-admin", root)
         self.assertIn("访问统计（门户）", page)
         self.assertIn("4", page)                             # 门户首页次数
         self.assertIn("工业机器人", page)                     # 分类按名称显示
+        self.assertIn("解决方案页", page)                     # 新增统计类别
+        self.assertIn("整线交付", page)
         self.assertIn("Acme Hall", page)
 
 
