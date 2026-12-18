@@ -614,6 +614,23 @@ def stats_section(db):
                       + ui.hint("只统计公开门户页面，爬虫已过滤；数据保留 400 天，不记录 IP 与浏览器信息。"))
 
 
+def login_page(db):
+    """登录页：居中毛玻璃弹窗，顶部用门户品牌 Logo（未上传则用文字品牌）。"""
+    logo_url = portal.brand_url(db, "logo") or portal.brand_url(db, "logo-dark")
+    if logo_url:
+        brand = (f'<img class="login-logo" src="{escape(logo_url)}" '
+                 f'alt="{escape(BRAND["product_name"])}">')
+    else:
+        brand = (f'<div class="login-wordmark"><i></i>'
+                 f'<span>{escape(BRAND["product_name"])}</span></div>')
+    return ('<div class="login-card">' + brand
+            + '<h1>登录展厅</h1>'
+            + ui.hint(f'{BRAND["workbench_name"]}：请使用企业账号登录。')
+            + form("login", input_box("login", "账号", limit=48)
+                   + input_box("password", "密码", "password", 128), "登录")
+            + '</div>')
+
+
 def home(db, user):
     if not user:
         return section("登录展厅", form("login", input_box("login", "账号", limit=48)
@@ -1130,10 +1147,14 @@ class Handler(BaseHTTPRequestHandler):
                 if route not in ("/", "/workbench"):
                     raise Notice(404, "页面不存在。")
                 if route == "/workbench":
+                    if not user:
+                        return self.reply(200, login_page(db), body_class="login-entry",
+                                          seo={"title": f'登录 · {BRAND["product_name"]}',
+                                               "robots": "noindex,nofollow"})
                     titles = {"platform": BRAND["platform_name"], "admin": BRAND["workbench_name"],
                               "member": BRAND["hall_name"]}
-                    title = titles[user["role"]] if user else BRAND["hall_name"]
-                    return self.reply(200, ui.page_header(title, form("logout", "", "退出") if user else "",
+                    title = titles[user["role"]]
+                    return self.reply(200, ui.page_header(title, form("logout", "", "退出"),
                                                          brand_logo()) + home(db, user),
                                       seo={"title": f"{title} · {BRAND['product_name']}",
                                            "robots": "noindex,nofollow"})

@@ -52,5 +52,18 @@
     var btn = ev.target.closest && ev.target.closest("[data-theme-toggle]");
     if (btn) { ev.preventDefault(); cycle(); }
   });
-  window.PortalTheme = { get: stored, set: set, cycle: cycle, resolved: resolve };
+  // 品牌 Logo 自带一次性描边动画：每 20 秒重播一次（尊重“减少动态效果”）。
+  function replayBrand() {
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    document.querySelectorAll(".hero-brand img").forEach(function (img) {
+      var base = (img.getAttribute("src") || "").split("?")[0];
+      if (base) img.setAttribute("src", base + "?t=" + Date.now());
+    });
+  }
+  setInterval(replayBrand, 20000);
+  document.addEventListener("DOMContentLoaded", function () {
+    // 首次载入已播放；这里只保证按钮标签在 DOM 就绪后也同步。
+    apply(stored());
+  });
+  window.PortalTheme = { get: stored, set: set, cycle: cycle, resolved: resolve, replayBrand: replayBrand };
 })();

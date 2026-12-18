@@ -353,7 +353,7 @@ body.portal .dock-link:hover,body.portal .cat-tour:hover{color:#fff}
   display:block;width:7px;height:28px;border-radius:3px;flex:none;
   background:linear-gradient(160deg,#6f8bff,#a46bff);transform:skewX(-14deg);
 }
-.hero-brand.logo img{display:block;height:34px;width:auto;max-width:min(46vw,320px);object-fit:contain}
+.hero-brand.logo img{display:block;height:64px;width:auto;max-width:min(62vw,560px);object-fit:contain}
 .portal-brand-preview{display:block;height:44px;width:auto;max-width:100%;margin:0}
 .hero-pills{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;pointer-events:auto}
 .hero-pill{
@@ -574,7 +574,7 @@ body.tour-entry main{max-width:none;margin:0;padding:0}
   .hero-top{left:14px;right:14px;top:13px}
   .hero-brand{font-size:18px;gap:8px;letter-spacing:1px}
   .hero-brand i{height:21px;width:6px}
-  .hero-brand.logo img{height:26px}
+  .hero-brand.logo img{height:44px}
   .hero-pill{padding:8px 12px;font-size:13px;min-height:36px;gap:6px}
   .hero-pill svg{width:15px;height:15px}
   .hero-hint{display:none}
@@ -759,6 +759,52 @@ html[data-theme="dark"] body.portal .theme-toggle .t-moon{display:block}
 .portal-brand-dark{display:none}
 html[data-theme="dark"] .portal-brand-light{display:none}
 html[data-theme="dark"] .portal-brand-dark{display:block}
+
+/* ======================================================================
+   工作台登录页：居中毛玻璃弹窗（背景柔焦），顶部用门户品牌 Logo
+   ====================================================================== */
+body.login-entry{
+  background:
+    radial-gradient(900px 520px at 10% 6%,#dbe6ff 0,transparent 62%),
+    radial-gradient(820px 520px at 90% 0,#e8dcff 0,transparent 60%),
+    radial-gradient(760px 560px at 50% 112%,#d9f3ee 0,transparent 62%),
+    #eef2f8;
+  background-repeat:no-repeat;background-attachment:fixed;
+}
+body.login-entry main{
+  max-width:none;margin:0;padding:24px;min-height:100vh;
+  display:grid;place-items:center;
+}
+body.login-entry footer{display:none}
+body.login-entry .login-card{
+  width:min(430px,100%);
+  background:rgba(255,255,255,.72);
+  border:1px solid rgba(255,255,255,.78);
+  border-radius:24px;
+  padding:32px 30px 28px;
+  box-shadow:0 34px 90px -36px rgba(12,12,24,.55),0 2px 0 rgba(255,255,255,.6) inset;
+  backdrop-filter:blur(22px) saturate(1.25);
+  -webkit-backdrop-filter:blur(22px) saturate(1.25);
+}
+body.login-entry .login-logo{display:block;height:58px;width:auto;max-width:100%;margin:0 auto}
+body.login-entry .login-wordmark{
+  display:flex;align-items:center;justify-content:center;gap:10px;
+  font-size:23px;font-weight:700;letter-spacing:1px;color:#0c0c10;
+}
+body.login-entry .login-wordmark i{
+  display:block;width:7px;height:26px;border-radius:3px;flex:none;
+  background:linear-gradient(160deg,#6d5cff,#00b3a4);transform:skewX(-14deg);
+}
+body.login-entry .login-card h1{font-size:22px;justify-content:center;margin:20px 0 4px;color:#0c0c10}
+body.login-entry .login-card .muted{text-align:center;margin:6px 0 16px;color:#6a6a75}
+body.login-entry .login-card form{margin:0}
+body.login-entry .login-card label{color:#3a3a44}
+body.login-entry .login-card input{margin-top:6px}
+body.login-entry .login-card form button{width:100%;margin-top:18px;border-radius:12px}
+@media(max-width:560px){
+  body.login-entry .login-card{padding:26px 20px 22px;border-radius:20px}
+  body.login-entry .login-logo{height:46px}
+}
 """
 
 
