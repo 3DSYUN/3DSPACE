@@ -102,6 +102,9 @@ create table if not exists hall_portal(
 create table if not exists portal_sections(
  key text primary key, title text not null,
  sort integer not null default 0, enabled integer not null default 1);
+create table if not exists portal_brand(
+ slot text primary key, mime text not null, data blob not null,
+ updated text not null default current_timestamp);
 """
 
 # 一级行政区（省 / 自治区 / 直辖市 / 特别行政区）。市、区由后台按需补充。
@@ -236,6 +239,62 @@ def save_section(db, key, title, sort, enabled):
     if cur.rowcount == 0:
         db.execute("insert into portal_sections(key,title,sort,enabled) values(?,?,?,?)",
                    (key, title, int(sort), int(bool(enabled))))
+
+
+def portal_logo(db):
+    """门户首页左上角上传的 Logo -> (mime, bytes)，没有则 None（回退为品牌文字）。"""
+    row = db.execute("select mime,data from portal_brand where slot='logo'").fetchone()
+    return (row["mime"], row["data"]) if row and row["data"] else None
+
+
+def save_portal_logo(db, data, mime="image/png"):
+    db.execute("""insert into portal_brand(slot,mime,data,updated)
+                  values('logo',?,?,current_timestamp)
+                  on conflict(slot) do update set mime=excluded.mime, data=excluded.data,
+                  updated=current_timestamp""", (mime, data))
+
+
+def clear_portal_logo(db):
+    db.execute("delete from portal_brand where slot='logo'")
+
+
+def _multipart_file(body, boundary):
+    """从 multipart 表单里取第一个 file part（Logo 上传只需一个文件）。"""
+    delim = b"--" + boundary
+    for part in body.split(delim):
+        if not part or part in (b"--", b"--\r\n"):
+            continue
+        head, sep, content = part.partition(b"\r\n\r\n")
+        if not sep:
+            continue
+        if b'name="logo"' not in head.lower():
+            continue
+        if content.endswith(b"\r\n"):
+            content = content[:-2]
+        return content
+    return None
+
+
+def upload_brand(h, db, user):
+    """平台管理员上传门户首页左上角 Logo：PNG/JPEG/WebP，≤ 2 MiB。"""
+    if not user or user["role"] != "platform":
+        raise PortalError(403, "仅平台管理员可配置门户品牌。")
+    ctype = h.headers.get("Content-Type", "")
+    size = h.headers.get("Content-Length", "")
+    if "multipart/form-data" not in ctype.lower():
+        raise PortalError(400, "请通过门户品牌表单上传 Logo。")
+    if not re.fullmatch(r"\d{1,9}", size) or not 1 <= int(size) <= 2 * 1024 * 1024:
+        raise PortalError(413, "Logo 文件需在 2 MiB 以内。")
+    body = h.read_body(int(size))
+    if len(body) != int(size):
+        raise PortalError(400, "上传未完成。")
+    match = re.search(r'boundary="?([0-9A-Za-z\'()+_,\-./:=? ]+)"?', ctype)
+    if not match:
+        raise PortalError(400, "上传格式不正确。")
+    data = _multipart_file(body, match.group(1).encode())
+    if not data:
+        raise PortalError(400, "请选择要上传的 Logo 图片。")
+    save_portal_logo(db, scene.png_logo(data))
 
 
 def set_solutions(db, company, ids):
@@ -988,6 +1047,15 @@ _HERO_ICON = {
 }
 
 
+def _brand_html(db):
+    """门户首页左上角：上传了 Logo 就用图片，否则用品牌文字。"""
+    row = portal_logo(db)
+    if row:
+        return (f'<div class="hero-brand logo"><img src="/portal/brand/logo.png" '
+                f'alt="{escape(BRAND["product_name"])}"></div>')
+    return f'<div class="hero-brand"><i></i><span>{escape(BRAND["product_name"])}</span></div>'
+
+
 def entrance_page(db, user=None, base=""):
     """3D 展馆园区入口：等距感的白天博览会园区（每个分类一座玻璃展馆）+ 分类导航。
 
@@ -1041,7 +1109,7 @@ def entrance_page(db, user=None, base=""):
         pills += ('<button type="button" class="hero-pill" id="heroOverview">'
                   + _HERO_ICON["overview"]
                   + f'<span>{escape(sec["overview"]["title"])}</span></button>')
-    brand = f'<div class="hero-brand"><i></i><span>{escape(BRAND["product_name"])}</span></div>'
+    brand = _brand_html(db)
     overview_html = ""
     if overview_on:
         # 服务端直接渲染总览面板：登录时默认展开，匿名时 hidden；portal.mjs 只做开关与联动。
@@ -1368,6 +1436,13 @@ def handle(h, db, user, post, root=""):
     if tenant and (path == "/portal" or path.startswith(
             ("/portal/wall", "/portal/tour/", "/portal/c/", "/portal/solution/", "/portal/company/"))):
         return h.redirect("/")
+    if path == "/portal/brand/logo.png":
+        row = portal_logo(db)
+        if not row:
+            raise PortalError(404, "还没有上传门户 Logo。")
+        mime, data = row
+        return scene.send(h, data, mime, None, cache="public, max-age=3600",
+                          etag='"' + hashlib.sha256(data).hexdigest()[:32] + '"')
     if path == "/portal":
         body, page_seo = entrance_page(db, user, base)
         metrics.record_view(h, db, "portal")
@@ -1590,6 +1665,18 @@ def admin_page(db):
                        + ui.hint("首页 /portal 的每个栏目都可改标题/文案、排序或停用；"
                                  "分类导航、按解决方案浏览、企业 Logo 墙按排序值从小到大显示。"))
     body += ui.details("编辑首页栏目", ui.grid([_section_form(r) for r in secs], 2))
+    logo = portal_logo(db)
+    body += ui.section(
+        "门户品牌",
+        ((f'<p><img class="portal-brand-preview" src="/portal/brand/logo.png"'
+          f' alt="{escape(BRAND["product_name"])}"></p>')
+         if logo else ui.hint("当前没有上传 Logo：门户首页左上角显示品牌文字。"))
+        + '<form method="post" action="/portal-logo" enctype="multipart/form-data">'
+          '<label>左上角 Logo（PNG / JPEG / WebP，≤ 2 MiB，建议透明底）'
+          '<input type="file" name="logo" accept="image/png,image/jpeg,image/webp" required></label>'
+          '<button>上传 Logo</button></form>'
+        + (ui.form("portal-logo-remove", "", "恢复为文字品牌") if logo else "")
+        + ui.hint("上传后门户首页左上角显示该 Logo；未上传时显示品牌名称文字。"))
     body += ui.section("行业", "".join(f'<p><b>{escape(r["name"])}</b> · 排序 {r["sort"]}'
                                        f'{" · 已停用" if not r["enabled"] else ""}</p>' for r in inds)
                        or ui.hint("还没有行业。"))

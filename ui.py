@@ -353,6 +353,8 @@ body.portal .dock-link:hover,body.portal .cat-tour:hover{color:#fff}
   display:block;width:7px;height:28px;border-radius:3px;flex:none;
   background:linear-gradient(160deg,#6f8bff,#a46bff);transform:skewX(-14deg);
 }
+.hero-brand.logo img{display:block;height:34px;width:auto;max-width:min(46vw,320px);object-fit:contain}
+.portal-brand-preview{display:block;height:44px;width:auto;max-width:100%;margin:0}
 .hero-pills{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;pointer-events:auto}
 .hero-pill{
   display:inline-flex;align-items:center;gap:8px;padding:11px 18px;min-height:44px;margin:0;
@@ -572,6 +574,7 @@ body.tour-entry main{max-width:none;margin:0;padding:0}
   .hero-top{left:14px;right:14px;top:13px}
   .hero-brand{font-size:18px;gap:8px;letter-spacing:1px}
   .hero-brand i{height:21px;width:6px}
+  .hero-brand.logo img{height:26px}
   .hero-pill{padding:8px 12px;font-size:13px;min-height:36px;gap:6px}
   .hero-pill svg{width:15px;height:15px}
   .hero-hint{display:none}

@@ -832,6 +832,36 @@ class PortalTest(PortalSeedMixin, PilotServer):
         self.request("portal-section", root, {"key": "nope", "title": "X", "sort": "0"}, 400)
         self.request("portal-section", root, {"key": "hint", "title": "", "sort": "0"}, 400)
 
+    def test_platform_uploads_the_portal_brand_logo(self):
+        self.seed_portal()
+        boundary = "----showroom-brand"
+        png = sample_png("red")
+        body = ((f"--{boundary}\r\nContent-Disposition: form-data; name=\"logo\"; filename=\"logo.png\"\r\n"
+                 f"Content-Type: image/png\r\n\r\n").encode() + png + f"\r\n--{boundary}--\r\n".encode())
+        self.request("portal-logo", "", b"x", 403)                 # 匿名不能上传
+        root = self.login("platform")
+        self.assertIn("门户品牌", self.request("portal-admin", root)[1])
+        self.request("portal-logo", root, body, 303,
+                     headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        # 门户首页左上角变成 Logo
+        _, page = self.request("portal", "")
+        self.assertIn('class="hero-brand logo"', page)
+        self.assertIn('src="/portal/brand/logo.png"', page)
+        _, served = self.request("portal/brand/logo.png", "", binary=True)
+        self.assertTrue(served.startswith(b"\x89PNG\r\n\x1a\n"), served[:8])
+        self.assertIn("portal-brand-preview", self.request("portal-admin", root)[1])
+        # 非图片被拒
+        bad = ((f"--{boundary}\r\nContent-Disposition: form-data; name=\"logo\"; filename=\"x.txt\"\r\n"
+                f"Content-Type: text/plain\r\n\r\nhello\r\n--{boundary}--\r\n").encode())
+        self.request("portal-logo", root, bad, 400,
+                     headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        # 恢复为文字品牌
+        self.request("portal-logo-remove", root, {}, 303)
+        _, page = self.request("portal", "")
+        self.assertNotIn('class="hero-brand logo"', page)
+        self.assertIn('<div class="hero-brand"><i></i>', page)
+        self.request("portal/brand/logo.png", "", status=404)
+
     def test_category_and_company_pages_with_search(self):
         self.seed_portal()
         _, body = self.request("portal/c/robot", "")

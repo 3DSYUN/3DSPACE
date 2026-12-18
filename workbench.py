@@ -381,6 +381,8 @@ def portal_manage(db, user, path, data):
                              bool(data.get("enabled")), ident)
     elif path == "/portal-region":
         portal.add_region(db, field(data, "name", 40), chosen("parent") or None)
+    elif path == "/portal-logo-remove":
+        portal.clear_portal_logo(db)
     elif path == "/portal-section":
         key = (data.get("key") or data.get("id") or data.get("section") or "").strip()
         if key not in portal.SECTION_KEYS:
@@ -1073,6 +1075,9 @@ class Handler(BaseHTTPRequestHandler):
             if post and self.path=="/library/upload":
                 aid=library.upload(self,db,studio.media_actor(user))
                 return scene.send(self,json.dumps({"id":aid}).encode(),"application/json")
+            if post and self.path=="/portal-logo":
+                portal.upload_brand(self,db,user)
+                return self.reply(303,"",location="/portal-admin")
             if not post:
                 route = self.path.split("?", 1)[0]
                 if route not in ("/", "/workbench"):
