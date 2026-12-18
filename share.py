@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 ROOT = Path(__file__).resolve().parent
 FONT_PATH = ROOT / "runtime" / "fonts" / "wqy-microhei.ttc"
 W, H = 1200, 630
-DEFAULT_THEME = "#155679"
+DEFAULT_THEME = "#6d5cff"
 
 PAL = {
     "sky_top": (238, 243, 254), "sky_bottom": (214, 224, 249),
@@ -36,7 +36,7 @@ def _rgb(value, fallback=DEFAULT_THEME):
     try:
         return tuple(int(raw[i:i + 2], 16) for i in (0, 2, 4))
     except ValueError:
-        return _rgb(fallback, "#155679")
+        return _rgb(fallback, "#6d5cff")
 
 
 def _mix(a, b, t):

@@ -165,7 +165,7 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None)
             + script + "\n" + bridge + "\n})();</script></body></html>" + end).encode()
     csp = (f"default-src 'none'; script-src 'nonce-{nonce}' 'self' blob: 'wasm-unsafe-eval'; "
            "style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: data:; "
-           "worker-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+           "worker-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
     if i18n.lang() == "en":
         data = i18n.render(data.decode("utf-8")).encode()
     return data, csp

@@ -31,7 +31,7 @@ DEFAULTS = {
         "workbench_name": "企业工作台",
         "platform_name": "平台管理",
         "hall_name": "企业展厅",
-        "theme_color": "#155679",
+        "theme_color": "#6d5cff",
         "logo_url": "",
         "footer": "",
         "powered_by": "",

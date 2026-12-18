@@ -100,11 +100,11 @@ class PilotTest(PilotServer):
         self.assertIn('<link rel="stylesheet" href="/app.css">', home)
         self.assertIn('<script src="/app.js"', home)
         _, css = self.request("app.css")
-        self.assertIn("--brand:#155679", css)
+        self.assertIn("--brand:#6d5cff", css)
         self.assertIn("min-height:44px", css)
         self.assertIn("@media", css)
         _, manifest = self.request("manifest.webmanifest")
-        self.assertIn('"theme_color": "#155679"', manifest)
+        self.assertIn('"theme_color": "#6d5cff"', manifest)
         _, app = self.request("app.js")
         self.assertIn("serviceWorker", app)
         _, sw = self.request("sw.js")
@@ -584,7 +584,7 @@ class DeployConfigTest(unittest.TestCase):
         values = {"brand": dict(w.settings.DEFAULTS["brand"], theme_color="javascript:alert(1)",
                                 logo_url="javascript:alert(1)", product_name="   ")}
         brand = w.settings.brand(values)
-        self.assertEqual(brand["theme_color"], "#155679")
+        self.assertEqual(brand["theme_color"], "#6d5cff")
         self.assertEqual(brand["logo_url"], "")
         self.assertEqual(brand["product_name"], "企业展厅")
         good = w.settings.brand({"brand": dict(w.settings.DEFAULTS["brand"],
@@ -1512,6 +1512,17 @@ class PackageTest(PilotServer):
         with w.database() as db:
             plans.assign(db, 1, "basic")
         self.request("export/hall/7", alpha, status=403)
+
+
+    def test_device_preview_page_is_tenant_scoped(self):
+        alpha = self.login("alpha")
+        self.assertIn("/preview/7", self.request("workbench", alpha)[1])
+        _, page = self.request("preview/7", alpha)
+        self.assertIn('data-device="mobile"', page)
+        self.assertIn('<iframe src="/scene/7-live"', page)
+        self.assertIn("手机 / iPad 预览", page)
+        self.request("preview/7", "", status=403)
+        self.request("preview/7", self.login("bravo"), status=403)
 
 
 class SeoTest(PortalSeedMixin, PilotServer):

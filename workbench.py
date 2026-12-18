@@ -632,6 +632,30 @@ def login_page(db):
             + '</div>')
 
 
+def preview_page(db, user, hid):
+    """手机 / iPad / 桌面三档设备预览：用 iframe 实时加载该展厅（服务端版，无需单文件包）。"""
+    row = db.execute("""select h.id,h.name,h.company,coalesce(s.live_revision,-1) as live_revision
+                        from halls h left join hall_state s on s.hall=h.id where h.id=?""", (hid,)).fetchone()
+    if not row:
+        raise Notice(404, "展厅不存在。")
+    if not user or user["role"] not in ("platform", "admin", "member"):
+        raise Notice(403, "请先登录后再预览展厅。")
+    if user["role"] != "platform" and row["company"] != user["company"]:
+        raise Notice(403, "只能预览本企业的展厅。")
+    mode = "live" if row["live_revision"] is not None else "preview"
+    body = ui.page_header("手机 / iPad 预览 · " + row["name"],
+                          form("logout", "", "退出") + i18n.button())
+    body += ('<section><div class="dev-chips">'
+             '<button type="button" data-device="mobile" class="on">手机</button>'
+             '<button type="button" data-device="tablet">iPad</button>'
+             '<button type="button" data-device="desktop">桌面</button>'
+             '</div><div class="dev-frame" id="devFrame" data-device="mobile">'
+             f'<iframe src="/scene/{hid}-{mode}" title="展厅预览" loading="lazy" '
+             'allow="fullscreen; xr-spatial-tracking"></iframe></div>'
+             + ui.hint("这是本机按设备逻辑分辨率渲染的预览；帧率与真机可能有差异。") + '</section>')
+    return body
+
+
 def home(db, user):
     if not user:
         return section("登录展厅", form("login", input_box("login", "账号", limit=48)
@@ -640,7 +664,9 @@ def home(db, user):
         rows = db.execute("""select h.id,h.name from halls h join hall_state s on s.hall=h.id
                             where company=? and live_revision is not null order by h.id desc""",(user["company"],)).fetchall()
         cards = [ui.card(f'<b>{escape(r["name"])}</b>'
-                         + ui.actions(ui.btn("进入展厅", f'/scene/{r["id"]}-live'))) for r in rows]
+                         + ui.actions(ui.btn("进入展厅", f'/scene/{r["id"]}-live'),
+                                      ui.btn("手机 / iPad 预览", f'/preview/{r["id"]}', ghost=True)))
+                 for r in rows]
         return ui.section("我的展厅", ui.grid(cards, 2) if cards
                           else ui.hint("暂无已发布展厅。企业发布后，将在这里展示。"))
     if user["role"] == "platform":
@@ -744,6 +770,7 @@ def home(db, user):
     offline_allowed = plans.allows(db, c, package.FEATURE)
     for h in halls:
         buttons = ui.btn("编辑草稿", f'/scene/{h["id"]}-edit')
+        buttons += ui.btn("手机 / iPad 预览", f'/preview/{h["id"]}', ghost=True)
         if h["live_revision"] is not None:
             buttons += ui.btn("查看已发布版", f'/scene/{h["id"]}-live', ghost=True)
             if offline_allowed:
@@ -849,7 +876,12 @@ def create_record(db, user, action, data):
 
 # ---- 白标外壳：样式表、图标与 PWA 资源 -------------------------------------
 APP_JS = ('if("serviceWorker" in navigator){addEventListener("load",()=>'
-          'navigator.serviceWorker.register("/sw.js").catch(()=>{}))}')
+          'navigator.serviceWorker.register("/sw.js").catch(()=>{}))}'
+          "document.addEventListener('click',function(e){"
+          "var b=e.target.closest&&e.target.closest('[data-device]');if(!b)return;"
+          "document.querySelectorAll('[data-device]').forEach(function(x){x.classList.toggle('on',x===b)});"
+          "var f=document.getElementById('devFrame');"
+          "if(f)f.setAttribute('data-device',b.getAttribute('data-device'));});")
 # 极简 Service Worker：只为“添加到主屏幕”，不缓存任何内容，避免影响 3D 展厅与视频拖动。
 SW_JS = ("self.addEventListener('install',()=>self.skipWaiting());\n"
          "self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));\n"
@@ -1010,7 +1042,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy",
                          "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
                          "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' blob: data:; "
-                         "manifest-src 'self'; worker-src 'self'; form-action 'self'; "
+                         "manifest-src 'self'; worker-src 'self'; frame-src 'self'; form-action 'self'; "
                          "frame-ancestors 'none'; base-uri 'none'")
         self.send_header("Content-Length", str(len(page)))
         self.end_headers()
@@ -1124,6 +1156,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, ui.page_header("门户域名", form("logout", "", "退出"))
                                   + domains_page(db, user),
                                   seo={"robots": "noindex,nofollow"})
+            match = re.fullmatch(r"/preview/([1-9]\d{0,14})", self.path)
+            if not post and match:
+                return self.reply(200, preview_page(db, user, int(match.group(1))),
+                                  seo={"title": f'展厅预览 · {BRAND["product_name"]}',
+                                       "robots": "noindex,nofollow"})
             if self.path.startswith(("/scene/","/assets/")):
                 return scene.handle(self,db,studio.scene_actor(db,user,self.path),post)
             if not post and self.path.startswith("/media/"):

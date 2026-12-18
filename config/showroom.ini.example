@@ -51,7 +51,7 @@ platform_name = 平台管理
 hall_name = 企业展厅
 
 # 主题色（#RGB 或 #RRGGBB），用于按钮、强调色、PWA 主题色与自动生成的图标。
-theme_color = #155679
+theme_color = #6d5cff
 
 # 可选 Logo 图片地址：https://... 或站内绝对路径 /...（留空则只用文字）。
 logo_url =

@@ -181,6 +181,11 @@ EN = {
     "查看已发布版": "View published",
     "下载离线包": "Download offline pack",
     "来自": "From",
+    "手机 / iPad 预览": "Mobile / iPad preview",
+    "手机": "Phone",
+    "桌面": "Desktop",
+    "这是本机按设备逻辑分辨率渲染的预览；帧率与真机可能有差异。":
+        "Preview rendered at each device's logical resolution on this machine; frame rate may differ from the real device.",
 }
 
 # 带数字的句式：先用词典之外的正则处理。

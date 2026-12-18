@@ -805,6 +805,73 @@ body.login-entry .login-card form button{width:100%;margin-top:18px;border-radiu
   body.login-entry .login-card{padding:26px 20px 22px;border-radius:20px}
   body.login-entry .login-logo{height:46px}
 }
+
+/* ======================================================================
+   整站统一（工作台 / 后台 / 登录页）：与门户一致的黑白灰 + 品牌色点缀
+   ====================================================================== */
+body:not(.portal){
+  --ui-ink:#0c0c10;--ui-line:#e3e3e9;--ui-card:#ffffff;--ui-sub:#6a6a75;--ui-bg:#f3f3f6;
+}
+body:not(.login-entry){
+  background:
+    radial-gradient(900px 480px at 12% -8%,color-mix(in srgb,var(--brand) 14%,transparent) 0,transparent 60%),
+    radial-gradient(760px 460px at 96% 4%,#e2f6f2 0,transparent 58%),
+    #f3f3f6;
+  background-repeat:no-repeat;background-attachment:fixed;color:#0c0c10;
+}
+body:not(.portal) h1,body:not(.portal) h2,body:not(.portal) h3{color:#0c0c10}
+body:not(.portal) a{color:var(--brand)}
+body:not(.portal) header.page{padding:14px 2px 12px;border-bottom:1px solid #e3e3e9}
+body:not(.portal) header.page h1::before{
+  content:"";width:7px;height:24px;border-radius:2px;flex:none;
+  background:linear-gradient(160deg,var(--brand),#00b3a4);transform:none;
+}
+body:not(.portal) section,body:not(.portal) article.card,body:not(.portal) details{
+  background:#fff;border:1px solid #e3e3e9;border-radius:16px;backdrop-filter:none;
+  box-shadow:0 16px 40px -28px rgba(12,12,24,.4);
+}
+body:not(.portal) details[open]>summary{border-color:#e3e3e9}
+body:not(.portal) label{color:#0c0c10}
+body:not(.portal) small,body:not(.portal) .muted{color:#6a6a75}
+body:not(.portal) button,body:not(.portal) a.btn{
+  background:#0c0c10;border:1px solid #0c0c10;color:#fff;border-radius:10px;box-shadow:none;
+}
+body:not(.portal) button:hover,body:not(.portal) a.btn:hover{
+  background:var(--brand);border-color:var(--brand);filter:none;transform:none;
+}
+body:not(.portal) button.ghost,body:not(.portal) a.btn.ghost{
+  background:transparent;color:#0c0c10;border:1px solid #e3e3e9;
+}
+body:not(.portal) button.ghost:hover,body:not(.portal) a.btn.ghost:hover{
+  border-color:var(--brand);color:var(--brand);background:transparent;
+}
+body:not(.portal) .pill{background:#f5f5f8;border:1px solid #e3e3e9;color:#0c0c10}
+body:not(.portal) a.pill:hover{border-color:var(--brand);background:#fafaff}
+body:not(.portal) input,body:not(.portal) select,body:not(.portal) textarea{
+  background:#fff;border-color:#e3e3e9;color:#0c0c10;
+}
+body:not(.portal) input:focus,body:not(.portal) select:focus,body:not(.portal) textarea:focus{
+  border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 18%,transparent);
+}
+body:not(.portal) code{background:#f1f1f5;color:#0c0c10}
+body:not(.portal) footer{border-color:#e3e3e9;color:#6a6a75}
+body:not(.portal) .lang-toggle{border-radius:10px}
+
+/* 设备预览（工作台） */
+.dev-chips{display:flex;gap:8px;margin:0 0 12px}
+.dev-chips button{
+  background:#f5f5f8;border:1px solid #e3e3e9;color:#0c0c10;border-radius:999px;
+  padding:7px 16px;min-height:0;margin:0;font-weight:600;
+}
+.dev-chips button.on{background:#0c0c10;border-color:#0c0c10;color:#fff}
+.dev-frame{display:flex;justify-content:center;padding:20px;border-radius:16px;background:#ececf1;overflow:auto}
+.dev-frame iframe{
+  border:1px solid #e3e3e9;border-radius:18px;background:#fff;
+  box-shadow:0 26px 60px -32px rgba(12,12,24,.45);
+}
+.dev-frame[data-device="mobile"] iframe{width:390px;height:780px}
+.dev-frame[data-device="tablet"] iframe{width:834px;height:1112px}
+.dev-frame[data-device="desktop"] iframe{width:100%;min-width:1040px;height:720px}
 """
 
 
@@ -900,7 +967,7 @@ def hint(text):
 # --------------------------------------------------------------------------
 # 文档
 # --------------------------------------------------------------------------
-def document(body, *, title="", theme_color="#155679", product_name="企业展厅", footer="",
+def document(body, *, title="", theme_color="#6d5cff", product_name="企业展厅", footer="",
              scripts=("/app.js", "/lang.js"), body_class="", description="", canonical="", jsonld=(),
              robots="", image="", head_extra="", color_scheme="light", html_lang="zh-CN"):
     """Full HTML document. SEO fields are optional; every page gets Open Graph defaults."""
