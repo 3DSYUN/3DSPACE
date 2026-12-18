@@ -112,7 +112,7 @@ create table if not exists portal_brand(
 create table if not exists company_intro(
  company integer primary key references companies on delete cascade,
  motto text not null default '', color text not null default '',
- seconds integer not null default 3, enabled integer not null default 1,
+ seconds integer not null default 5, enabled integer not null default 1,
  updated text not null default current_timestamp);
 """
 
@@ -1157,7 +1157,7 @@ def cinematic_html(db, company, hall, base=""):
     if not motto and prof and prof["summary"]:
         motto = prof["summary"].strip().splitlines()[0]
     motto = (motto or "为您的企业，造一座永不落幕的展厅")[:60]
-    seconds = int(row["seconds"]) if row and 1 <= int(row["seconds"]) <= 60 else 3
+    seconds = int(row["seconds"]) if row and 1 <= int(row["seconds"]) <= 60 else 5
     raw_logo = logo_bytes(db, company)
     if raw_logo:
         logo_uri = "data:image/png;base64," + base64.b64encode(raw_logo).decode()
@@ -1614,6 +1614,10 @@ def handle(h, db, user, post, root=""):
     match = re.fullmatch(r"/portal/company/([1-9]\d{0,14})", path)
     if match:
         company = int(match[1])
+        halls = published_halls(db, company)
+        if halls and "full" not in _query(h.path):
+            # ????????????? 3D ??????????full=1 ??????
+            return h.redirect(f'/portal/intro/{halls[0]["id"]}')
         body, page_seo = company_page(db, company, user, base, root)
         metrics.record_view(h, db, "company", company)
         return h.reply(200, body, body_class="portal", seo=page_seo)

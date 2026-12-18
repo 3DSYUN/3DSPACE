@@ -447,8 +447,8 @@ def portal_manage(db, user, path, data):
         color = (data.get("intro_color") or "").strip()
         if color and not portal.THEME.fullmatch(color):
             raise Notice(400, "片头主色需形如 #155679。")
-        raw = (data.get("intro_seconds") or "3").strip()
-        seconds = int(raw) if re.fullmatch(r"\d{1,2}", raw) and 1 <= int(raw) <= 60 else 3
+        raw = (data.get("intro_seconds") or "5").strip()
+        seconds = int(raw) if re.fullmatch(r"\d{1,2}", raw) and 1 <= int(raw) <= 60 else 5
         portal.save_intro(db, company, motto, color.lower(), seconds, bool(data.get("intro")))
     elif path == "/portal-hall":
         hall = number(data, "hall")

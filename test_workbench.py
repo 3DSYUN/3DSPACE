@@ -864,8 +864,9 @@ class PortalTest(PortalSeedMixin, PilotServer):
 
     def test_cinematic_intro_then_hall(self):
         self.seed_portal()
-        _, company = self.request("portal/company/1", "")
-        self.assertIn("/portal/intro/9", company)          # 企业页进入片头
+        status, headers, _ = self.resp("portal/company/1")   # 企业页入口改成片头
+        self.assertEqual(status, 302)
+        self.assertEqual(headers.get("Location"), "/portal/intro/9")
         _, intro = self.request("portal/intro/9", "")
         self.assertIn("window.SITE", intro)
         self.assertIn("/portal/hall/9", intro)             # 自动进入 + CTA
@@ -889,7 +890,7 @@ class PortalTest(PortalSeedMixin, PilotServer):
         self.assertIn("没有匹配", filtered)
         _, searched = self.request("portal/c/robot?scenario=1", "")
         self.assertIn("Acme", searched)
-        _, company = self.request("portal/company/1", "")
+        _, company = self.request("portal/company/1?full=1", "")
         self.assertIn("做机器人的", company)
         self.assertIn("/portal/hall/9", company)
         self.assertIn("汽车产线", company)
@@ -1072,7 +1073,7 @@ class PortalTest(PortalSeedMixin, PilotServer):
         self.assertIn("/portal/solution/1", self.request("portal", "")[1])
         self.assertIn("按解决方案浏览", self.request("portal", "")[1])
         self.assertIn("/portal/solution/1", self.request("portal/wall", "")[1])
-        self.assertIn('href="/portal/solution/1"', self.request("portal/company/1", "")[1])
+        self.assertIn('href="/portal/solution/1"', self.request("portal/company/1?full=1", "")[1])
 
     def test_share_images_are_isometric_jpeg_covers(self):
         self.seed_portal()
@@ -1557,7 +1558,7 @@ class SeoTest(PortalSeedMixin, PilotServer):
         _, category = self.request("portal/c/robot", "")
         self.assertIn('"@type":"CollectionPage"', category)
         self.assertIn("/portal/company/1", category)
-        _, company = self.request("portal/company/1", "")
+        _, company = self.request("portal/company/1?full=1", "")
         self.assertIn('"@type":"Organization"', company)
         self.assertIn('"telephone":"0755"', company)
         self.assertIn('"@type":"ItemList"', company)
@@ -1713,7 +1714,7 @@ class MetricsTest(PortalSeedMixin, PilotServer):
         self.request("portal", "", headers={"User-Agent": "Googlebot/2.1"})
         self.request("portal/c/robot", "")
         self.request("portal/tour/robot", "")
-        self.request("portal/company/1", "")
+        self.request("portal/company/1?full=1", "")
         self.request("portal/hall/9", "")
         self.request("portal/wall", "")
         self.request("portal/solution/1", "")

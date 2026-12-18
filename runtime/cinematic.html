@@ -301,7 +301,7 @@
   function swapLogo() {
     // 加时间戳重新载入：logo 自身的描边动画会重播
     const src = logoSrc();
-    logo.src = src + (src.includes('?') ? '&' : '?') + 'r=' + Date.now();
+    logo.src = /^data:/.test(src) ? src : src + (src.includes('?') ? '&' : '?') + 'r=' + Date.now();
   }
 
   /* 一道主色光扫过 logo：把 logo 画进画布，再用主色渐变做 source-in 合成，只留在 logo 的笔画里 */
@@ -571,7 +571,7 @@
     gl.useProgram(progSky);
     gl.uniform2f(U.uRes, w, h); gl.uniform2f(U.uPtr, ptr.x, ptr.y);
     gl.uniform1f(U.uTime, time); gl.uniform1f(U.uFlow, flow); gl.uniform1f(U.uTheme, themeMix);
-    gl.uniform1f(U.uWarp, warp); gl.uniform1f(U.uLight, light); gl.uniform1f(U.uFade, fade);
+    gl.uniform1f(U.uWarp, 0.);   // ????????????????????? gl.uniform1f(U.uLight, light); gl.uniform1f(U.uFade, fade);
     gl.uniform3f(U.uBrand, brand[0] / 255, brand[1] / 255, brand[2] / 255);
     gl.bindBuffer(gl.ARRAY_BUFFER, tri);
     gl.enableVertexAttribArray(0);
@@ -654,7 +654,7 @@
 <script nonce="__NONCE__">(function(){
   var s = window.SITE || {}, ms = __AUTO_MS__, NAME = __NAME_JSON__;
   if (!s.logoOnDark) { var lb=document.getElementById('logoBox'); if(lb) lb.hidden=true; var n=document.getElementById('name'); if(n){ n.textContent=NAME; n.hidden=false; } }
-  var hall = __HREF_JSON__, entered = false, minAt = performance.now() + 2200;
+  var hall = __HREF_JSON__, entered = false, minAt = performance.now() + ms;
   function go(){ if(entered) return; var w = minAt - performance.now(); if (w > 0) { setTimeout(go, w); return; } entered=true; location.href=hall; }
   var a = document.getElementById('cta'); if(a) a.addEventListener('click', function(e){ e.preventDefault(); go(); });
   if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { go(); return; }
@@ -666,7 +666,7 @@
     addEventListener('message', function(ev){ if(ev.origin!==location.origin) return; var d=ev.data; if(d&&d.src==='showroom-view'&&d.type==='ready') go(); });
     document.body.appendChild(fr);
   } catch(e) {}
-  setTimeout(go, ms);
+  setTimeout(go, ms + 6000);
 })();</script>
 </body>
 </html>
