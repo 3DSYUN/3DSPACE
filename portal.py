@@ -279,15 +279,12 @@ def brand_url(db, slot="logo"):
 
 
 def _brand_html(db):
-    """门户首页左上角：上传了 Logo 就用图片（这里是明亮 3D 背景，用深色版），否则文字。"""
+    """门户首页左上角：上传了 Logo 就用图片（这里是明亮 3D 背景，只用深色版），否则文字。"""
     light = brand_url(db, "logo") or brand_url(db, "logo-dark")
     if not light:
         return f'<div class="hero-brand"><i></i><span>{escape(BRAND["product_name"])}</span></div>'
-    dark = brand_url(db, "logo-dark")
-    extra = (f'<img class="brand-dark" src="{escape(dark)}" alt="{escape(BRAND["product_name"])}">'
-             if dark and dark != light else "")
-    return (f'<div class="hero-brand logo"><img class="brand-light" src="{escape(light)}" '
-            f'alt="{escape(BRAND["product_name"])}">{extra}</div>')
+    return (f'<div class="hero-brand logo"><img src="{escape(light)}" '
+            f'alt="{escape(BRAND["product_name"])}"></div>')
 
 
 def _multipart_file(body, boundary):
