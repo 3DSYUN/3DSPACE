@@ -18,6 +18,7 @@ from pathlib import Path
 
 import releases
 import scene
+import ui
 
 ROOT = Path(__file__).resolve().parent
 RUNTIME = ROOT / "runtime"
@@ -25,6 +26,50 @@ RUNTIME = ROOT / "runtime"
 BUNDLE_DIRS = ("ktx2", "hdri", "rocketbox")
 FEATURE = "package"
 OFFLINE_NAV = '<span style="color:#5a6c90">本机展示</span>'
+
+# 增值服务申请：审批只留痕，下载仍以套餐 package 为准。每家企业保留最新一条申请。
+SCHEMA = """
+create table if not exists package_requests(
+ id integer primary key autoincrement,
+ company integer not null unique references companies on delete cascade,
+ actor text not null, note text not null default '',
+ status text not null default 'pending',
+ decision text not null default '', decided_by text, decided_at text,
+ at text not null default current_timestamp);
+"""
+
+STATUS_LABELS = {"pending": "待平台审批", "approved": "平台已通过", "rejected": "平台已驳回"}
+
+
+def migrate(db):
+    db.executescript(SCHEMA)
+    db.execute("begin immediate")
+
+
+def apply(db, company, actor, note):
+    """提交或更新该企业的离线打包申请（重置为待审批）。"""
+    db.execute("""insert into package_requests(company,actor,note) values(?,?,?)
+                  on conflict(company) do update set actor=excluded.actor, note=excluded.note,
+                  status='pending', decision='', decided_by=null, decided_at=null,
+                  at=current_timestamp""", (company, actor, note))
+
+
+def request_of(db, company):
+    return db.execute("select * from package_requests where company=?", (company,)).fetchone()
+
+
+def requests(db):
+    return db.execute("""select r.*, c.name as company_name from package_requests r
+                         join companies c on c.id=r.company
+                         order by (r.status='pending') desc, r.at desc, r.id desc""").fetchall()
+
+
+def decide(db, rid, status, actor, decision):
+    if status not in ("approved", "rejected"):
+        raise ValueError("status")
+    return db.execute("""update package_requests set status=?, decision=?, decided_by=?,
+                         decided_at=current_timestamp where id=?""",
+                      (status, decision, actor, rid)).rowcount
 
 START_PY = r'''#!/usr/bin/env python3
 """展厅离线包：本机只读服务（纯标准库，无需安装任何依赖）。"""
@@ -183,3 +228,55 @@ def download(h, db, user, path):
     h.send_header("X-Content-Type-Options", "nosniff")
     h.end_headers()
     h.wfile.write(data)
+
+
+def _status(row):
+    return STATUS_LABELS.get(row["status"], row["status"]) if row else "尚未申请"
+
+
+def panel(db, company, allowed):
+    """企业工作台的增值服务卡片：套餐状态 + 申请状态 + 申请表单。"""
+    req = request_of(db, company)
+    bits = []
+    if allowed:
+        bits.append(ui.pills([("离线打包", "套餐已包含")]))
+    else:
+        bits.append(ui.hint("当前套餐不含离线打包：升级到专业版及以上后即可下载（提交申请不影响权限）。"))
+    if req:
+        bits.append(f'<p><b>申请状态</b>：{ui.escape(_status(req))}'
+                    f' · 提交于 {ui.escape(req["at"])} UTC</p>')
+        if req["decision"]:
+            bits.append(ui.hint("平台备注：" + req["decision"]))
+        if req["decided_by"]:
+            bits.append(ui.hint(f'审批人：{req["decided_by"]} · {ui.escape(req["decided_at"] or "")} UTC'))
+    else:
+        bits.append(ui.hint("还没有提交过离线打包申请；申请只用于平台登记与跟进，不影响套餐权限。"))
+    note = ui.escape(req["note"] if req else "")
+    button = "更新申请" if req and req["status"] == "pending" else "提交申请"
+    bits.append(ui.form("package-apply",
+                        '<label>需求说明（可选，≤500 字）<textarea name="note" rows="3" maxlength="500">'
+                        + note + "</textarea></label>", button))
+    return ui.section("增值服务 · 展厅离线打包", "".join(bits))
+
+
+def admin_panel(db):
+    """平台管理：离线打包申请的审批列表。"""
+    rows = requests(db)
+    if not rows:
+        return ui.section("离线打包申请", ui.hint("还没有企业提交申请。"))
+    cards = []
+    for r in rows:
+        bits = [f'<b>{ui.escape(r["company_name"])}</b> · {ui.escape(_status(r))}'
+                f' · {ui.escape(r["at"])} UTC',
+                f'<p>{ui.escape(r["note"] or "（无说明）")}</p>']
+        if r["decision"]:
+            bits.append(ui.hint(f'审批备注：{r["decision"]}'
+                                + (f'（{r["decided_by"]} · {r["decided_at"]} UTC）' if r["decided_by"] else "")))
+        if r["status"] == "pending":
+            bits.append('<form method="post" action="/package-decide">'
+                        f'<input type="hidden" name="id" value="{r["id"]}">'
+                        '<label>审批备注（可选，≤300 字）<input name="decision" maxlength="300"></label>'
+                        '<button name="status" value="approved">通过</button> '
+                        '<button name="status" value="rejected">驳回</button></form>')
+        cards.append(ui.card("".join(bits)))
+    return ui.section("离线打包申请", ui.grid(cards, 2))

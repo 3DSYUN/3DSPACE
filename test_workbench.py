@@ -1407,6 +1407,40 @@ class PackageTest(PilotServer):
             plans.assign(db, 1, "pro")
         self.assertTrue(self.request("export/hall/7", alpha, binary=True)[1].startswith(b"PK"))
 
+    def test_package_application_is_recorded_and_decided(self):
+        alpha = self.login("alpha")
+        page = self.request("workbench", alpha)[1]
+        self.assertIn("增值服务 · 展厅离线打包", page)
+        self.assertIn("提交申请", page)
+        self.request("package-apply", "", {"note": "x"}, 403)              # 匿名不能申请
+        self.request("package-apply", alpha, {"note": "x" * 501}, 400)     # 说明过长
+        self.request("package-apply", alpha, {"note": "希望年底前交付离线包"}, 303)
+        page = self.request("workbench", alpha)[1]
+        self.assertIn("待平台审批", page)
+        # 平台审批：企业账号不能决定，非法输入被拒
+        root = self.login("platform")
+        admin = self.request("workbench", root)[1]
+        self.assertIn("离线打包申请", admin)
+        self.assertIn("Alpha", admin)
+        self.request("package-decide", alpha, {"id": "1", "status": "approved"}, 403)
+        self.request("package-decide", root, {"id": "999", "status": "approved"}, 404)
+        self.request("package-decide", root, {"id": "1", "status": "bogus"}, 400)
+        self.request("package-decide", root, {"id": "1", "status": "approved",
+                                              "decision": "同意，年底前安排"}, 303)
+        page = self.request("workbench", alpha)[1]
+        self.assertIn("平台已通过", page)
+        self.assertIn("同意，年底前安排", page)
+        with w.database() as db:
+            self.assertEqual(db.execute("select status from package_requests where company=1").fetchone()[0],
+                             "approved")
+            actions = {r[0] for r in db.execute("select action from operations where action like ?", ("%离线打包%",))}
+        self.assertIn("申请离线打包", actions)
+        self.assertIn("审批离线打包", actions)
+        # 审批只留痕：基础版仍然不能下载
+        with w.database() as db:
+            plans.assign(db, 1, "basic")
+        self.request("export/hall/7", alpha, status=403)
+
 
 class SeoTest(PortalSeedMixin, PilotServer):
     """SEO：标题与描述、canonical、结构化数据、robots.txt、sitemap.xml。"""

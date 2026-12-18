@@ -107,6 +107,7 @@ def initialize():
         studio.migrate(db)
         plans.migrate(db)
         license.migrate(db)
+        package.migrate(db)
         portal.migrate(db)
         domains.migrate(db)
         domains.invalidate()
@@ -446,6 +447,32 @@ def manage_domains(db, user, path, data):
     raise Notice(404, "页面不存在。")
 
 
+def package_manage(db, user, path, data):
+    """增值服务：企业申请离线打包；平台管理员审批（审批只留痕，下载仍看套餐）。"""
+    if path == "/package-apply":
+        if not user or user["role"] != "admin" or not user["company"]:
+            raise Notice(403, "仅企业管理员可申请展厅离线打包。")
+        note = (data.get("note") or "").strip()
+        if len(note) > 500:
+            raise Notice(400, "需求说明请控制在 500 字以内。")
+        package.apply(db, user["company"], user["login"], note)
+        releases.audit(db, user["company"], user["login"], "申请离线打包", note[:80] or "-")
+        return
+    if not user or user["role"] != "platform":
+        raise Notice(403, "仅平台管理员可审批离线打包申请。")
+    rid = number(data, "id")
+    status = (data.get("status") or "").strip()
+    decision = (data.get("decision") or "").strip()
+    if status not in ("approved", "rejected"):
+        raise Notice(400, "请选择通过或驳回。")
+    if len(decision) > 300:
+        raise Notice(400, "审批备注请控制在 300 字以内。")
+    if not db.execute("select 1 from package_requests where id=?", (rid,)).fetchone():
+        raise Notice(404, "申请不存在。")
+    package.decide(db, rid, status, user["login"], decision)
+    releases.audit(db, None, user["login"], "审批离线打包", f"#{rid} {status}")
+
+
 def domains_page(db, user):
     """企业管理员看到的「门户域名」页：二级域名 + 独立域名与验证指引。"""
     company = user["company"]
@@ -611,6 +638,9 @@ def home(db, user):
                 + options("template", "模板", published)
                 + '<label>操作<select name="mode"><option value="allow">授权使用</option><option value="deny">撤销授权</option></select></label>', "确认"))
 
+        # 增值服务申请：平台集中审批
+        body += package.admin_panel(db)
+
         # 复杂与低频功能：全部收进一个「更多」抽屉
         more = [ui.details("制作模板（自定义配置 JSON）", form("template", input_box("name", "模板名称")
                     + input_box("description", "模板简介", limit=240)
@@ -666,6 +696,7 @@ def home(db, user):
                        else ui.hint("还没有展厅，从下方「可用模板」创建第一个。"))
     if not offline_allowed and any(h["live_revision"] is not None for h in halls):
         body += ui.hint("增值服务：专业版及以上套餐可把已发布展厅打包成离线本机展示包（不需要平台与网络）。")
+    body += package.panel(db, c, offline_allowed)
 
     templates = db.execute("""select t.* from templates t join grants g on g.template=t.id
         join template_designs d on d.template=t.id join hall_state s on s.hall=d.hall
@@ -1101,6 +1132,8 @@ class Handler(BaseHTTPRequestHandler):
                 portal_manage(db,user,self.path,data)
             elif self.path.startswith("/company-"):
                 manage_domains(db,user,self.path,data)
+            elif self.path in ("/package-apply","/package-decide"):
+                package_manage(db,user,self.path,data)
             else:
                 create_record(db,user,self.path[1:],data)
         login_home = "/" if self.tenant else "/portal"
