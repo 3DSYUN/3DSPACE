@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import hosts
+import i18n
 import metrics
 import plans
 import scene
@@ -798,6 +799,7 @@ def _nav(user):
     """A signed-in visitor always gets a way back to the workbench (canonical host)."""
     items = [ui.btn("进入工作台", WORKBENCH, ghost=True)] if user else []
     items.append(theme_button())
+    items.append(i18n.button())
     return ui.actions(*items)
 
 
@@ -1165,6 +1167,7 @@ def entrance_page(db, user=None, base=""):
                   + _HERO_ICON["overview"]
                   + f'<span>{escape(sec["overview"]["title"])}</span></button>')
     pills += theme_button("hero-pill")
+    pills += i18n.button("hero-pill")
     brand = _brand_html(db)
     overview_html = ""
     if overview_on:

@@ -26,6 +26,7 @@ import license
 import domains
 import hosts
 import metrics
+import i18n
 import package
 import plans
 import portal
@@ -853,6 +854,12 @@ APP_JS = ('if("serviceWorker" in navigator){addEventListener("load",()=>'
 SW_JS = ("self.addEventListener('install',()=>self.skipWaiting());\n"
          "self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));\n"
          "self.addEventListener('fetch',()=>{});\n")
+# 语言切换：写入 lang Cookie 后整页刷新（页面文案由服务端按语言渲染）。
+LANG_JS = ("document.addEventListener('click',function(e){"
+           "var b=e.target.closest&&e.target.closest('[data-lang-toggle]');if(!b)return;"
+           "e.preventDefault();var n=b.getAttribute('data-lang-next')||'en';"
+           "document.cookie='lang='+n+';path=/;max-age=31536000;SameSite=Lax';"
+           "location.reload();});")
 
 _ICONS = {}
 
@@ -907,6 +914,8 @@ def brand_asset(h, path):
     """Public brand-derived assets: PWA manifest, icons and the tiny app/service scripts."""
     if path == "/app.js":
         return scene.send(h, APP_JS.encode(), "text/javascript", cache="no-store")
+    if path == "/lang.js":
+        return scene.send(h, LANG_JS.encode(), "text/javascript", cache="no-store")
     if path == "/sw.js":
         return scene.send(h, SW_JS.encode(), "text/javascript", cache="no-store")
     if path == "/manifest.webmanifest":
@@ -981,7 +990,9 @@ class Handler(BaseHTTPRequestHandler):
                            robots=seo.get("robots", ""),
                            image=seo.get("image", ""),
                            head_extra=head_extra,
-                           color_scheme="light dark" if portal_page else "light").encode()
+                           color_scheme="light dark" if portal_page else "light",
+                           html_lang=i18n.html_lang())
+        page = i18n.render(page).encode()
         self.send_response(status)
         external = (getattr(self.server, "external_origin", None) or "").lower()
         if cookie:
@@ -1015,6 +1026,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def handle_request(self, post):
+        i18n.set_lang(i18n.pick(self))
         external = getattr(self.server, "external_origin", None)
         port = self.server.server_port
         host = self.headers.get("Host", "")
@@ -1060,7 +1072,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "max-age=604800")
             self.end_headers()
             return
-        if not post and (self.path in ("/app.js", "/sw.js", "/manifest.webmanifest")
+        if not post and (self.path in ("/app.js", "/lang.js", "/sw.js", "/manifest.webmanifest")
                          or re.fullmatch(r"/icon-(192|512)\.png", self.path)):
             return brand_asset(self, self.path)
         if not post and (self.path in ("/portal.js", "/portal/tour.js", "/portal/theme.js")
@@ -1088,7 +1100,8 @@ class Handler(BaseHTTPRequestHandler):
             if not post and self.path == "/portal-admin":
                 if not user or user["role"] != "platform":
                     raise Notice(403, "仅平台管理员可配置行业门户。")
-                return self.reply(200, ui.page_header("行业门户配置", form("logout", "", "退出"))
+                return self.reply(200, ui.page_header("行业门户配置", form("logout", "", "退出")
+                                  + i18n.button())
                                   + portal.admin_page(db, BASE_DOMAIN) + stats_section(db),
                                   seo={"robots": "noindex,nofollow"})
             if not post and self.path == "/robots.txt":
@@ -1154,7 +1167,7 @@ class Handler(BaseHTTPRequestHandler):
                     titles = {"platform": BRAND["platform_name"], "admin": BRAND["workbench_name"],
                               "member": BRAND["hall_name"]}
                     title = titles[user["role"]]
-                    return self.reply(200, ui.page_header(title, form("logout", "", "退出"),
+                    return self.reply(200, ui.page_header(title, form("logout", "", "退出") + i18n.button(),
                                                          brand_logo()) + home(db, user),
                                       seo={"title": f"{title} · {BRAND['product_name']}",
                                            "robots": "noindex,nofollow"})

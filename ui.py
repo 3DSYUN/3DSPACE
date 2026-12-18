@@ -901,8 +901,8 @@ def hint(text):
 # 文档
 # --------------------------------------------------------------------------
 def document(body, *, title="", theme_color="#155679", product_name="企业展厅", footer="",
-             scripts=("/app.js",), body_class="", description="", canonical="", jsonld=(),
-             robots="", image="", head_extra="", color_scheme="light"):
+             scripts=("/app.js", "/lang.js"), body_class="", description="", canonical="", jsonld=(),
+             robots="", image="", head_extra="", color_scheme="light", html_lang="zh-CN"):
     """Full HTML document. SEO fields are optional; every page gets Open Graph defaults."""
     title = title or product_name
     meta = [f"<title>{escape(title)}</title>"]
@@ -933,7 +933,7 @@ def document(body, *, title="", theme_color="#155679", product_name="企业展�
         payload = json.dumps(block, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
         meta.append('<script type="application/ld+json">' + payload + "</script>")
     head = (
-        '<!doctype html><html lang="zh-CN">'
+        '<!doctype html><html lang="' + escape(html_lang) + '">'
         '<meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
         '<meta name="color-scheme" content="' + escape(color_scheme) + '">'

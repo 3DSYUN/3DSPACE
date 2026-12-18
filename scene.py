@@ -13,6 +13,7 @@ import library
 import plans
 import releases
 import floorplan
+import i18n
 
 from PIL import Image, UnidentifiedImageError
 
@@ -136,6 +137,7 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None)
     payload = json.dumps(state, ensure_ascii=True).replace("<", "\\u003c")
     if nav is None:
         nav = '<a href="/portal">返回门户</a>' if portal else '<a href="/workbench">工作台</a>'
+    nav += i18n.button(None)
     bar = ('<style>#views,#modeTip,#qinfo{display:none!important}#v2bar{position:fixed;z-index:3000;left:50%;'
            'transform:translateX(-50%);top:8px;background:#fff;color:#152f43;padding:8px 12px;border-radius:12px;'
            'box-shadow:0 2px 12px #0002;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;'
@@ -155,6 +157,7 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None)
     if mode in ("preview","live","history"):
         bar += '<button type="button" id="walkHall" disabled>进入漫游</button>'
     bar += '<output id="saveStatus" aria-live="polite">正在载入展厅…</output></nav>'
+    bar += '<script src="/lang.js"></script>'
     data = (before + bar + f'<script type="application/json" id="hallState">{payload}</script>'
             + f'<script nonce="{nonce}" id="__main">window.__PRESET={{locked:{str(mode!="edit").lower()}}};\n'
             + 'const v2Local={data:new Map(),getItem(k){return this.data.get(k)??null},setItem(k,v){this.data.set(k,v)}};\n'
@@ -163,6 +166,8 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None)
     csp = (f"default-src 'none'; script-src 'nonce-{nonce}' 'self' blob: 'wasm-unsafe-eval'; "
            "style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: data:; "
            "worker-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+    if i18n.lang() == "en":
+        data = i18n.render(data.decode("utf-8")).encode()
     return data, csp
 
 
