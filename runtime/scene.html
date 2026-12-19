@@ -15083,7 +15083,8 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       const needY = (F.size.y / 2) / (D * (availY / 2));
       const needX = ((F.size.x / 2) / D) / Math.max(.2, asp * (availX / 2));
       // ???????????????????????????????
-      const tanUse = clamp(Math.max(baseY, needY, needX), Math.tan(GTF.fovMin * Math.PI / 360), Math.tan(GTF.fovMax * Math.PI / 360));
+      const artFill = asp < 1 ? (GTF.artFillPortrait || 1) : (GTF.artFill || .82);
+      const tanUse = clamp(Math.max(baseY, needY / artFill, needX / artFill), Math.tan(GTF.fovMin * Math.PI / 360), Math.tan(GTF.fovMax * Math.PI / 360));
       const fovY = 2 * Math.atan(tanUse);
       const px = o.z, pz = -o.x, cx0 = F.c.x + o.x * D, cz0 = F.c.z + o.z * D;
       let lo = -1e9, hi = 1e9, bad = false;
@@ -15132,13 +15133,16 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       if (!F) return null;
       const o = faceOut(F, faceFlip(s)), px = o.z, pz = -o.x;  // (comment trimmed)
       const asp = Be.aspect || innerWidth / innerHeight;
+      const narrow = asp < 1;                                   // ??????= ???????
       const sp = faceShot(F, o, asp, GTF.safe, s && s.p && s.p.o);
-      const depth = Math.max(.5, sp.D - GTF.personOut);
+      const pOut = narrow ? GTF.personOutPortrait : GTF.personOut;
+      const depth = Math.max(.5, sp.D - pOut);
       const tanY2 = Math.tan(sp.fovY / 2), tanX2 = tanY2 * asp;
       const halfNdc = (F.size.x / 2) / Math.max(.2, sp.D * tanX2);
-      const target = clamp(Math.max(halfNdc + (GTF.edgeNdc || .07), GTF.sideNdc || .78), .3, .92);
+      const sideWant = (narrow ? GTF.sideNdcPortrait : GTF.sideNdc) || .78;
+      const target = clamp(Math.max(halfNdc + (GTF.edgeNdc || .07), sideWant), .3, .96);
       const off = Math.max(.45, target * tanX2 * depth) * GTF.personSide;
-      return [F.c.x + o.x * GTF.personOut + px * off, F.c.z + o.z * GTF.personOut + pz * off];
+      return [F.c.x + o.x * pOut + px * off, F.c.z + o.z * pOut + pz * off];
     }
     function wallBox(m = .35) {
       let b = null;
@@ -15153,7 +15157,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     let lastFaceNdc = null;  // (comment trimmed)
     // 到站讲解时：镜头对着展品、把人物落在画面一侧（产品 + 讲解人），并收起漫游 HUD，
     // 画面更"满"（略收视野 + 更近的距离）。可在导览条上切换「正式画面 / 普通视角」。
-    const GTF={on:true,faceCam:true,faceSign:1,zoom:.78,safe:{x:.06,top:.05,bottom:.20},teleport:true,minDist:1.4,maxDist:6,fovMin:34,fovMax:78,personSide:1,personOut:.3,edgeNdc:.07,sideNdc:.78,biasFallback:.22,flipFace:false,back0:.9,backR:.8,off0:.7,offR:.5,side:1,bias:.45,lookUp:.05,eyeUp:.18};
+    const GTF={on:true,faceCam:true,faceSign:1,zoom:.78,safe:{x:.06,top:.05,bottom:.20},teleport:true,minDist:1.4,maxDist:6,fovMin:34,fovMax:78,personSide:1,personOut:.3,personOutPortrait:.5,artFill:.82,artFillPortrait:1,edgeNdc:.07,sideNdc:.78,sideNdcPortrait:.95,biasFallback:.22,flipFace:false,back0:.9,backR:.8,off0:.7,offR:.5,side:1,bias:.45,lookUp:.05,eyeUp:.18};
     window.ShowroomFormalShot=GTF;
     (function(){
       const st=document.createElement('style');
