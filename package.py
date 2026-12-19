@@ -169,11 +169,35 @@ README = """展厅离线展示包
 2. Windows 双击「启动.bat」；macOS / Linux 运行「start.sh」。
    需要本机已安装 Python 3（https://www.python.org/downloads/）。
 3. 浏览器会自动打开 http://127.0.0.1:8090/ ；关闭命令行窗口即结束展示。
+   也可以直接双击 index.html 打开（已改成随包相对路径，无需服务器即可看展）。
 
 说明：
 - 本包是**只读**的展厅快照，不连接平台、不上传任何数据。
 - 素材与 3D 引擎都在本目录内，可离线运行。
 """
+
+
+def offline_paths(document):
+    """把离线页面里的资源前缀改成随包相对路径（../assets/ → assets/，/media/ → media/）。"""
+    if isinstance(document, bytes):
+        text = document.decode("utf-8")
+        out = _offline_paths_text(text).encode("utf-8")
+        return out
+    return _offline_paths_text(document)
+
+
+def _offline_paths_text(text):
+    for a, b in (("'../assets/", "'assets/"), ('"../assets/', '"assets/'),
+                 ("'../media/", "'media/"), ('"../media/', '"media/'),
+                 ("'/media/", "'media/"), ('"/media/', '"media/'),
+                 ("`/media/", "`media/"), ("/media/${", "media/${")):
+        text = text.replace(a, b)
+    # 离线包不做语言切换，也不存在 /lang.js、favicon 这些站点文件
+    for tag in ('<script src="/lang.js"></script>', '<link rel="icon" href="/favicon.ico">',
+                '<link rel="manifest" href="/manifest.webmanifest">',
+                '<link rel="apple-touch-icon" href="/icon-192.png">'):
+        text = text.replace(tag, "")
+    return text
 
 
 def media_rows(db, hall):
@@ -187,6 +211,9 @@ def build(db, company, hall):
     """Return (zip bytes, safe filename). Raises scene.SceneError for 404 / 403."""
     row, assets = scene.hall_live(db, hall, company=company)
     document, _policy = scene.scene_html(None, row, "live", assets, portal=True, nav=OFFLINE_NAV)
+    # 在线页面用 ../assets/ 是为了从 /portal/hall/<id> 回到 /portal/assets/；
+    # 离线包解压后 index.html 就躺在 assets/ 旁边，用相对路径才能「双击直接打开」。
+    document = offline_paths(document)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as bundle:
         bundle.writestr("index.html", document)
@@ -194,6 +221,9 @@ def build(db, company, hall):
         bundle.writestr("启动.bat", LAUNCH_BAT)
         bundle.writestr("start.sh", LAUNCH_SH)
         bundle.writestr("README.txt", README)
+        # KTX2Loader 会 import ../../build/three-bridge.js：在线时由服务端生成，
+        # 离线包里必须一起带上，否则压缩贴图（材质）加载失败。
+        bundle.writestr("assets/ktx2/build/three-bridge.js", scene.ktx2_three_bridge())
         for name in BUNDLE_DIRS:
             base = RUNTIME / name
             if not base.is_dir():

@@ -1633,11 +1633,18 @@ class PackageTest(PilotServer):
             names = set(bundle.namelist())
             index = bundle.read("index.html").decode()
         for name in ("index.html", "start.py", "启动.bat", "start.sh", "README.txt",
-                     f"media/{self.media}", "assets/ktx2/build/three.module.js"):
+                     f"media/{self.media}", "assets/ktx2/build/three.module.js",
+                     "assets/ktx2/build/three-bridge.js"):          # 服务端生成的桥接文件必须一起打包
             self.assertIn(name, names)
         self.assertIn("本机展示", index)
         self.assertNotIn("返回门户", index)
         self.assertNotIn("/workbench", index)
+        # 双击打开也要能用：资源前缀是随包相对路径，不能残留 ../assets/ 或绝对 /media/
+        self.assertNotIn("../assets/", index)
+        self.assertNotIn("/media/", index)
+        self.assertIn("'assets/ktx2/", index)
+        self.assertNotIn("/lang.js", index)
+        self.assertNotIn("/manifest.webmanifest", index)
         # 别家企业 / 平台账号 / 基础版套餐都不能下载
         self.request("export/hall/7", self.login("bravo"), status=404)
         self.request("export/hall/8", alpha, status=404)
