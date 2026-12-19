@@ -999,6 +999,17 @@ class PortalTest(PortalSeedMixin, PilotServer):
         self.assertIn("__V3_THREE", bridge)
         self.request("portal/assets/ktx2/addons/loaders/KTX2Loader.js", "")   # 引擎依赖链
         self.request("portal/assets/rocketbox/web/business-male-01.glb", "", binary=True)
+        # Rocketbox 真实动作片段（Microsoft, MIT）随运行时发布：两个性别的 GLB + 官方 index.json
+        for name in ("rocketbox-anims-female.glb", "rocketbox-anims-male.glb", "index.json"):
+            body = self.request(f"portal/assets/rocketbox/anim/{name}", "", binary=True)[1]
+            self.assertGreater(len(body), 1000 if name.endswith(".glb") else 500)
+        meta = json.loads(self.request("portal/assets/rocketbox/anim/index.json", "")[1])
+        self.assertEqual(meta["fps"], 30)
+        self.assertEqual(len(meta["clips"]), 25)
+        names = [c["name"] for c in meta["clips"]]
+        self.assertIn("walk", names)
+        walk = next(c for c in meta["clips"] if c["name"] == "walk")
+        self.assertGreater(walk["speed"]["female"], 0)      # walk 原速（脚不打滑靠它对齐）
         self.request("portal/assets/../deploy/install.sh", "", status=404)
         self.request("portal/assets/nope.js", "", status=404)
         self.request("assets/ktx2/build/three.module.js", "", status=401)  # 引擎路径仍受会话保护

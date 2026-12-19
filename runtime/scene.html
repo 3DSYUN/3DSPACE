@@ -15115,7 +15115,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     const DEF = {
       tourNotes: {},
  badgeTitle:"产品顾问",badgeWidth:85,badgeHeight:37,badgeX:0,badgeY:0,badgeZ:0,badgeFinish:"white",
-      show: true, gender: "female", name: "", voice: true, followLogo: true, logo: null,
+      show: true, gender: "female", motion: "auto", name: "", voice: true, followLogo: true, logo: null,
       greet: "您好，欢迎来到我们的数字展厅！我是您的导购{name}。我可以带您参观，也可以为您介绍展品。",
       contact: "电话：请在设置里填写\n邮箱：请在设置里填写\n地址：请在设置里填写"
     };
@@ -15280,6 +15280,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     function rebuild() {
       const generation=++rbGeneration;rbAbort?.abort();rbAbort=null;rbMark(generation,"requested",{gender:CFG.gender});
       resetAvatarMotionState();
+      AV.ready=false;AV.sets={};AV.cur='';AV.from=null;AV.fade=1;AV.gender='';
       if (avatar) { anchor.remove(avatar); releaseAvatarTree(avatar); }
       avatar = build(CFG.gender); anchor.add(avatar); anchor.visible = !!CFG.show; place();
       lastAccent = accentHex();
@@ -15288,7 +15289,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     }
     function refreshBadge() { if(!avatar)return;const b=avatar.userData.parts.badge;if(!b)return;b.material.map?.dispose();b.material.map=badgeTexture();b.material.needsUpdate=true;adjustBadge(b); }
     function adjustBadge(b){const v=(k,d,l,h)=>Math.max(l,Math.min(h,Number.isFinite(+CFG[k])?+CFG[k]:d));if(!b.userData.base)b.userData.base=b.position.clone();b.position.copy(b.userData.base);const off=new T(v('badgeX',0,-50,50)/1000,v('badgeY',0,-50,50)/1000,v('badgeZ',0,-20,50)/1000).applyQuaternion(b.quaternion);b.position.add(off);b.scale.set(v('badgeWidth',85,40,140)/85,v('badgeHeight',37,20,80)/37,1);}
-    async function loadReal(gen,g){const ctrl=new AbortController();rbAbort=ctrl;try{rbStatus='加载写实模型';rbMark(gen,'start',{gender:g});const emb=window.__ROCKETBOX?.[g];let buf;if(emb){const bytes=Uint8Array.from(atob(emb),x=>x.charCodeAt(0));buf=bytes.buffer;}else{const r=await fetch(new URL('../assets/rocketbox/web/business-'+g+'-01.glb',location.href),{signal:ctrl.signal});if(!r.ok)throw Error('HTTP '+r.status);buf=await r.arrayBuffer();rbMark(gen,"download",{bytes:buf.byteLength});}if(gen!==rbGeneration||ctrl.signal.aborted){rbMark(gen,"stale-before-parse");return;}const loader=await window.ShowroomCreateAvatarLoader();if(gen!==rbGeneration||ctrl.signal.aborted){rbMark(gen,"stale-before-parse");return;}const gl=await new Promise((ok,no)=>loader.parse(buf,'',ok,no));rbMark(gen,"parsed");if(gen!==rbGeneration||ctrl.signal.aborted){releaseAvatarTree(gl.scene);rbMark(gen,"stale-parsed-released");return;}const model=gl.scene,root=new Xe(),bones={},morph=[];root.name='guide_avatar';root.add(model);model.traverse(o=>{o.userData.guide=true;if(o.isBone)bones[o.name.replace(/[ _]/g,'').toLowerCase()]=o;if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false;if(o.morphTargetDictionary)morph.push(o);}});const B=n=>bones['bip01'+n.toLowerCase()];const head=B('Head'),spine=B('Spine2');if(!head||!spine)throw Error('Bip01 skeleton missing');model.updateMatrixWorld(true);const wp=spine.getWorldPosition(new T()),x=g==='female'?.085:.1;const ray=new rc();ray.set(new T(x,wp.y+.012,2),new T(0,0,-1));const hit=ray.intersectObject(model,true)[0];const badge=new We(new Mn(.085,.037),new Hn({map:badgeTexture(),roughness:.45,polygonOffset:true,polygonOffsetFactor:-2}));spine.add(badge);badge.position.copy(spine.worldToLocal(new T(x,wp.y+.012,(hit?hit.point.z:.13)+.006)));badge.quaternion.copy(spine.getWorldQuaternion(new zt()).invert());root.userData.parts={head,badge};const rest={};for(const k in bones)rest[k]=bones[k].quaternion.clone();root.userData.rb={bones,rest,morph,root:model,blinkNext:0,blinkStart:-100};for(const mesh of morph)mesh.morphTargetInfluences?.fill(0);if(avatar){anchor.remove(avatar);releaseAvatarTree(avatar);}avatar=root;anchor.add(root);refreshBadge();rbStatus='写实模型已加载';rbMark(gen,'mounted');if(!panel.hidden)render();}catch(e){if(ctrl.signal.aborted||gen!==rbGeneration){rbMark(gen,"cancelled");return;}if(gen===rbGeneration){rbStatus='写实模型加载失败: '+e.message;console.warn(rbStatus);if(!panel.hidden)render();}}finally{if(rbAbort===ctrl)rbAbort=null;}}
+    async function loadReal(gen,g){const ctrl=new AbortController();rbAbort=ctrl;try{rbStatus='加载写实模型';rbMark(gen,'start',{gender:g});const emb=window.__ROCKETBOX?.[g];let buf;if(emb){const bytes=Uint8Array.from(atob(emb),x=>x.charCodeAt(0));buf=bytes.buffer;}else{const r=await fetch(new URL('../assets/rocketbox/web/business-'+g+'-01.glb',location.href),{signal:ctrl.signal});if(!r.ok)throw Error('HTTP '+r.status);buf=await r.arrayBuffer();rbMark(gen,"download",{bytes:buf.byteLength});}if(gen!==rbGeneration||ctrl.signal.aborted){rbMark(gen,"stale-before-parse");return;}const loader=await window.ShowroomCreateAvatarLoader();if(gen!==rbGeneration||ctrl.signal.aborted){rbMark(gen,"stale-before-parse");return;}const gl=await new Promise((ok,no)=>loader.parse(buf,'',ok,no));rbMark(gen,"parsed");if(gen!==rbGeneration||ctrl.signal.aborted){releaseAvatarTree(gl.scene);rbMark(gen,"stale-parsed-released");return;}const model=gl.scene,root=new Xe(),bones={},morph=[];root.name='guide_avatar';root.add(model);model.traverse(o=>{o.userData.guide=true;if(o.isBone)bones[o.name.replace(/[ _]/g,'').toLowerCase()]=o;if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false;if(o.morphTargetDictionary)morph.push(o);}});const B=n=>bones['bip01'+n.toLowerCase()];const head=B('Head'),spine=B('Spine2');if(!head||!spine)throw Error('Bip01 skeleton missing');model.updateMatrixWorld(true);const wp=spine.getWorldPosition(new T()),x=g==='female'?.085:.1;const ray=new rc();ray.set(new T(x,wp.y+.012,2),new T(0,0,-1));const hit=ray.intersectObject(model,true)[0];const badge=new We(new Mn(.085,.037),new Hn({map:badgeTexture(),roughness:.45,polygonOffset:true,polygonOffsetFactor:-2}));spine.add(badge);badge.position.copy(spine.worldToLocal(new T(x,wp.y+.012,(hit?hit.point.z:.13)+.006)));badge.quaternion.copy(spine.getWorldQuaternion(new zt()).invert());root.userData.parts={head,badge};const rest={};for(const k in bones)rest[k]=bones[k].quaternion.clone();root.userData.rb={bones,rest,morph,root:model,blinkNext:0,blinkStart:-100};for(const mesh of morph)mesh.morphTargetInfluences?.fill(0);if(avatar){anchor.remove(avatar);releaseAvatarTree(avatar);}avatar=root;anchor.add(root);refreshBadge();rbStatus='写实模型已加载';rbMark(gen,'mounted');AV.ready=false;AV.sets={};AV.cur='';AV.from=null;AV.fade=1;avLoad(root.userData.rb,CFG.gender,gen);if(!panel.hidden)render();}catch(e){if(ctrl.signal.aborted||gen!==rbGeneration){rbMark(gen,"cancelled");return;}if(gen===rbGeneration){rbStatus='写实模型加载失败: '+e.message;console.warn(rbStatus);if(!panel.hidden)render();}}finally{if(rbAbort===ctrl)rbAbort=null;}}
     // v14.7 motion controller: time-based blending, independent of render FPS.
     // 走路由「实际位移速度」驱动相位：步频/步幅与身体移动一致，脚底才不会打滑。
     const MOT={mode:'idle',start:0,duration:0,weights:{},last:0,phase:0,speed:0,px:0,pz:0,frozen:null,blinkAt:2.8,blinkStart:-1,jaw:0};
@@ -15306,7 +15307,11 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     function gaitCurve(tbl,u){const n=tbl.length;let a=tbl[0],b=tbl[n-1];for(let i=0;i<n-1;i++){if(u>=tbl[i][0]&&u<=tbl[i+1][0]){a=tbl[i];b=tbl[i+1];break;}}const span=(b[0]-a[0])||1,t=(u-a[0])/span,s=t*t*(3-2*t);return a[1]+(b[1]-a[1])*s;}
     function resetAvatarMotionState(){MOT.mode='idle';MOT.start=performance.now()/1000;MOT.duration=0;MOT.weights={};MOT.last=0;MOT.phase=0;MOT.speed=0;MOT.px=0;MOT.pz=0;MOT.frozen=null;MOT.blinkAt=2.8;MOT.blinkStart=-1;MOT.jaw=0;WV.until=0;const G=avatar?.userData?.rb;if(G){if(G.root){G.root.position.y=Number.isFinite(G.restY)?G.restY:G.root.position.y;G.root.position.x=Number.isFinite(G.restX)?G.restX:G.root.position.x;}G.blinkNext=0;G.blinkStart=-100;for(const m of G.morph||[])m.morphTargetInfluences?.fill(0);}}
     const durations={idle:0,wave:3.2,nod:1.8,explain:6,walk:5,turn:3};
-    function playMotion(mode){if(!Object.hasOwn(durations,mode))return false; if(mode==='idle')WV.until=0;MOT.mode=mode;MOT.start=performance.now()/1000;MOT.duration=durations[mode];return true;}
+    function playMotion(mode){if(!Object.hasOwn(durations,mode))return false; if(mode==='idle')WV.until=0;
+      let dur=durations[mode];
+      // 有真实片段时，招手播完整段（片段长度由官方动作决定），避免播到一半被切回。
+      if(mode==='wave'&&AV.ready&&AV.sets.wave&&AV.sets.wave.dur)dur=Math.min(9,AV.sets.wave.dur);
+      MOT.mode=mode;MOT.start=performance.now()/1000;MOT.duration=dur;return true;}
     function animateReal(G,t){
       const dt=Math.min(.1,Math.max(0,t-(MOT.last||t)));MOT.last=t;
       let elapsed=t-MOT.start;if(MOT.duration&&elapsed>=MOT.duration){MOT.mode='idle';MOT.duration=0;}
@@ -15330,7 +15335,18 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       const rq=G.root.getWorldQuaternion(new zt());
       const AX={x:new T(1,0,0).applyQuaternion(rq),y:new T(0,1,0).applyQuaternion(rq),z:new T(0,0,1).applyQuaternion(rq)};
       const joint=(key,rots,extra)=>{const b=G.bones[key],rest=G.rest[key];if(!b||!rest)return;b.quaternion.copy(rest);for(const ax of rots){if(!ax||!ax[1])continue;const a=ax[0].clone().applyQuaternion(b.getWorldQuaternion(new zt()).invert()).normalize();b.rotateOnAxis(a,ax[1]);}if(extra){extra.x&&b.rotateX(extra.x);extra.y&&b.rotateY(extra.y);extra.z&&b.rotateZ(extra.z);}};
-      const breath=REDUCED?0:Math.sin(t*1.65), sway=REDUCED?0:Math.sin(t*.75), gesture=w.explain*(.6+.4*Math.sin(elapsed*2.1));
+      const gesture=w.explain*(.6+.4*Math.sin(elapsed*2.1));
+      const useClips=AV.ready&&CFG.motion!=='procedural';
+      if(useClips){
+        // 真实动作片段：整体姿态由 mocap 驱动（走路按实际速度对齐原速）
+        avTick(G,dt,MOT.speed,speaking);
+        // 在片段姿态之上叠加视线跟随 / 点头 / 转身（绕角色自身轴旋转，不改写片段里的骨骼动作）
+        const spinOn=(b,ax,ang)=>{if(!b||!ang)return;b.updateWorldMatrix(true,false);const a=ax.clone().applyQuaternion(b.getWorldQuaternion(new zt()).invert()).normalize();b.rotateOnAxis(a,ang);};
+        spinOn(G.bones.bip01neck,AX.y,look.yaw*.3);
+        spinOn(G.bones.bip01head,AX.y,look.yaw*.5-.28*(REDUCED?0:w.turn)*Math.sin(elapsed*1.6));
+        spinOn(G.bones.bip01head,AX.x,-look.pitch*.55+.12*w.nod*Math.sin(elapsed*5));
+      } else {
+      const breath=REDUCED?0:Math.sin(t*1.65), sway=REDUCED?0:Math.sin(t*.75);
       const sw=Math.sin(phase), cw=Math.cos(phase+GAIT.armPhase), armAmp=GAIT.arm*stepScale*walk*cw;
       // 手臂绕「角色横向轴」摆动：与同侧腿天然反相，且不受 GLB 骨骼轴向影响；
       // 原来用骨骼局部 Z 旋转，方向取决于绑定姿态，结果就是同手同脚。
@@ -15368,9 +15384,109 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         joint(key('foot'),[[AX.x,ank]]);
         joint(key('toe0'),[[AX.x,toe]]);
       }
+      }
       if(!G.blinkNext)G.blinkNext=t+2.2;if(t>=G.blinkNext){G.blinkStart=t;G.blinkNext=t+2.5+Math.random()*3;}const bt=t-(G.blinkStart??-100),blinkDuration=.32,bl=bt>=0&&bt<blinkDuration?Math.sin(Math.PI*bt/blinkDuration):0;
       MOT.jaw+=((speaking?.22+.22*Math.sin(t*12):0)-MOT.jaw)*(1-Math.exp(-dt*15));const smile=.19+.28*w.wave+.12*w.explain;
       const vals={AK_09_EyeBlinkLeft:bl,AK_10_EyeBlinkRight:bl,AK_25_JawOpen:MOT.jaw,AK_44_MouthSmileLeft:smile,AK_45_MouthSmileRight:smile,AK_03_BrowInnerUp:.08+.12*gesture};const faceBlend=1-Math.exp(-Math.max(.001,dt)*18);for(const m of G.morph)for(const [n,v] of Object.entries(vals)){const i=m.morphTargetDictionary?.[n];if(i===undefined||!m.morphTargetInfluences)continue;const p=Number.isFinite(m.morphTargetInfluences[i])?m.morphTargetInfluences[i]:0;m.morphTargetInfluences[i]=Math.max(0,Math.min(1,p+(v-p)*faceBlend));}
+    }
+    // ---------- v14.8 真实动作片段（Microsoft Rocketbox animations, MIT, 30fps） ----------
+    // 官方 index.json 给出每段的循环 / 时长 / 原速（m/s）与根位移轴；按性别分两个 GLB
+    // （female 1.3 MB / male 1.5 MB，放在 assets/rocketbox/anim/）。走路按「原速对齐」播放：
+    // timeScale = 实际速度 / 片段原速，脚就不会打滑；in-place 片段保留竖向起伏、去掉水平位移。
+    const AV={ready:false,loading:false,gender:'',sets:{},meta:null,cur:'',from:null,fade:1,gap:.34};
+    const AV_INPLACE=new Set(['walk','stroll','walk_start','walk_stop','turn_left_90','turn_right_90',
+                              'sit_down_chair','stand_up_chair','sit_down_table','stand_up_table']);
+    const AVQ=new zt(),AVQ2=new zt(),AVP=new T(),AVT=new T();
+    function avClipMeta(name){const l=(AV.meta&&AV.meta.clips)||[];return l.find(x=>x.name===name)||null}
+    function avSpeed(name){const c=avClipMeta(name),g=(AV.meta&&AV.meta.skeletons)||{};
+      return Number(c&&c.speed&&c.speed[AV.gender])||Number((g[AV.gender]||{}).walkSpeed)||1.2}
+    function avDur(name){const c=avClipMeta(name);return Number(c&&c.duration&&c.duration[AV.gender])||1.2}
+    function avLoops(name){const c=avClipMeta(name);return c?!!c.loop:true}
+    function avBuildSet(G,clip){
+      const map=new Map(),name=clip.name||'';
+      for(const tr of clip.tracks||[]){
+        const dot=tr.name.lastIndexOf('.');if(dot<0)continue;
+        const node=tr.name.slice(0,dot).replace(/[ _]/g,'').toLowerCase(),prop=tr.name.slice(dot+1);
+        if(prop!=='quaternion'&&prop!=='position')continue;
+        const b=G.bones[node];if(!b)continue;
+        let rec=map.get(node);if(!rec){rec={};map.set(node,rec)}
+        try{rec[prop==='quaternion'?'q':'p']={interp:tr.createInterpolant()}}catch(e){continue}
+      }
+      const hip=G.bones.bip01pelvis;
+      AV.sets[name]={map,dur:Number(clip.duration)||avDur(name),loop:avLoops(name),
+                     speed:avSpeed(name),inPlace:AV_INPLACE.has(name),time:0,
+                     hips:hip?{x:hip.position.x,z:hip.position.z}:null};
+      return true;
+    }
+    function avWrite(G,set,tA,from,fromT,wFrom){
+      if(!set)return false;
+      const ta=set.loop?((tA%set.dur)+set.dur)%set.dur:Math.min(tA,set.dur);
+      for(const [node,ra] of set.map){
+        const b=G.bones[node];if(!b)continue;
+        if(ra.q){
+          b.quaternion.fromArray(ra.q.interp.evaluate(ta));
+          const rb=from&&from.map.get(node);
+          if(rb&&rb.q&&wFrom>.002){
+            const tb=from.loop?((fromT%from.dur)+from.dur)%from.dur:Math.min(fromT,from.dur);
+            AVQ2.fromArray(rb.q.interp.evaluate(tb));b.quaternion.slerp(AVQ2,wFrom);
+          }
+        }
+        if(ra.p){
+          const v=ra.p.interp.evaluate(ta);
+          // in-place 片段：保留竖向起伏，水平位移固定在绑定姿态上（由 walk 速度负责前进）
+          b.position.set(set.inPlace&&set.hips?set.hips.x:v[0],v[1],set.inPlace&&set.hips?set.hips.z:v[2]);
+        }
+      }
+      return true;
+    }
+    function avTarget(speed,speaking){
+      if(speed>.07)return {name:'walk',rate:Math.max(.5,Math.min(1.9,speed/avSpeed('walk')))};
+      if(MOT.mode==='wave')return {name:'wave'};
+      if(MOT.mode==='explain'||speaking)return {name:'talk'};
+      return {name:'idle'};
+    }
+    function avTick(G,dt,speed,speaking){
+      if(!AV.ready)return false;
+      const tgt=avTarget(speed,speaking),name=tgt.name,set=AV.sets[name];
+      if(!set)return false;
+      if(name!==AV.cur){
+        if(AV.cur&&AV.sets[AV.cur])AV.from={name:AV.cur,time:AV.sets[AV.cur].time};
+        AV.cur=name;AV.fade=AV.from?0:1;
+      }
+      set.time=(set.time||0)+dt*(tgt.rate||1);
+      if(AV.from)AV.from.time+=dt;
+      if(AV.from){AV.fade=Math.min(1,AV.fade+dt/AV.gap);if(AV.fade>=1)AV.from=null;}
+      const fs=AV.from?AV.sets[AV.from.name]:null;
+      return avWrite(G,set,set.time,fs,AV.from?AV.from.time:0,AV.from?1-AV.fade:0);
+    }
+    async function avLoad(G,gender,gen){
+      if(!G||CFG.motion==='procedural')return false;
+      AV.loading=true;
+      try{
+        const base=new URL('../assets/rocketbox/anim/',location.href);
+        if(!AV.meta){
+          const rm=await fetch(new URL('index.json',base));
+          if(!rm.ok)throw Error('动作清单 HTTP '+rm.status);
+          AV.meta=await rm.json();
+        }
+        const file=((AV.meta.skeletons||{})[gender]||{}).file||('rocketbox-anims-'+gender+'.glb');
+        const rc=await fetch(new URL(file,base));
+        if(!rc.ok)throw Error('动作片段 HTTP '+rc.status);
+        const buf=await rc.arrayBuffer();
+        const loader=await window.ShowroomCreateAvatarLoader();
+        const gl=await new Promise((ok,no)=>loader.parse(buf,'',ok,no));
+        if(gen!==rbGeneration){AV.loading=false;return false}
+        AV.gender=gender;AV.sets={};AV.cur='';AV.from=null;AV.fade=1;
+        for(const clip of gl.animations||[])avBuildSet(G,clip);
+        AV.ready=Object.keys(AV.sets).length>0;
+        if(!AV.ready)throw Error('没有可用动作片段');
+        rbStatus='真实动作片段已加载（'+Object.keys(AV.sets).length+' 段 · '+AV.gender+'）';
+      }catch(e){
+        AV.ready=false;AV.cur='';AV.from=null;
+        rbStatus='真实动作不可用，回退程序化动作：'+(e.message||e);
+        console.warn(rbStatus,e);
+      }finally{AV.loading=false;if(!panel.hidden)render();}
+      return AV.ready;
     }
     let lastAccent = -1, lastLogo = null;
 
@@ -15458,6 +15574,8 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       if (edit) {
         h += `<div class="gdSec">导购设置（编辑模式可见）</div><div class="gdSet"><div class="gdSec">v14.2 动作预览（原地）</div><div class="gdBtns">${[["idle","待机"],["wave","招手"],["nod","点头"],["explain","讲解"],["walk","步态预演"],["turn","转身预演"]].map(([k,n])=>`<button type="button" data-gd="motion-${k}">${n}</button>`).join("")}</div><p>${esc(rbStatus)}</p><label>职位</label><input type="text" data-gdk="badgeTitle" value="${esc(CFG.badgeTitle)}"><label>胸牌底色</label><button type="button" data-gd="badge-finish">${CFG.badgeFinish}</button>${[["badgeWidth","宽度",40,140],["badgeHeight","高度",20,80],["badgeX","左右",-50,50],["badgeY","上下",-50,50],["badgeZ","前后",-20,50]].map(([k,n,a,b])=>`<label>${n} mm</label><input type="range" data-gdk="${k}" min="${a}" max="${b}" value="${CFG[k]}">`).join("")}
           <div class="seg2"><button type="button" data-gd="g-female" class="${CFG.gender === "female" ? "on" : ""}">女士</button><button type="button" data-gd="g-male" class="${CFG.gender === "male" ? "on" : ""}">男士</button></div>
+          <label>动作来源（真实 mocap 片段 / 程序化）</label>
+          <div class="seg2"><button type="button" data-gd="m-auto" class="${CFG.motion !== "procedural" ? "on" : ""}">真实动作片段</button><button type="button" data-gd="m-proc" class="${CFG.motion === "procedural" ? "on" : ""}">程序化</button></div>
           <label class="ck"><input type="checkbox" data-gdk="show" ${CFG.show ? "checked" : ""}> 在展厅中显示数字人</label>
           <label>称呼（留空则用默认：小艾 / 小安）</label><input type="text" data-gdk="name" value="${esc(CFG.name)}" maxlength="12">
           <label>欢迎语（{name} 会替换成称呼）</label><textarea data-gdk="greet">${esc(CFG.greet)}</textarea>
@@ -15505,6 +15623,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       else if(a.startsWith("motion-")){playMotion(a.slice(7));if(a==="motion-idle")WV.until=0;}
       else if(a==="badge-finish"){CFG.badgeFinish=CFG.badgeFinish==="white"?"silver":"white";save();refreshBadge();render();}
       else if (a === "g-female" || a === "g-male") { const g = a === "g-male" ? "male" : "female"; if (g !== CFG.gender) { CFG.gender = g; save(); rebuild(); refreshBadge(); render(); wave(); } }
+      else if (a === "m-auto" || a === "m-proc") { const m = a === "m-proc" ? "procedural" : "auto"; if (m !== CFG.motion) { CFG.motion = m; save(); rebuild(); render(); } }
       else if (a === "logo") panel.querySelector("#gdLogoFile").click();
       else if (a === "reset") { CFG = Object.assign({}, DEF, { show: CFG.show }); save(); loadCustomLogo(); rebuild(); render(); }
     });
@@ -15661,9 +15780,11 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     function apply(g) {
       const ok = {}; for (const k in DEF) if (k in g) ok[k] = g[k];
       if (ok.gender && ok.gender !== "male" && ok.gender !== "female") delete ok.gender;
+      if (ok.motion && ok.motion !== "auto" && ok.motion !== "procedural") delete ok.motion;
       const gChanged = ok.gender && ok.gender !== CFG.gender;
+      const mChanged = ok.motion && ok.motion !== CFG.motion;
       Object.assign(CFG, ok); save(); loadCustomLogo();
-      gChanged ? rebuild() : (anchor.visible = !!CFG.show, refreshBadge());
+      (gChanged || mChanged) ? rebuild() : (anchor.visible = !!CFG.show, refreshBadge());
       panel.hidden || render();
     }
 
@@ -15675,6 +15796,9 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       get mode(){return MOT.mode},get phase(){return MOT.phase},get speed(){return MOT.speed},
       get weights(){return Object.assign({},MOT.weights)},get frozen(){return MOT.frozen},
       get bones(){return Object.keys((avatar?.userData?.rb?.bones)||{})},
+      get clips(){return {ready:AV.ready,loading:AV.loading,gender:AV.gender,cur:AV.cur,from:AV.from&&AV.from.name,
+                          names:Object.keys(AV.sets),loading2:rbStatus,time:AV.ready&&AV.sets[AV.cur]?+AV.sets[AV.cur].time.toFixed(2):null,
+                          clipSpeed:AV.ready&&AV.sets[AV.cur]?AV.sets[AV.cur].speed:null,motion:CFG.motion}},
       get gait(){return GAIT},
       // 自检用：把关键关节换算到角色自身坐标（+Z 前、+X 左、+Y 上），可逐相位核对步态。
       probe(){const G=avatar?.userData?.rb;if(!G||!G.root)return null;const out={};for(const k of ['bip01pelvis','bip01head','bip01lhand','bip01rhand','bip01lfoot','bip01rfoot','bip01ltoe0','bip01rtoe0']){const b=G.bones[k];if(!b)continue;const p=anchor.worldToLocal(b.getWorldPosition(new T()));out[k.replace('bip01','')]=[+p.x.toFixed(3),+p.y.toFixed(3),+p.z.toFixed(3)];}return out},
