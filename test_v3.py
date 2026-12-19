@@ -51,8 +51,6 @@ class V3Test(PilotServer):
         self.request("grant", self.root, {"company": 1, "template": 1, "mode": "allow"}, 303)
         self.request("hall", self.alpha, {"template": 1, "name": "Copy"}, 303)
         copied = self.state(self.alpha, "scene/2-edit")["config"]
-        with w.database() as db:
-            cfg["v3"]["floor"] = scene.bases.floor(db)   # 地板材质由基础库统一
         self.assertEqual(copied["v3"], cfg["v3"])
         self.assertEqual(copied["architecture"]["grilles"][0]["finish"], "walnut")
         # Enterprise may retune lighting and realism...
@@ -61,10 +59,8 @@ class V3Test(PilotServer):
         preview = self.state(self.alpha, "scene/2-preview")["config"]["v3"]
         self.assertEqual(preview["quality"], "clean")
         self.assertEqual(preview["lights"]["level"], .6)
-        # ...but the floor material is a platform base-library item, so the forged one is ignored.
-        with w.database() as db:
-            base_floor = scene.bases.floor(db)
-        self.assertEqual(preview["floor"], base_floor)
+        # 地面材质改为「部件库 → A1 地板」按模板/展厅各自设置，企业自己选的就生效。
+        self.assertEqual(preview["floor"], "marble_white")
         # ...but the grille finish belongs to the locked building.
         locked = json.loads(json.dumps(copied))
         locked["architecture"]["grilles"][0]["finish"] = "black"
@@ -72,38 +68,63 @@ class V3Test(PilotServer):
 
     def test_v4_settings_persist(self):
         cfg = self.state(self.root, f"scene/{self.design}-edit")["config"]
-        cfg["v3"] = {"quality":"real","planar":True,"dynamicShadows":True,"tileU":2.5,"tileV":.5,"tileRotation":45,"grilleVisible":False,"grilleGlow":.4,"materialOverrides":{"m12345678":"steel"},"lights":{"main":True,"cct":3500,"level":1.3}}
+        cfg["v3"] = {"quality":"real","floor":"oak","floorTint":0xcdae86,"planar":True,"dynamicShadows":True,"tileU":2.5,"tileV":.5,"tileRotation":45,"grilleVisible":False,"grilleGlow":.4,"materialOverrides":{"m12345678":"steel"},"lights":{"main":True,"cct":3500,"level":1.3}}
         self.save(self.root,self.design,cfg,0)
-        with w.database() as db:
-            cfg["v3"]["floor"] = scene.bases.floor(db)   # 地板材质由基础库统一写入
         self.assertEqual(self.state(self.root,f"scene/{self.design}-edit")["config"]["v3"],cfg["v3"])
         self.assertEqual(self.state(self.root,f"scene/{self.design}-preview")["config"]["v3"],cfg["v3"])
         for key in ("planar","dynamicShadows","grilleVisible"):
             with self.assertRaises(ValueError): scene.check_v3({key:1})
 
-    def test_floor_material_comes_from_the_base_library(self):
-        """地板材质是平台基础库项：平台在 /base 设一次，模板与企业展厅只继承、不能覆盖。"""
-        template = self.state(self.root, f"scene/{self.design}-edit")["config"]
-        self.assertIn("floor", template["v3"])
-        self.request("base", self.root, {"floor": "terrazzo"}, 303)
+    def test_floor_material_is_per_hall_with_base_default(self):
+        """地面材质：基础库只提供默认值，每个模板/展厅都能在 A1 地板里各自更换。"""
+        _, page = self.request("base", self.root)
+        for key in ("terrazzo", "marble_white", "marble_dark", "granite_dark", "microcement",
+                    "screed", "epoxy_gray", "epoxy_blue", "epoxy_green", "oak", "walnut",
+                    "carpet_gray", "carpet_blue", "polish_tile", "keep"):
+            self.assertIn(f'value="{key}"', page)
+        self.request("base", self.root, {"floor": "polish_tile"}, 303)
         self.request("base", self.root, {"floor": "<b>gold</b>"}, 400)
-        self.assertEqual(self.state(self.root, f"scene/{self.design}-edit")["config"]["v3"]["floor"], "terrazzo")
-        self.assertEqual(self.state(self.root, f"scene/{self.design}-preview")["config"]["v3"]["floor"], "terrazzo")
-        self.request(f"scene/{self.design}-publish", self.root, b"", rev=0)
-        self.request("grant", self.root, {"company": 1, "template": 1, "mode": "allow"}, 303)
-        self.request("hall", self.alpha, {"template": 1, "name": "Floors"}, 303)
-        self.assertEqual(self.state(self.alpha, "scene/2-edit")["config"]["v3"]["floor"], "terrazzo")
-        # 企业伪造地板材质：保存成功，但渲染 / 预览一律回到基础库的值。
-        forged = self.state(self.alpha, "scene/2-edit")["config"]
-        forged["v3"]["floor"] = "marble_dark"
-        self.save(self.alpha, 2, forged, 0)
-        self.assertEqual(self.state(self.alpha, "scene/2-edit")["config"]["v3"]["floor"], "terrazzo")
-        self.assertEqual(self.state(self.alpha, "scene/2-preview")["config"]["v3"]["floor"], "terrazzo")
-        # 平台换基础库：全平台即时生效。
-        self.request("base", self.root, {"floor": "marble_white"}, 303)
-        self.assertEqual(self.state(self.alpha, "scene/2-preview")["config"]["v3"]["floor"], "marble_white")
-        # 只有基础库编辑器保留自己的值（可改）。
-        self.assertEqual(self.state(self.root, "scene/base-edit")["config"]["v3"]["floor"], "marble_white")
+        # 新建模板（standard 源）继承基础库的默认地面
+        self.request("template", self.root, {"name": "Floors", "description": "D", "source": "standard"}, 303)
+        with w.database() as db:
+            hall = db.execute("""select d.hall from template_designs d join templates t on t.id=d.template
+                                 order by t.id desc limit 1""").fetchone()[0]
+        self.assertEqual(self.state(self.root, f"scene/{hall}-edit")["config"]["v3"]["floor"], "polish_tile")
+        # 模板自己换材质 + 颜色微调 + 花纹大小：允许并保存
+        cfg = self.state(self.root, f"scene/{hall}-edit")["config"]
+        cfg["v3"].update({"floor": "epoxy_blue", "floorTint": 0x35526e, "tileU": .5, "tileV": .5})
+        self.save(self.root, hall, cfg, 0)
+        out = self.state(self.root, f"scene/{hall}-preview")["config"]["v3"]
+        self.assertEqual(out["floor"], "epoxy_blue")
+        self.assertEqual(out["floorTint"], 0x35526e)
+        # 发布给企业：企业展厅继承模板的地面，再自己换成别的
+        self.request(f"scene/{hall}-publish", self.root, b"", rev=1)
+        self.request("grant", self.root, {"company": 1, "template": 2, "mode": "allow"}, 303)
+        self.request("hall", self.alpha, {"template": 2, "name": "Floors"}, 303)
+        with w.database() as db:
+            hid = db.execute("select max(id) from halls").fetchone()[0]
+        self.assertEqual(self.state(self.alpha, f"scene/{hid}-edit")["config"]["v3"]["floor"], "epoxy_blue")
+        cfg2 = self.state(self.alpha, f"scene/{hid}-edit")["config"]
+        cfg2["v3"].update({"floor": "carpet_gray", "tileU": 1.5, "tileV": 1.5, "tileRotation": 45})
+        self.save(self.alpha, hid, cfg2, 0)
+        out2 = self.state(self.alpha, f"scene/{hid}-preview")["config"]["v3"]
+        self.assertEqual(out2["floor"], "carpet_gray")
+        self.assertEqual(out2["tileU"], 1.5)
+        self.assertEqual(out2["tileRotation"], 45)
+        # 基础库默认值不受影响
+        self.assertEqual(self.state(self.root, "scene/base-edit")["config"]["v3"]["floor"], "polish_tile")
+
+    def test_floor_panel_and_material_validation(self):
+        """A1 地板面板随页面下发；材质与颜色/花纹数值都会被校验。"""
+        page = self.request(f"scene/{self.design}-edit", self.root)[1]
+        for mark in ("ShowroomFloorPanel", "flBox", "floorSample", "floorPreset",
+                     "flSw", "flTint", "flSize", "flRot", "\u5730\u9762\u6750\u8d28"):
+            self.assertIn(mark, page)
+        scene.check_v3({"floor": "polish_tile", "floorTint": 0xffffff, "tileU": .5, "tileV": 3, "tileRotation": 90})
+        for bad in ({"floor": "wood"}, {"floorTint": -1}, {"floorTint": 1.5}, {"floorTint": "x"},
+                    {"floorTint": 0x1000000}, {"tileU": 0}, {"tileRotation": 999}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                scene.check_v3(bad)
 
     def test_runtime_bundles_v3_module(self):
         page = self.request(f"scene/{self.design}-edit", self.root)[1]

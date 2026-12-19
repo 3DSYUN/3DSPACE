@@ -47,8 +47,10 @@ def ktx2_three_bridge():
             "this.isCompressedArrayTexture=true;this.image.depth=d;this.wrapR=1001}}"
             "export class CompressedCubeTexture extends T.CompressedTexture{constructor(i,f,t){super(undefined,i[0].width,"
             "i[0].height,f,t,301);this.isCompressedCubeTexture=true;this.isCubeTexture=true;this.image=i}}" + consts).encode()
-BRIDGE = ("arc_geometry.js","architecture.js","poster_geometry.js","v3_render.js","scene.js")
-V3_ENUMS = {"quality":("clean","real","auto"),"floor":("keep","marble_white","marble_dark","terrazzo")}
+BRIDGE = ("arc_geometry.js","architecture.js","poster_geometry.js","v3_render.js","floor_panel.js","scene.js")
+V3_ENUMS = {"quality":("clean","real","auto"),"floor":(
+    "keep","marble_white","marble_dark","granite_dark","terrazzo","microcement","screed",
+    "epoxy_gray","epoxy_blue","epoxy_green","oak","walnut","carpet_gray","carpet_blue","polish_tile")}
 V3_RANGES = {"reflect":(0,2),"gloss":(.02,1),"metal":(0,2),"wallOpacity":(.1,.8),"tileU":(.1,10),"tileV":(.1,10),"tileRotation":(-180,180),"grilleGlow":(0,2)}
 V3_LIGHTS = {"level":(0,2),"cct":(2700,6500),"spacing":(2,6)}
 
@@ -57,7 +59,7 @@ def check_v3(v3):
     """Lighting/realism settings are tenant-editable content, so keep them strictly typed."""
     def num(v,lo,hi):
         return type(v) in (int,float) and lo<=v<=hi
-    if not isinstance(v3,dict) or set(v3)-set(V3_ENUMS)-set(V3_RANGES)-{"lights","wallFade","grilleVisible","planar","dynamicShadows","materialOverrides"}:
+    if not isinstance(v3,dict) or set(v3)-set(V3_ENUMS)-set(V3_RANGES)-{"lights","wallFade","grilleVisible","planar","dynamicShadows","materialOverrides","floorTint"}:
         raise ValueError()
     import re
     overrides=v3.get("materialOverrides",{})
@@ -65,6 +67,8 @@ def check_v3(v3):
         raise ValueError("Invalid material overrides")
     for k in ("planar","dynamicShadows"):
         if k in v3 and type(v3[k]) is not bool: raise ValueError()
+    if "floorTint" in v3 and (type(v3["floorTint"]) is not int or not 0 <= v3["floorTint"] <= 0xFFFFFF):
+        raise ValueError("Invalid floor tint")
     if "grilleVisible" in v3 and type(v3["grilleVisible"]) is not bool:
         raise ValueError("Invalid grille visibility")
     if "wallFade" in v3 and type(v3["wallFade"]) is not bool:
@@ -144,13 +148,6 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
             config["guide"] = g
         except Exception:
             pass
-    # 地板材质同样以「基础库」为准：模板与企业都不能覆盖（改基础库即全平台生效）。
-    if base_floor:
-        v3 = config.get("v3")
-        if not isinstance(v3, dict):
-            v3 = {}
-        v3["floor"] = base_floor
-        config["v3"] = v3
     state = {"id":row["id"], "name":row["name"], "mode":mode,"templateDesign":studio and mode=="edit","studio":studio,
              "config":config,
              "rev":row["live_revision"] if live else row["revision"], "assets":assets,
@@ -306,8 +303,7 @@ def public_hall(h, db, hid, *, company=None, nav=None):
     listed in the industry portal, and gets a link back to the enterprise home.
     """
     row, assets = hall_live(db, hid, company=company)
-    return scene_page(h, row, "live", assets, portal=True, nav=nav, base_guide=bases.guide(db),
-                      base_floor=bases.floor(db))
+    return scene_page(h, row, "live", assets, portal=True, nav=nav, base_guide=bases.guide(db))
 
 
 def model_preview(h,db,user,aid):
@@ -507,8 +503,7 @@ def handle(h, db, user, post):
         assets = library.catalog(db,user["company"]) if mode=="edit" else [dict(x) for x in db.execute(
             """select distinct m.id,m.name,m.kind,m.size from media m join placements p on m.id=p.asset where p.hall=? and p.version=? and p.slot!='logo'""",
             (hid,"live" if mode=="live" else "draft"))]
-        return scene_page(h,row,mode,assets,studio=studio,guest=guest,base_guide=bases.guide(db),
-                          base_floor=bases.floor(db))
+        return scene_page(h,row,mode,assets,studio=studio,guest=guest,base_guide=bases.guide(db))
     header = h.headers.get("If-Match","")
     if header != str(row["revision"]):
         raise SceneError(409, "草稿已变更，请刷新后核对，不会覆盖其他人的修改。")
@@ -541,13 +536,6 @@ def handle(h, db, user, post):
         changed = db.execute("update hall_state set revision=revision+1 where hall=? and revision=?",(hid,rev))
         result = {"rev":rev+1,"logo":"data:image/png;base64,"+base64.b64encode(normalized).decode()}
     elif mode=="config":
-        # 地板材质由平台基础库统一：即使客户端伪造，保存时也一律覆盖回基础库的值。
-        forced_floor = bases.floor(db)
-        v3 = cfg.get("v3")
-        if not isinstance(v3, dict):
-            v3 = {}
-        v3["floor"] = forced_floor
-        cfg["v3"] = v3
         db.execute("delete from placements where hall=? and version='draft' and slot!='logo'",(hid,))
         for slot,aid in refs.items():
             item=db.execute("select kind from media where id=? and company=?",(aid,user["company"])).fetchone()

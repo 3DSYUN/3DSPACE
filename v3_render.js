@@ -129,31 +129,122 @@ if(outlines)v3Rooms=outlines;
 // ---- realism: procedural stone, box-projected live reflections, metal/lacquer env ----
 const v3R={on:false,rt:null,cam:null,floorMat:null,tex:{},mats:new Map(),floors:new Set(),
   boxMin:null,boxMax:null,probe:null,timer:0,fps:null};
+// 地面材质预设：程序化生成贴图（不占下载体积）。tint 是默认颜色，m 是一块花纹的物理尺寸（米）。
+const V3_FLOORS={
+  keep:{n:"保留现场地面",pat:"none",tint:0,reflect:.8,gloss:.08,m:2.4},
+  marble_white:{n:"白色大理石",pat:"vein",tint:0xe3e1dc,reflect:1.15,gloss:.06,m:2.4,slabs:2,vein:"rgba(110,112,122,"},
+  marble_dark:{n:"深色大理石",pat:"vein",tint:0x26282c,reflect:1.15,gloss:.06,m:2.4,slabs:2,vein:"rgba(220,214,200,"},
+  granite_dark:{n:"深色花岗岩",pat:"speckle",tint:0x2a2c30,reflect:1.2,gloss:.07,m:2.4,slabs:2,
+    specks:["#4a4d52","#6b6f74","#8d9196","#3b3e43","#a4a8ad"]},
+  terrazzo:{n:"水磨石",pat:"chips",tint:0xd3cfc6,reflect:.9,gloss:.12,m:2.4,slabs:2,
+    chips:["#8f8a82","#b9b3a8","#f4f1ea","#6d7278","#c7a98a"]},
+  microcement:{n:"微水泥 · 暖白",pat:"cloud",tint:0xded8d0,reflect:.75,gloss:.2,m:2.4},
+  screed:{n:"水泥自流平",pat:"cloud",tint:0xb8b6b2,reflect:.7,gloss:.22,m:3.6},
+  epoxy_gray:{n:"环氧地坪 · 浅灰",pat:"blob",tint:0xc9ccd0,reflect:1,gloss:.18,m:4.8},
+  epoxy_blue:{n:"环氧地坪 · 深蓝",pat:"blob",tint:0x35526e,reflect:1,gloss:.18,m:4.8},
+  epoxy_green:{n:"环氧地坪 · 草绿",pat:"blob",tint:0x4b6b52,reflect:1,gloss:.18,m:4.8},
+  oak:{n:"浅橡木地板",pat:"plank",tint:0xcdae86,reflect:.6,gloss:.3,m:2.4,grain:"rgba(150,116,72,.5)"},
+  walnut:{n:"胡桃木地板",pat:"plank",tint:0x6b4a34,reflect:.6,gloss:.28,m:2.4,grain:"rgba(48,30,18,.5)"},
+  carpet_gray:{n:"展厅地毯 · 深灰",pat:"pile",tint:0x6f7377,reflect:.3,gloss:.72,m:2.4,pile:["#5d6165","#7c8085","#666a6e"]},
+  carpet_blue:{n:"展厅地毯 · 蓝灰",pat:"pile",tint:0x5b6572,reflect:.3,gloss:.72,m:2.4,pile:["#4e5763","#68727f","#555f6b"]},
+  polish_tile:{n:"镜面抛光砖",pat:"tile",tint:0xe6e8ea,reflect:1.6,gloss:.04,m:2.4,slabs:2,grout:"rgba(120,124,130,.5)"}
+};
+function v3Hex(n){return "#"+("000000"+n.toString(16)).slice(-6)}
 function v3StoneTexture(kind,size){
   const key=kind+size;if(v3R.tex[key])return v3R.tex[key];
-  const rnd=ya(kind==="marble_dark"?17:kind==="terrazzo"?23:11);
+  const P=V3_FLOORS[kind]||V3_FLOORS.terrazzo;
+  const rnd=ya(kind.length*37+size), base=v3Hex(P.tint);
   const tex=pi(size,size,(c,w,h)=>{
-    const base={marble_white:"#e3e1dc",marble_dark:"#26282c",terrazzo:"#d3cfc6"}[kind];
+    const px=size/512, S=size;
     c.fillStyle=base;c.fillRect(0,0,w,h);
-    if(kind==="terrazzo"){
-      const chips=["#8f8a82","#b9b3a8","#f4f1ea","#6d7278","#c7a98a"];
-      for(let i=0;i<size*1.6;i++){c.fillStyle=chips[i%chips.length];c.globalAlpha=.55+rnd()*.4;
-        const r=size/512*(1+rnd()*4);c.beginPath();c.ellipse(rnd()*w,rnd()*h,r,r*(.5+rnd()*.5),rnd()*3,0,7);c.fill()}
-      c.globalAlpha=1;
-    }else{
-      const dark=kind==="marble_dark",vein=dark?"rgba(220,214,200,":"rgba(110,112,122,";
-      c.filter=`blur(${size/700}px)`;
-      for(let s=0;s<Math.round(size/22);s++){
+    if(P.pat==="vein"){
+      c.filter="blur("+(size/700)+"px)";
+      const dark=kind==="marble_dark";
+      for(let k=0;k<Math.round(S/22);k++){
         let x=rnd()*w,y=rnd()*h,a=rnd()*Math.PI;
-        c.strokeStyle=vein+(.05+rnd()*.2)+")";c.lineWidth=(.4+rnd()*2.2)*size/512;c.beginPath();c.moveTo(x,y);
-        for(let k=0;k<50;k++){a+=(rnd()-.5)*.5;x+=Math.cos(a)*size/40;y+=Math.sin(a)*size/40;c.lineTo(x,y)}
-        c.stroke();
+        c.strokeStyle=P.vein+(.05+rnd()*.2)+")";c.lineWidth=(.4+rnd()*2.2)*px;
+        c.beginPath();c.moveTo(x,y);
+        for(let j=0;j<50;j++){a+=(rnd()-.5)*.5;x+=Math.cos(a)*S/40;y+=Math.sin(a)*S/40;c.lineTo(x,y)}
+        c.stroke()
       }
       c.filter="none";
+    }else if(P.pat==="chips"){
+      for(let k=0;k<S*1.6;k++){
+        c.fillStyle=P.chips[k%P.chips.length];c.globalAlpha=.5+rnd()*.45;
+        const r=px*(1+rnd()*4);
+        c.beginPath();c.ellipse(rnd()*w,rnd()*h,r,r*(.5+rnd()*.5),rnd()*3,0,7);c.fill()
+      }
+      c.globalAlpha=1;
+    }else if(P.pat==="speckle"){
+      for(let k=0;k<S*3.2;k++){
+        c.fillStyle=P.specks[k%P.specks.length];c.globalAlpha=.35+rnd()*.5;
+        const r=px*(.6+rnd()*1.9);
+        c.beginPath();c.arc(rnd()*w,rnd()*h,r,0,7);c.fill()
+      }
+      c.globalAlpha=1;
+    }else if(P.pat==="blob"){
+      for(let k=0;k<16;k++){
+        const x=rnd()*w,y=rnd()*h,r=S*(.16+rnd()*.34);
+        const g=c.createRadialGradient(x,y,0,x,y,r);
+        const light=rnd()>.5;
+        g.addColorStop(0,light?"rgba(255,255,255,.16)":"rgba(0,0,0,.13)");
+        g.addColorStop(1,"rgba(0,0,0,0)");
+        c.fillStyle=g;c.beginPath();c.arc(x,y,r,0,7);c.fill()
+      }
+      c.globalAlpha=.5;c.strokeStyle="rgba(255,255,255,.10)";c.lineWidth=px;
+      for(let k=0;k<6;k++){c.beginPath();c.arc(rnd()*w,rnd()*h,S*(.2+rnd()*.5),rnd()*6,rnd()*6+1.4);c.stroke()}
+      c.globalAlpha=1;
+    }else if(P.pat==="cloud"){
+      for(let k=0;k<26;k++){
+        const x=rnd()*w,y=rnd()*h,r=S*(.1+rnd()*.26);
+        const g=c.createRadialGradient(x,y,0,x,y,r);
+        g.addColorStop(0,rnd()>.5?"rgba(255,255,255,.13)":"rgba(0,0,0,.1)");
+        g.addColorStop(1,"rgba(0,0,0,0)");
+        c.fillStyle=g;c.beginPath();c.arc(x,y,r,0,7);c.fill()
+      }
+      c.globalAlpha=.35;c.strokeStyle="rgba(255,255,255,.16)";c.lineWidth=px*1.6;
+      for(let k=0;k<7;k++){c.beginPath();c.arc(rnd()*w,rnd()*h,S*(.25+rnd()*.5),rnd()*6,rnd()*6+.9);c.stroke()}
+      c.globalAlpha=1;
+      for(let k=0;k<S*.6;k++){c.fillStyle="rgba(0,0,0,.05)";c.beginPath();c.arc(rnd()*w,rnd()*h,px*(.5+rnd()),0,7);c.fill()}
+    }else if(P.pat==="plank"){
+      const rows=12, rh=h/rows;
+      for(let r=0;r<rows;r++){
+        const y=r*rh, off=(r%2?w/3:0);
+        c.fillStyle="rgba(255,255,255,"+(rnd()*.05)+")";c.fillRect(0,y,w,rh);
+        c.strokeStyle=P.grain;c.lineWidth=px*.8;
+        for(let k=0;k<7;k++){
+          const gy=y+rh*(.15+rnd()*.7);
+          c.beginPath();c.moveTo(0,gy);
+          for(let x=0;x<=w;x+=w/6){c.lineTo(x,gy+(rnd()-.5)*rh*.28)}
+          c.stroke()
+        }
+        c.strokeStyle="rgba(0,0,0,.28)";c.lineWidth=px;
+        c.beginPath();c.moveTo(0,y+.5);c.lineTo(w,y+.5);c.stroke();
+        c.strokeStyle="rgba(0,0,0,.2)";
+        c.beginPath();c.moveTo(off+.5,y);c.lineTo(off+.5,y+rh);c.stroke()
+      }
+    }else if(P.pat==="pile"){
+      for(let k=0;k<S*5;k++){
+        c.fillStyle=P.pile[k%P.pile.length];c.globalAlpha=.4+rnd()*.5;
+        c.fillRect(rnd()*w,rnd()*h,px*(1+rnd()*1.6),px*(1+rnd()*1.6))
+      }
+      c.globalAlpha=.12;c.strokeStyle="#000";c.lineWidth=px*3;
+      for(let k=0;k<14;k++){c.beginPath();c.moveTo(rnd()*w,0);c.lineTo(rnd()*w,h);c.stroke()}
+      c.globalAlpha=1;
+    }else if(P.pat==="tile"){
+      c.globalAlpha=.35;c.filter="blur("+(S/300)+"px)";
+      for(let k=0;k<5;k++){c.strokeStyle="rgba(150,156,164,.5)";c.lineWidth=px*2;c.beginPath();c.moveTo(rnd()*w,0);c.lineTo(rnd()*w,h);c.stroke()}
+      c.filter="none";c.globalAlpha=1;
+      const g=c.createLinearGradient(0,h,w,0);
+      g.addColorStop(0,"rgba(255,255,255,.14)");g.addColorStop(.5,"rgba(255,255,255,0)");g.addColorStop(1,"rgba(255,255,255,.12)");
+      c.fillStyle=g;c.fillRect(0,0,w,h);
     }
-    // 2 × 2 slabs of 1.2 m with thin grout.
-    c.strokeStyle=kind==="marble_dark"?"rgba(0,0,0,.55)":"rgba(90,90,95,.35)";c.lineWidth=Math.max(1,size/512);
-    for(const v of [0,w/2]){c.beginPath();c.moveTo(v+.5,0);c.lineTo(v+.5,h);c.stroke();c.beginPath();c.moveTo(0,v+.5);c.lineTo(w,v+.5);c.stroke()}
+    if(P.slabs){
+      c.strokeStyle=P.grout||(kind==="marble_dark"?"rgba(0,0,0,.55)":"rgba(90,90,95,.35)");
+      c.lineWidth=Math.max(1,px);
+      const n=P.slabs,step=w/n;
+      for(let i=1;i<n;i++){c.beginPath();c.moveTo(i*step+.5,0);c.lineTo(i*step+.5,h);c.stroke();c.beginPath();c.moveTo(0,i*step+.5);c.lineTo(w,i*step+.5);c.stroke()}
+    }
   },true);
   return v3R.tex[key]=tex;
 }
@@ -183,9 +274,10 @@ vec3 v3Parallax(vec3 v){vec3 a=(v3BoxMax-v3World)/v,b=(v3BoxMin-v3World)/v,f=max
     m.customProgramCacheKey=()=>"v3-box-projected";
     v3R.floorMat=m;
   }
-  const m=v3R.floorMat,s=v3State,tier=v3Tier();
+  const m=v3R.floorMat,s=v3State,tier=v3Tier(),P=V3_FLOORS[s.floor]||V3_FLOORS.terrazzo,tint=s.floorTint||0;
   m.map=s.floor==="keep"?(xa.map&&!xa.map.isCanvasTexture?xa.map:null):v3StoneTexture(s.floor,tier==="desktop"?1024:tier==="tablet"?512:256);
-  if(s.floor==="keep")m.color.copy(xa.color).multiplyScalar(.92);else m.color.setHex(14277081);
+  if(s.floor==="keep"&&!tint)m.color.copy(xa.color).multiplyScalar(.92);
+  else m.color.setHex(tint||P.tint||0xd9dcd5);
   const b=v3Bounds();
   if(m.map){m.map.wrapS=m.map.wrapT=Zn;m.map.repeat.set((b.x1-b.x0)/2.4*(s.tileU??1),(b.z1-b.z0)/2.4*(s.tileV??1));m.map.center.set(.5,.5);m.map.rotation=(s.tileRotation??0)*Math.PI/180;m.map.needsUpdate=true}
   m.roughness=Math.max(.04,s.gloss*1.6);m.clearcoatRoughness=Math.min(.4,s.gloss*.4);m.envMap=v3R.rt?.texture||null;m.envMapIntensity=s.reflect*.6;
@@ -397,13 +489,10 @@ function v3Panel(){
     <small>自动：电脑与平板用真实画质，手机用清爽；帧率低于 24 时自动降级。</small>
     <h3>墙体显示</h3><label>最近墙体自动透明<input type="checkbox" data-wallfade></label><label>墙体不透明度<input type="range" data-k="wallOpacity" min=".1" max=".8" step=".05"><output></output></label>
     <h3>真实画质</h3><small data-note hidden>编辑时已切到真实画质预览；访客默认仍按上方设置。</small>
-    <label>地面<select data-k="floor"><option value="keep">保持原地面</option><option value="marble_white">白色大理石</option><option value="marble_dark">深色大理石</option><option value="terrazzo">水磨石</option></select></label>
     <label>地面反射<input type="range" data-k="reflect" min="0" max="2" step=".05"><output></output></label>
     <label>地面粗糙度<input type="range" data-k="gloss" min=".02" max=".6" step=".01"><output></output></label>
     <label>金属/烤漆反射<input type="range" data-k="metal" min="0" max="2" step=".05"><output></output></label>
-    <label>贴图 U<input type="range" data-k="tileU" min=".1" max="10" step=".1"><output></output></label>
-    <label>贴图 V<input type="range" data-k="tileV" min=".1" max="10" step=".1"><output></output></label>
-    <label>贴图旋转<input type="range" data-k="tileRotation" min="-180" max="180" step="5"><output></output></label>
+    <small>地面材质与花纹大小在「部件库 → A1 地板」里改。</small>
     <label>实时地面倒影<input type="checkbox" data-v4="planar"></label><label>实时阴影<input type="checkbox" data-v4="dynamicShadows"></label>
     <details><summary>展区 PBR 材质预览</summary><select data-mesh></select><button type="button" data-mesh-refresh>刷新物体</button><select data-preset></select><button type="button" data-material-apply>应用</button><button type="button" data-material-reset>恢复</button><small>材质按当前场景结构保存</small></details>
     <button type="button" data-probe>重新采集反射</button>
@@ -415,18 +504,6 @@ function v3Panel(){
     <label>主厅也补充筒灯<input type="checkbox" data-l="main"></label>
     <small>筒灯按房间形状自动排布；每个房间 1 盏实时补光（电脑最多 8 间、平板 4、手机 2），其余为发光灯具，保证帧率。</small>`;
   document.body.append(p);
-  // 地板材质由平台基础库统一设定（模板/展厅只继承），只有基础库编辑器可以改。
-  let baseLibrary=false;
-  try{baseLibrary=JSON.parse(document.getElementById("hallState").textContent).id==="base"}catch(e){}
-  if(!baseLibrary){
-    const sel=p.querySelector('[data-k="floor"]');
-    if(sel){
-      sel.disabled=true;sel.title="地板材质由平台基础库统一设置";
-      const row=sel.closest("label");
-      if(row)row.insertAdjacentHTML("afterend",
-        '<small>地板材质由平台「基础库」统一设置，模板与展厅只继承。</small>');
-    }
-  }
   const sync=()=>{
     p.querySelector("[data-wallfade]").checked=v3State.wallFade;
     p.querySelectorAll("[data-q] button").forEach(b=>b.classList.toggle("on",b.dataset.v===v3State.quality));
@@ -573,6 +650,9 @@ if(typeof window!=="undefined")window.ShowroomV3={
     fixtures:v3FixtureGroup?v3FixtureGroup.children.length:0}),
   set(patch){v3Saved=v3Merge(v3State,patch);v3State=v3Clone(v3Saved);v3RoomLights();return v3ApplyRealism()},
   view(q){v3LocalQuality=q;return v3ApplyRealism()},
+  floors:()=>Object.entries(V3_FLOORS).map(([k,v])=>({key:k,name:v.n,tint:v.tint,m:v.m,pattern:v.pat!=='none'})),
+  floorSample:(kind,px)=>{try{const t=v3StoneTexture(V3_FLOORS[kind]?kind:'terrazzo',px||72);return t.image&&t.image.toDataURL?t.image.toDataURL('image/png'):null}catch(e){return null}},
+  floorPreset:kind=>{const v=V3_FLOORS[kind];return v?{key:kind,name:v.n,tint:v.tint,m:v.m,reflect:v.reflect,gloss:v.gloss}:null},
   materialPresets:()=>Object.keys(V3_MATERIAL_PRESETS),
   applyMaterial:v3SetMaterialPreset,restoreMaterial:v3RestoreMaterial,
   refresh(){v4RestoreSavedMaterials();v3RoomLights();if(v3R.on)v3Refresh()}

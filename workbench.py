@@ -923,8 +923,14 @@ def attach_label(key):
     return "胸部"
 
 
-FLOOR_LABELS = (("keep", "保留现场地面"), ("marble_white", "白色大理石"),
-                ("marble_dark", "深色大理石"), ("terrazzo", "水磨石"))
+FLOOR_LABELS = (("keep", "保留现场地面"), ("terrazzo", "水磨石"),
+                ("marble_white", "白色大理石"), ("marble_dark", "深色大理石"),
+                ("granite_dark", "深色花岗岩"), ("microcement", "微水泥 · 暖白"),
+                ("screed", "水泥自流平"), ("epoxy_gray", "环氧地坪 · 浅灰"),
+                ("epoxy_blue", "环氧地坪 · 深蓝"), ("epoxy_green", "环氧地坪 · 草绿"),
+                ("oak", "浅橡木地板"), ("walnut", "胡桃木地板"),
+                ("carpet_gray", "展厅地毯 · 深灰"), ("carpet_blue", "展厅地毯 · 蓝灰"),
+                ("polish_tile", "镜面抛光砖"))
 
 
 def base_floor_name(db):
@@ -992,12 +998,12 @@ def base_page(db):
                        + ui.hint("基础库里的一切都会被子模板/子展厅继承："
                                  "空间与造型墙、展具与展台、材质与贴图、灯光氛围，以及数字人胸牌装配。"
                                  "要新增基础物件，直接在这里「进入 3D 调整」里布置即可（后续会再拆出更细的「基础物件库」）。"))
-    body += ui.section("地板材质（平台统一）",
+    body += ui.section("地板材质（平台默认）",
                        ui.form("base", ui.select("floor", "地板材质", "".join(
                            f'<option value="{k}"{" selected" if k == bases.floor(db) else ""}>{name}</option>'
                            for k, name in FLOOR_LABELS)), "保存地板材质")
-                       + ui.hint("模板与企业展厅只继承、不能覆盖：地面材质在这里统一设定，改一次全平台生效。"
-                                 "企业工作台「光影与画质」里的「地面」会被锁定，避免各展厅地板不一致。"))
+                       + ui.hint("这是**新建模板/展厅的默认地面**；建好之后，每个模板/展厅都能在 3D 里"
+                                 "点「部件库 → A1 地板」换成别的地面材质、微调颜色与花纹大小。"))
     body += ui.section("继承与权限",
                        "<p>模板 / 展厅：<b>只继承、不能覆盖</b>（要改就改这里，全平台一致）。</p>"
                        "<p>企业管理员：只能更换胸牌图片、职位文字、姓名与「是否跟随展厅 Logo」。</p>")
