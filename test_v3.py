@@ -82,7 +82,7 @@ class V3Test(PilotServer):
                     "screed", "epoxy_gray", "epoxy_blue", "epoxy_green", "oak", "walnut",
                     "carpet_gray", "carpet_blue", "polish_tile", "keep"):
             self.assertIn(f'value="{key}"', page)
-        self.request("base", self.root, {"floor": "polish_tile"}, 303)
+        self.request("base", self.root, {"floor": "polish_tile", "wall": "paint_white"}, 303)
         self.request("base", self.root, {"floor": "<b>gold</b>"}, 400)
         # 新建模板（standard 源）继承基础库的默认地面
         self.request("template", self.root, {"name": "Floors", "description": "D", "source": "standard"}, 303)
@@ -117,14 +117,59 @@ class V3Test(PilotServer):
     def test_floor_panel_and_material_validation(self):
         """A1 地板面板随页面下发；材质与颜色/花纹数值都会被校验。"""
         page = self.request(f"scene/{self.design}-edit", self.root)[1]
-        for mark in ("ShowroomFloorPanel", "flBox", "floorSample", "floorPreset",
-                     "flSw", "flTint", "flSize", "flRot", "\u5730\u9762\u6750\u8d28"):
+        for mark in ("ShowroomSurfacePanel", "sfSw", "data-sf", "sftint",
+                     "floorSample", "floorPreset", "wallSample", "wallPreset", "applyWall",
+                     "\u5730\u9762", "\u5899\u9762", "A1:", "A2:"):
             self.assertIn(mark, page)
-        scene.check_v3({"floor": "polish_tile", "floorTint": 0xffffff, "tileU": .5, "tileV": 3, "tileRotation": 90})
+        scene.check_v3({"floor": "polish_tile", "floorTint": 0xffffff, "tileU": .5, "tileV": 3,
+                        "tileRotation": 90, "wall": "metal_brush", "wallTint": 0xb9bdc2,
+                        "wallTile": 2, "wallGloss": .4})
         for bad in ({"floor": "wood"}, {"floorTint": -1}, {"floorTint": 1.5}, {"floorTint": "x"},
-                    {"floorTint": 0x1000000}, {"tileU": 0}, {"tileRotation": 999}):
+                    {"floorTint": 0x1000000}, {"tileU": 0}, {"tileRotation": 999},
+                    {"wall": "wood2"}, {"wallTint": 1.5}, {"wallTile": 0}, {"wallGloss": 2}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 scene.check_v3(bad)
+
+    def test_wall_material_is_per_part_with_base_default(self):
+        """墙面材质：A2 墙面模块里按模板/展厅各自设置；基础库提供默认值。"""
+        _, page = self.request("base", self.root)
+        for key in ("theme", "paint_white", "paint_gray", "art_clay", "art_green", "microcement",
+                    "wood_oak", "wood_walnut", "stone_white", "terrazzo_wall", "metal_brush",
+                    "metal_black", "fabric_gray", "brick_white", "gloss_panel"):
+            self.assertIn(f'value="{key}"', page)
+        self.assertEqual(self.state(self.root, "scene/base-edit")["config"]["v3"].get("wall", "theme"), "theme")
+        # 平台改默认墙面 → 新模板继承
+        self.request("base", self.root, {"floor": "terrazzo", "wall": "wood_oak"}, 303)
+        self.request("base", self.root, {"floor": "terrazzo", "wall": "<b>x</b>"}, 400)
+        self.request("template", self.root, {"name": "Walls", "description": "D", "source": "standard"}, 303)
+        with w.database() as db:
+            hall = db.execute("""select d.hall from template_designs d join templates t on t.id=d.template
+                                 order by t.id desc limit 1""").fetchone()[0]
+        self.assertEqual(self.state(self.root, f"scene/{hall}-edit")["config"]["v3"]["wall"], "wood_oak")
+        # 模板自己换墙面 + 颜色 + 花纹大小 + 光泽：允许并保存
+        cfg = self.state(self.root, f"scene/{hall}-edit")["config"]
+        cfg["v3"].update({"wall": "metal_brush", "wallTint": 0xb9bdc2, "wallTile": 1.5, "wallGloss": .35})
+        self.save(self.root, hall, cfg, 0)
+        out = self.state(self.root, f"scene/{hall}-preview")["config"]["v3"]
+        self.assertEqual(out["wall"], "metal_brush")
+        self.assertEqual(out["wallTint"], 0xb9bdc2)
+        self.assertEqual(out["wallTile"], 1.5)
+        self.assertEqual(out["wallGloss"], .35)
+        # 企业展厅继承模板的墙面，再自己换成别的
+        self.request(f"scene/{hall}-publish", self.root, b"", rev=1)
+        self.request("grant", self.root, {"company": 1, "template": 2, "mode": "allow"}, 303)
+        self.request("hall", self.alpha, {"template": 2, "name": "Walls"}, 303)
+        with w.database() as db:
+            hid = db.execute("select max(id) from halls").fetchone()[0]
+        self.assertEqual(self.state(self.alpha, f"scene/{hid}-edit")["config"]["v3"]["wall"], "metal_brush")
+        cfg2 = self.state(self.alpha, f"scene/{hid}-edit")["config"]
+        cfg2["v3"].update({"wall": "art_green", "wallTint": 0x8fa39b})
+        self.save(self.alpha, hid, cfg2, 0)
+        got = self.state(self.alpha, f"scene/{hid}-preview")["config"]["v3"]
+        self.assertEqual(got["wall"], "art_green")
+        self.assertEqual(got["wallTint"], 0x8fa39b)
+        # 基础库默认不受影响
+        self.assertEqual(self.state(self.root, "scene/base-edit")["config"]["v3"]["wall"], "wood_oak")
 
     def test_runtime_bundles_v3_module(self):
         page = self.request(f"scene/{self.design}-edit", self.root)[1]

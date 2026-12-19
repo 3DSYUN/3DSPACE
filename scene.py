@@ -47,11 +47,16 @@ def ktx2_three_bridge():
             "this.isCompressedArrayTexture=true;this.image.depth=d;this.wrapR=1001}}"
             "export class CompressedCubeTexture extends T.CompressedTexture{constructor(i,f,t){super(undefined,i[0].width,"
             "i[0].height,f,t,301);this.isCompressedCubeTexture=true;this.isCubeTexture=true;this.image=i}}" + consts).encode()
-BRIDGE = ("arc_geometry.js","architecture.js","poster_geometry.js","v3_render.js","floor_panel.js","scene.js")
+BRIDGE = ("arc_geometry.js","architecture.js","poster_geometry.js","v3_render.js","surface_panel.js","scene.js")
 V3_ENUMS = {"quality":("clean","real","auto"),"floor":(
     "keep","marble_white","marble_dark","granite_dark","terrazzo","microcement","screed",
-    "epoxy_gray","epoxy_blue","epoxy_green","oak","walnut","carpet_gray","carpet_blue","polish_tile")}
-V3_RANGES = {"reflect":(0,2),"gloss":(.02,1),"metal":(0,2),"wallOpacity":(.1,.8),"tileU":(.1,10),"tileV":(.1,10),"tileRotation":(-180,180),"grilleGlow":(0,2)}
+    "epoxy_gray","epoxy_blue","epoxy_green","oak","walnut","carpet_gray","carpet_blue","polish_tile"),
+    "wall":("theme","paint_white","paint_warm","paint_gray","paint_deep","paint_black",
+    "art_clay","art_green","art_blue","microcement","wood_oak","wood_walnut","wood_gray",
+    "stone_white","stone_gray","terrazzo_wall","metal_brush","metal_black",
+    "fabric_gray","fabric_blue","brick_white","gloss_panel")}
+V3_RANGES = {"reflect":(0,2),"gloss":(.02,1),"metal":(0,2),"wallOpacity":(.1,.8),"tileU":(.1,10),"tileV":(.1,10),
+    "tileRotation":(-180,180),"grilleGlow":(0,2),"wallTile":(.1,10),"wallGloss":(0,1)}
 V3_LIGHTS = {"level":(0,2),"cct":(2700,6500),"spacing":(2,6)}
 
 
@@ -59,7 +64,7 @@ def check_v3(v3):
     """Lighting/realism settings are tenant-editable content, so keep them strictly typed."""
     def num(v,lo,hi):
         return type(v) in (int,float) and lo<=v<=hi
-    if not isinstance(v3,dict) or set(v3)-set(V3_ENUMS)-set(V3_RANGES)-{"lights","wallFade","grilleVisible","planar","dynamicShadows","materialOverrides","floorTint"}:
+    if not isinstance(v3,dict) or set(v3)-set(V3_ENUMS)-set(V3_RANGES)-{"lights","wallFade","grilleVisible","planar","dynamicShadows","materialOverrides","floorTint","wallTint"}:
         raise ValueError()
     import re
     overrides=v3.get("materialOverrides",{})
@@ -67,8 +72,9 @@ def check_v3(v3):
         raise ValueError("Invalid material overrides")
     for k in ("planar","dynamicShadows"):
         if k in v3 and type(v3[k]) is not bool: raise ValueError()
-    if "floorTint" in v3 and (type(v3["floorTint"]) is not int or not 0 <= v3["floorTint"] <= 0xFFFFFF):
-        raise ValueError("Invalid floor tint")
+    for key in ("floorTint", "wallTint"):
+        if key in v3 and (type(v3[key]) is not int or not 0 <= v3[key] <= 0xFFFFFF):
+            raise ValueError("Invalid tint")
     if "grilleVisible" in v3 and type(v3["grilleVisible"]) is not bool:
         raise ValueError("Invalid grille visibility")
     if "wallFade" in v3 and type(v3["wallFade"]) is not bool:

@@ -248,6 +248,136 @@ function v3StoneTexture(kind,size){
   },true);
   return v3R.tex[key]=tex;
 }
+
+// 墙面材质预设：同样程序化生成，rough/metal 是该材质的默认手感（可用「光泽」滑杆再调）。
+const V3_WALLS={
+  theme:{n:"跟随主题（默认）",pat:"none",tint:0,rough:.92,metal:0,m:2.4},
+  paint_white:{n:"乳胶漆 · 珍珠白",pat:"paint",tint:0xf2f2f0,rough:.88,metal:0,m:2.4},
+  paint_warm:{n:"乳胶漆 · 暖白",pat:"paint",tint:0xefe9df,rough:.88,metal:0,m:2.4},
+  paint_gray:{n:"乳胶漆 · 浅灰",pat:"paint",tint:0xd6d7d9,rough:.88,metal:0,m:2.4},
+  paint_deep:{n:"乳胶漆 · 深灰",pat:"paint",tint:0x63666b,rough:.86,metal:0,m:2.4},
+  paint_black:{n:"乳胶漆 · 石墨黑",pat:"paint",tint:0x2f3236,rough:.84,metal:0,m:2.4},
+  art_clay:{n:"艺术涂料 · 陶土",pat:"stucco",tint:0xc9a99a,rough:.9,metal:0,m:1.6},
+  art_green:{n:"艺术涂料 · 雾霾绿",pat:"stucco",tint:0x8fa39b,rough:.9,metal:0,m:1.6},
+  art_blue:{n:"艺术涂料 · 灰蓝",pat:"stucco",tint:0x8d9bb0,rough:.9,metal:0,m:1.6},
+  microcement:{n:"微水泥 · 暖白",pat:"micro",tint:0xded8d0,rough:.82,metal:0,m:2.4},
+  wood_oak:{n:"木饰面 · 浅橡木",pat:"wood",tint:0xc9a878,rough:.62,metal:0,m:1.8},
+  wood_walnut:{n:"木饰面 · 胡桃木",pat:"wood",tint:0x6a472f,rough:.6,metal:0,m:1.8},
+  wood_gray:{n:"木饰面 · 灰橡",pat:"wood",tint:0x8f8779,rough:.62,metal:0,m:1.8},
+  stone_white:{n:"岩板 · 雪白",pat:"stone",tint:0xececeb,rough:.5,metal:0,m:2.4},
+  stone_gray:{n:"岩板 · 灰",pat:"stone",tint:0x9ea2a6,rough:.5,metal:0,m:2.4},
+  terrazzo_wall:{n:"水磨石墙板",pat:"chips",tint:0xd3cfc6,rough:.66,metal:0,m:2.4},
+  metal_brush:{n:"拉丝不锈钢",pat:"metal",tint:0xb9bdc2,rough:.34,metal:.85,m:1.6},
+  metal_black:{n:"烤漆黑（亮）",pat:"gloss",tint:0x212327,rough:.2,metal:.25,m:2.4},
+  fabric_gray:{n:"布艺软包 · 深灰",pat:"fabric",tint:0x6d7075,rough:.95,metal:0,m:1.2},
+  fabric_blue:{n:"布艺软包 · 蓝灰",pat:"fabric",tint:0x5d6673,rough:.95,metal:0,m:1.2},
+  brick_white:{n:"文化砖 · 白",pat:"brick",tint:0xe8e5df,rough:.9,metal:0,m:2.4},
+  gloss_panel:{n:"亮面饰面板",pat:"gloss",tint:0xe4e7ea,rough:.12,metal:.05,m:2.4}
+};
+function v3WallTexture(kind,size){
+  const key="w"+kind+size;if(v3R.tex[key])return v3R.tex[key];
+  const P=V3_WALLS[kind]||V3_WALLS.paint_white,rnd=ya(kind.length*53+size),base=v3Hex(P.tint);
+  const tex=pi(size,size,(c,w,h)=>{
+    const px=size/512,S=size;
+    c.fillStyle=base;c.fillRect(0,0,w,h);
+    if(P.pat==="paint"){
+      for(let k=0;k<S*.5;k++){c.fillStyle="rgba(255,255,255,.05)";c.fillRect(rnd()*w,rnd()*h,px*(2+rnd()*3),px*(2+rnd()*3))}
+      for(let k=0;k<S*.35;k++){c.fillStyle="rgba(0,0,0,.045)";c.fillRect(rnd()*w,rnd()*h,px*(2+rnd()*4),px*(1+rnd()*2))}
+    }else if(P.pat==="stucco"){
+      for(let k=0;k<34;k++){const x=rnd()*w,y=rnd()*h,r=S*(.08+rnd()*.22),g=c.createRadialGradient(x,y,0,x,y,r);
+        g.addColorStop(0,rnd()>.5?"rgba(255,255,255,.18)":"rgba(0,0,0,.16)");g.addColorStop(1,"rgba(0,0,0,0)");
+        c.fillStyle=g;c.beginPath();c.arc(x,y,r,0,7);c.fill()}
+      for(let k=0;k<S*2.2;k++){c.fillStyle="rgba(0,0,0,.07)";c.beginPath();c.arc(rnd()*w,rnd()*h,px*(.5+rnd()*1.2),0,7);c.fill()}
+    }else if(P.pat==="micro"){
+      for(let k=0;k<30;k++){const x=rnd()*w,y=rnd()*h,r=S*(.1+rnd()*.24),g=c.createRadialGradient(x,y,0,x,y,r);
+        g.addColorStop(0,rnd()>.5?"rgba(255,255,255,.13)":"rgba(0,0,0,.1)");g.addColorStop(1,"rgba(0,0,0,0)");
+        c.fillStyle=g;c.beginPath();c.arc(x,y,r,0,7);c.fill()}
+      for(let k=0;k<S*.7;k++){c.fillStyle="rgba(0,0,0,.06)";c.beginPath();c.arc(rnd()*w,rnd()*h,px*(.6+rnd()*1.4),0,7);c.fill()}
+    }else if(P.pat==="wood"){
+      const cols=7,cw=w/cols;
+      for(let i=0;i<cols;i++){
+        c.fillStyle="rgba(255,255,255,"+(rnd()*.05)+")";c.fillRect(i*cw,0,cw,h);
+        c.strokeStyle="rgba(0,0,0,.14)";c.lineWidth=px;c.beginPath();c.moveTo(i*cw+.5,0);c.lineTo(i*cw+.5,h);c.stroke();
+        c.strokeStyle="rgba(0,0,0,.09)";c.lineWidth=px*.8;
+        for(let k=0;k<6;k++){const gx=i*cw+cw*(.12+rnd()*.76);c.beginPath();c.moveTo(gx,0);
+          for(let y=0;y<=h;y+=h/6)c.lineTo(gx+(rnd()-.5)*cw*.22,y);c.stroke()}
+        c.strokeStyle="rgba(255,255,255,.06)";
+        for(let k=0;k<3;k++){const gx=i*cw+cw*rnd();c.beginPath();c.moveTo(gx,0);c.lineTo(gx+(rnd()-.5)*cw*.2,h);c.stroke()}
+      }
+    }else if(P.pat==="stone"){
+      c.filter="blur("+(size/900)+"px)";
+      for(let k=0;k<Math.round(S/30);k++){
+        let x=rnd()*w,y=rnd()*h,a=rnd()*Math.PI;
+        c.strokeStyle="rgba(120,124,132,"+(.05+rnd()*.16)+")";c.lineWidth=(.4+rnd()*1.8)*px;
+        c.beginPath();c.moveTo(x,y);
+        for(let j=0;j<40;j++){a+=(rnd()-.5)*.5;x+=Math.cos(a)*S/44;y+=Math.sin(a)*S/44;c.lineTo(x,y)}
+        c.stroke()}
+      c.filter="none";
+    }else if(P.pat==="chips"){
+      const chips=["#8f8a82","#b9b3a8","#f4f1ea","#6d7278","#c7a98a"];
+      for(let k=0;k<S*1.5;k++){c.fillStyle=chips[k%chips.length];c.globalAlpha=.5+rnd()*.4;
+        const r=px*(1+rnd()*3.6);c.beginPath();c.ellipse(rnd()*w,rnd()*h,r,r*(.5+rnd()*.5),rnd()*3,0,7);c.fill()}
+      c.globalAlpha=1;
+    }else if(P.pat==="metal"){
+      for(let k=0;k<S*3.4;k++){const y=rnd()*h;c.strokeStyle=rnd()>.5?"rgba(255,255,255,.1)":"rgba(0,0,0,.07)";
+        c.lineWidth=px*(.4+rnd());c.beginPath();c.moveTo(0,y);c.lineTo(w,y);c.stroke()}
+    }else if(P.pat==="fabric"){
+      for(let x=0;x<w;x+=px*3){c.strokeStyle="rgba(0,0,0,.08)";c.lineWidth=px;c.beginPath();c.moveTo(x,0);c.lineTo(x,h);c.stroke()}
+      for(let y=0;y<h;y+=px*3){c.strokeStyle="rgba(255,255,255,.06)";c.lineWidth=px;c.beginPath();c.moveTo(0,y);c.lineTo(w,y);c.stroke()}
+      for(let k=0;k<S*2.4;k++){c.fillStyle=rnd()>.5?"rgba(0,0,0,.06)":"rgba(255,255,255,.05)";c.fillRect(rnd()*w,rnd()*h,px*2,px*2)}
+    }else if(P.pat==="brick"){
+      const rows=10,rh=h/rows;
+      for(let r=0;r<rows;r++){
+        const y=r*rh,off=(r%2?w/4:0);
+        for(let x=-w/4;x<w;x+=w/2){
+          c.fillStyle="rgba("+(rnd()>.5?"255,255,255,":"0,0,0,")+(rnd()*.05)+")";
+          c.fillRect(x+off+px,y+px,w/2-px*2,rh-px*2);
+          c.strokeStyle="rgba(255,255,255,.22)";c.lineWidth=px;c.strokeRect(x+off+px,y+px,w/2-px*2,rh-px*2)
+        }
+      }
+      c.strokeStyle="rgba(0,0,0,.07)";c.lineWidth=px*2;
+      for(let r=0;r<=rows;r++){c.beginPath();c.moveTo(0,r*rh);c.lineTo(w,r*rh);c.stroke()}
+    }else if(P.pat==="gloss"){
+      const g=c.createLinearGradient(0,0,0,h);
+      g.addColorStop(0,"rgba(255,255,255,.16)");g.addColorStop(.45,"rgba(255,255,255,0)");g.addColorStop(1,"rgba(0,0,0,.1)");
+      c.fillStyle=g;c.fillRect(0,0,w,h);
+      c.globalAlpha=.25;c.strokeStyle="rgba(255,255,255,.5)";c.lineWidth=px;
+      for(let k=0;k<4;k++){const y=rnd()*h;c.beginPath();c.moveTo(0,y);c.lineTo(w,y+rnd()*8);c.stroke()}
+      c.globalAlpha=1;
+    }
+    // 轻微上下渐变，替代原有的 AO 贴图，保留一点环境遮蔽感
+    const ao=c.createLinearGradient(0,0,0,h);
+    ao.addColorStop(0,"rgba(255,255,255,.05)");ao.addColorStop(.6,"rgba(0,0,0,0)");ao.addColorStop(1,"rgba(0,0,0,.07)");
+    c.fillStyle=ao;c.fillRect(0,0,w,h);
+  },true);
+  return v3R.tex[key]=tex;
+}
+// 墙面材质作用于三块共用墙材质：V.matte / V.matte2（墙板、弧墙）与 xm（大厅外墙）。
+const v3WallOrig=new Map();
+function v3ApplyWall(){
+  try{
+    if(typeof V==="undefined"||typeof Vc==="undefined")return;
+    const s=v3State,P=V3_WALLS[s.wall]||V3_WALLS.theme;
+    const theme=(Vc[Q.theme]||{}).matte||15461352;
+    const size={desktop:1024,tablet:512,mobile:256}[v3Tier()]||512;
+    const b=v3Bounds(),ceil=typeof qn==="number"?qn:4.2,tile=Math.max(.1,Math.min(10,s.wallTile||1));
+    const rx=Math.max(.4,(b.x1-b.x0)/2.4*tile),ry=Math.max(.4,ceil/2.4*tile);
+    const gloss=Math.max(0,Math.min(1,s.wallGloss||0));
+    for(const m of [V.matte,V.matte2,(typeof xm!=="undefined"?xm:null)]){
+      if(!m)continue;
+      if(!v3WallOrig.has(m))v3WallOrig.set(m,{map:m.map,rough:m.roughness,metal:m.metalness});
+      const o=v3WallOrig.get(m);
+      if(P.pat==="none"){
+        m.map=o.map;m.roughness=o.rough*(1-gloss*.5);m.metalness=o.metal;m.color.setHex(s.wallTint||theme)
+      }else{
+        m.map=v3WallTexture(s.wall,size);m.roughness=Math.max(.04,P.rough*(1-gloss*.9));m.metalness=P.metal;
+        if(!s.wallTint)m.color.setHex(P.tint)
+      }
+      if(m.map){m.map.wrapS=m.map.wrapT=Zn;m.map.repeat.set(rx,ry);m.map.needsUpdate=true}
+      m.needsUpdate=true;
+    }
+  }catch(e){}
+}
 function v3Bounds(){
   const b=typeof v2Plan!=="undefined"&&v2Plan?v2Plan.bounds:{x0:-qe,x1:qe,z0:-Ye,z1:Ye};
   return b;
@@ -364,6 +494,7 @@ function v3Effective(){
   return q==="auto"?(v3Tier()==="mobile"?"clean":"real"):q;
 }
 function v3ApplyRealism(capture=true){
+  v3ApplyWall();
   const real=v3Effective()==="real";
   v4Shadows(real&&v3State.dynamicShadows);
   if(real){
@@ -651,9 +782,13 @@ if(typeof window!=="undefined")window.ShowroomV3={
   set(patch){v3Saved=v3Merge(v3State,patch);v3State=v3Clone(v3Saved);v3RoomLights();return v3ApplyRealism()},
   view(q){v3LocalQuality=q;return v3ApplyRealism()},
   floors:()=>Object.entries(V3_FLOORS).map(([k,v])=>({key:k,name:v.n,tint:v.tint,m:v.m,pattern:v.pat!=='none'})),
+  walls:()=>Object.entries(V3_WALLS).map(([k,v])=>({key:k,name:v.n,tint:v.tint,m:v.m,pattern:v.pat!=='none'})),
+  wallSample:(kind,px)=>{try{const t=v3WallTexture(V3_WALLS[kind]?kind:'paint_white',px||72);return t.image&&t.image.toDataURL?t.image.toDataURL('image/png'):null}catch(e){return null}},
+  wallPreset:kind=>{const v=V3_WALLS[kind];return v?{key:kind,name:v.n,tint:v.tint,m:v.m,rough:v.rough,metal:v.metal}:null},
+  applyWall:v3ApplyWall,
   floorSample:(kind,px)=>{try{const t=v3StoneTexture(V3_FLOORS[kind]?kind:'terrazzo',px||72);return t.image&&t.image.toDataURL?t.image.toDataURL('image/png'):null}catch(e){return null}},
   floorPreset:kind=>{const v=V3_FLOORS[kind];return v?{key:kind,name:v.n,tint:v.tint,m:v.m,reflect:v.reflect,gloss:v.gloss}:null},
   materialPresets:()=>Object.keys(V3_MATERIAL_PRESETS),
   applyMaterial:v3SetMaterialPreset,restoreMaterial:v3RestoreMaterial,
-  refresh(){v4RestoreSavedMaterials();v3RoomLights();if(v3R.on)v3Refresh()}
+  refresh(){v4RestoreSavedMaterials();v3RoomLights();v3ApplyWall();if(v3R.on)v3Refresh()}
 };

@@ -55,6 +55,19 @@ def floor(db):
     return value if value in FLOORS else "keep"
 
 
+WALLS = ("theme", "paint_white", "paint_warm", "paint_gray", "paint_deep", "paint_black",
+         "art_clay", "art_green", "art_blue", "microcement", "wood_oak", "wood_walnut", "wood_gray",
+         "stone_white", "stone_gray", "terrazzo_wall", "metal_brush", "metal_black",
+         "fabric_gray", "fabric_blue", "brick_white", "gloss_panel")
+
+
+def wall(db):
+    """基础库里的墙面材质：新建模板/展厅的默认值。"""
+    v3 = (config(db) or {}).get("v3")
+    value = v3.get("wall") if isinstance(v3, dict) else None
+    return value if value in WALLS else "theme"
+
+
 def guide(db):
     """基础库里的数字人装配（rig / strap 等）；没有则返回空字典。"""
     cfg = config(db) or {}
