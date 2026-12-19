@@ -15039,14 +15039,14 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
             if(Math.abs(gtv.x)<=.84&&Math.abs(gtv.y)<=.9)break;
             if(bias<.96)bias=Math.min(.96,bias+.3); else{back*=1.22;off*=1.06;}
           }
-          // 站定讲解时人物转向镜头（正对观众讲解，而不是背对镜头）
-          if(GTF.faceCam!==false)g.yaw=lerpAng(g.yaw,Math.atan2((R.pos.x-g.x)*GTF.faceSign,(R.pos.z-g.z)*GTF.faceSign),1-Math.exp(-dt*2.6));
         }else{
           document.body.classList.remove('gtPresent');applyFov();
           const d=g.view==='third'?4:2.2;h=g.view==='third'?2.65:1.6;const fx=Math.sin(g.yaw),fz=Math.cos(g.yaw);
           cx=g.x+fx*d;cz=g.z+fz*d;lookX=g.x;lookY=1.35;lookZ=g.z;
         }
       }
+      // 站定讲解时人物始终面向观众（镜头）：正式画面、普通视角、暂停状态都一样。
+      if(!walking&&GTF.faceCam!==false)g.yaw=lerpAng(g.yaw,Math.atan2((R.pos.x-g.x)*GTF.faceSign,(R.pos.z-g.z)*GTF.faceSign),1-Math.exp(-dt*2.6));
       const free=nearestFree(cx,cz,16);if(free){cx=free[0];cz=free[1];}else{cx=R.pos.x;cz=R.pos.z;}const k=1-Math.exp(-dt*4);const nx=R.pos.x+(cx-R.pos.x)*k,nz=R.pos.z+(cz-R.pos.z)*k;if(safeRoute(R.pos.x,R.pos.z,[[nx,nz]])){R.pos.x=nx;R.pos.z=nz;}else{const path=findPath(R.pos.x,R.pos.z,cx,cz);if(path?.length){const p=path[0],dd=Math.hypot(p[0]-R.pos.x,p[1]-R.pos.z),step=Math.min(dd,dt*1.6);if(dd>.001){R.pos.x+=(p[0]-R.pos.x)*step/dd;R.pos.z+=(p[1]-R.pos.z)*step/dd;}}}Be.position.set(R.pos.x,h,R.pos.z);Ge.target.set(lookX,lookY,lookZ);Be.observationTarget=Ge.target.clone();Be.lookAt(Ge.target);R.yaw=Math.atan2(R.pos.x-g.x,R.pos.z-g.z);drawMap();}
     function tick() {
       const now = performance.now(), rawDt = clamp((now - R.last) / 1000, 0, 1), dt = Math.min(rawDt, .05); R.last = now;
@@ -15154,6 +15154,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       get cam() { return { x: +Be.position.x.toFixed(2), y: +Be.position.y.toFixed(2), z: +Be.position.z.toFixed(2), fov: +Be.fov.toFixed(1) }; },
       get pos() { return { x: +R.pos.x.toFixed(2), z: +R.pos.z.toFixed(2), yaw: +(R.yaw * 180 / Math.PI).toFixed(1) }; },
       get formal() { return GTF; },
+      get gt() { return GT ? { yaw: +(GT.yaw * 180 / Math.PI).toFixed(1), arrivalYaw: +(GT.arrivalYaw * 180 / Math.PI).toFixed(1), wait: +GT.wait.toFixed(1), view: GT.view, paused: GT.paused, i: GT.i } : null; },
       goToObject(o) { const it = G.inst.find(p => p.o === o); if (it) { Ua(o, false); approach(it); } }
     };
   })();
