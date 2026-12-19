@@ -12481,7 +12481,16 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
   var CLONABLE=new Set(["C1","C2","C3","C4","D1","D2","D3","D4"]);
   function Es(i,e,t,n,s=0,r="#ffffff"){
     let a=Mt({name:i,map:e,roughness:.35,emissive:s?16777215:0,emissiveMap:s?e:null,emissiveIntensity:s}),o=new We(new Mn(t,n),a);
-    return o.name=i,o.receiveShadow=!0,o.userData.bg=r,o
+    o.name=i,o.receiveShadow=!0,o.userData.bg=r;
+    // ?????????? ? ???????????????????? code ????????????
+    // ???????????????????????????????????????????
+    try{
+      let back=new We(new Mn(t,n),a);
+      back.name=i,back.receiveShadow=!0,back.userData.bg=r,back.userData.backFace=!0;
+      back.rotation.y=Math.PI,back.position.z=-.0015;
+      o.add(back);
+    }catch(e2){}
+    return o
   }
   function wc(i,e=1.2,t=1.2,n=1.2){
     let s=new Tt;
@@ -15167,16 +15176,54 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     bar.innerHTML='<div id="gtText" role="status" style="padding:5px 8px"></div><div style="display:flex;gap:6px;flex-wrap:wrap">'+[['first','第一人称'],['third','第三人称'],['formal','正式画面'],['pause','暂停/继续'],['next','下一站'],['stop','自由漫游']].map(([k,n])=>`<button type="button" data-gt="${k}" style="flex:1;min-height:44px;border:1px solid #cbd5e1;border-radius:10px;background:#f5f8fa;color:#153b55;white-space:nowrap">${n}</button>`).join('')+'</div>';document.body.appendChild(bar);
     const lightingButton=document.createElement('button');lightingButton.type='button';lightingButton.textContent='\u706F\u5149 / \u683C\u6805';lightingButton.style.cssText='min-height:36px;margin:4px 0';lightingButton.onclick=()=>{const box=document.getElementById('v4GuideSettings');if(box){box.open=!box.open;box.scrollIntoView({block:'nearest'});}};bar.appendChild(lightingButton);
     const gtText=t=>bar.querySelector('#gtText').textContent=t;
-    function stopGuided(){if(!GT)return;delete Be.observationTarget;GT=null;bar.hidden=true;document.body.classList.remove('gtPresent');applyFov();const gd=guide();gd?.silence();gd?.resetGuide();R.vel.set(0,0,0);R.path=null;R.keys.clear();}
+    function stopGuided(){if(!GT)return;gtShowOccluders(GT);delete Be.observationTarget;GT=null;bar.hidden=true;document.body.classList.remove('gtPresent');applyFov();const gd=guide();gd?.silence();gd?.resetGuide();R.vel.set(0,0,0);R.path=null;R.keys.clear();}
     function startGuided(){if(GT)stopGuided();const gd=guide();if(!gd?.realistic||!gd.position()){cap('请先加载并显示写实导购');return false;}if(!R.on)enter();if(!R.on)return false;stopAuto();R.path=null;R.keys.clear();R.vel.set(0,0,0);const oldC=S.collide;S.collide=true;const p=gd.position(),f=nearestFree(p.x,p.z,20);S.collide=oldC;if(!f){cap('接待台附近没有可通行位置');return false;}const list=tourOrder().filter(s=>TOUR_CODES.test(s.p.code||'')&&contentFace(s.p.o)&&!gd.tourNote(s.p.o.userData.uid).skip).sort((a,b)=>(gd.tourNote(a.p.o.userData.uid).order??500)-(gd.tourNote(b.p.o.userData.uid).order??500));if(!list.length){cap('没有可参观展品');return false;}GT={x:f[0],z:f[1],yaw:Math.atan2(gd.forward().x,gd.forward().z),list,i:-1,path:null,j:0,wait:0,paused:false,view:'first',settled:false,cut:true};gd.moveGuide(GT.x,GT.z,GT.yaw);bar.hidden=false;gtNext();return true;}
     function safeRoute(x,z,path){const old=S.collide;S.collide=true;try{for(const p of path){if(!los(x,z,p[0],p[1]))return false;[x,z]=p;}return true;}finally{S.collide=old;}}
   // (comment trimmed)
+    function gtOccluders(cx, cy, cz, F, obj) {
+      const list = [];
+      try {
+        const org = new T(cx, cy, cz);
+        const px2 = F.n.z, pz2 = -F.n.x;                     // ??????
+        const pts = [];
+        const hw = F.size.x / 2 * .9, hh = F.size.y / 2 * .9;
+        for (const dx of [-hw, 0, hw]) for (const dy of [-hh, 0, hh]) pts.push([dx, dy]);
+        const all = [];
+        for (const [dx, dy] of pts) {
+          const tp = new T(F.c.x + px2 * dx, F.c.y + dy, F.c.z + pz2 * dx);
+          const dir = tp.clone().sub(org), len = dir.length();
+          if (len < .4) continue;
+          dir.normalize();
+          const ray = new rc(); ray.set(org, dir); ray.far = len - .18;
+          for (const h of ray.intersectObject(hn, true)) all.push(h);
+        }
+        for (const h of all) {
+          let n = h.object;
+          while (n && n.parent && n.parent !== hn) n = n.parent;
+          if (!n || n === obj) continue;
+          if (n.userData.guide) continue;
+          if (list.indexOf(n) < 0) list.push(n);
+        }
+      } catch (e) { }
+      return list;
+    }
+    function gtHideOccluders(G, list) {
+      if (!G) return;
+      gtShowOccluders(G);
+      G.hidden = list || [];
+      for (const o of G.hidden) o.visible = false;
+    }
+    function gtShowOccluders(G) {
+      if (G && G.hidden) for (const o of G.hidden) o.visible = true;
+      if (G) G.hidden = [];
+    }
     function gtArriveAt(s){
       const g=GT,gd=guide();if(!g)return;
       const side=sideSpot(s)||[s.x,s.z];
       g.x=side[0];g.z=side[1];
       g.yaw=Math.atan2(R.pos.x-g.x,R.pos.z-g.z);g.arrivalYaw=g.yaw;
-      g.path=null;g.j=0;g.settled=true;g.cut=true;
+      gtShowOccluders(GT);
+      g.path=null;g.j=0;g.settled=true;g.cut=true;g.occDone=false;
       const note=gd.tourNote(s.p.o.userData.uid);
       g.wait=Math.max(3,Math.min(180,Number(note.seconds)||6));
       gd.playMotion('explain');
@@ -15202,6 +15249,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
           cx=sp.x;cz=sp.z;lookX=sp.lx;lookZ=sp.lz;lookY=sp.lookY;h=sp.h;
           const vDeg=clamp(sp.fovY*180/Math.PI,GTF.fovMin,GTF.fovMax);
           if(Math.abs(Be.fov-vDeg)>.05){Be.fov=vDeg;Be.updateProjectionMatrix();}
+          if(!g.occDone){g.occDone=true;gtHideOccluders(g,gtOccluders(cx,sp.h,cz,F,s&&s.p&&s.p.o));}
         }else{
           const r=Math.max(.4,Number(s&&s.p&&s.p.r)||1.0);
           const hE=Math.max(.85,Number(E.y)||1.15);
