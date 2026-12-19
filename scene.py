@@ -120,7 +120,8 @@ def runtime():
     return before, script, end, bridge
 
 
-def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None, boot=None):
+def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None, boot=None,
+               guest=False, base_guide=None):
     """Build the read-only hall document (bytes) plus its CSP.
 
     `nav` overrides the top-left link: portal pages return to the portal, the
@@ -129,17 +130,37 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
     """
     live = mode == "live"
     logo = row["live_logo"] if live else row["logo"]
+    config = json.loads(row["live_config"] if live else row["draft"])
+    # 数字人胸牌装配以「基础库」为准：企业/模板只继承，改基础库即全平台生效。
+    # （编辑模式保留各自草稿，方便平台在模板里试；访客/预览一律用基础库的规格。）
+    if base_guide and mode != "edit":
+        try:
+            g = config.get("guide")
+            if not isinstance(g, dict):
+                g = {}
+            for key in ("rig", "strap"):
+                if key in base_guide:
+                    g[key] = base_guide[key]
+            config["guide"] = g
+        except Exception:
+            pass
     state = {"id":row["id"], "name":row["name"], "mode":mode,"templateDesign":studio and mode=="edit","studio":studio,
-             "config":json.loads(row["live_config"] if live else row["draft"]),
+             "config":config,
              "rev":row["live_revision"] if live else row["revision"], "assets":assets,
              "logo":("data:image/png;base64," + base64.b64encode(logo).decode()) if logo else None}
     nonce = secrets.token_urlsafe(24)
     before, script, end, bridge = runtime()
     payload = json.dumps(state, ensure_ascii=True).replace("<", "\\u003c")
     bootmode = ',"mode":"edit"' if boot == "edit" else ""
+    visitor = guest or mode in ("live", "history") or portal
+    explicit_nav = nav is not None
     if nav is None:
-        nav = '<a href="/portal">返回门户</a>' if portal else '<a href="/workbench">工作台</a>'
-    nav += i18n.button(None)
+        if visitor:
+            nav = '<a href="/portal">返回门户</a>' if portal else ""   # 访客：不要工作台
+        else:
+            nav = '<a href="/workbench">工作台</a>'
+    if not visitor:
+        nav += i18n.button(None)          # 语言切换只给设计室/工作台，不到位访客页面
     bar = ('<style>#views,#modeTip,#qinfo{display:none!important}#v2bar{position:fixed;z-index:3000;left:50%;'
            'transform:translateX(-50%);top:8px;background:#fff;color:#152f43;padding:8px 12px;border-radius:12px;'
            'box-shadow:0 2px 12px #0002;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;'
@@ -153,12 +174,16 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
                 '<button id="openResources" disabled>布置素材</button><div id="v2resources" hidden><label>位置<select id="position"></select></label>'
                 '<label>企业素材<select id="resource"></select></label><button id="bindResource">使用所选素材</button> <button id="clearResource">移除此处素材</button></div>'
                 f'<a id="previewLink" href="/scene/{row["id"]}-preview">预览草稿</a>')
-    elif mode == "preview":
+    elif mode == "preview" and not guest:
         label = "发布模板" if studio else "发布给会员"
         bar += f'<a href="/scene/{row["id"]}-edit">返回编辑</a><button id="publishHall" disabled>{label}</button>'
     if mode in ("preview","live","history"):
         bar += '<button type="button" id="walkHall" disabled>进入漫游</button>'
     bar += '<output id="saveStatus" aria-live="polite">正在载入展厅…</output></nav>'
+    if visitor:
+        # 访客页面保持干净：隐藏设计室的「导览/部件库」面板、视图与画质按钮、保存状态等
+        bar += ('<style>#panel,#saveStatus,#qinfo,#views,#modeTip,#rpanel,#cadTitle,#cadBar,#pipFrame,#labels,'
+                '#style,#v2resources,#v2bar [data-v3q]{display:none!important}</style>')
     bar += '<script src="/lang.js"></script>'
     data = (before + bar + f'<script type="application/json" id="hallState">{payload}</script>'
             + f'<script nonce="{nonce}" id="__main">window.__PRESET={{locked:{str(mode!="edit").lower()}{bootmode}}};\n'
@@ -174,8 +199,10 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
     return data, csp
 
 
-def scene_page(h, row, mode, assets=(), *, studio=False, portal=False, nav=None, boot=None):
-    data, csp = scene_html(h, row, mode, assets, studio=studio, portal=portal, nav=nav, boot=boot)
+def scene_page(h, row, mode, assets=(), *, studio=False, portal=False, nav=None, boot=None,
+                guest=False, base_guide=None):
+    data, csp = scene_html(h, row, mode, assets, studio=studio, portal=portal, nav=nav, boot=boot,
+                           guest=guest, base_guide=base_guide)
     send(h, data, "text/html; charset=utf-8", csp)
 
 
@@ -217,7 +244,7 @@ def public_hall(h, db, hid, *, company=None, nav=None):
     listed in the industry portal, and gets a link back to the enterprise home.
     """
     row, assets = hall_live(db, hid, company=company)
-    return scene_page(h, row, "live", assets, portal=True, nav=nav)
+    return scene_page(h, row, "live", assets, portal=True, nav=nav, base_guide=bases.guide(db))
 
 
 def model_preview(h,db,user,aid):
@@ -322,7 +349,9 @@ def static_asset(path):
 def handle(h, db, user, post):
     if not user:
         raise SceneError(401, "登录已过期，请重新登录。")
-    # 设备预览会带 ?device=&pr= 之类的参数：路由只看路径（场景自己读 location.search）。
+    # 设备预览会带 ?device=&pr=&guest= 之类的参数：路由只看路径（场景自己读 location.search）。
+    query = h.path.split("?", 1)[1] if "?" in h.path else ""
+    guest = "guest=1" in query
     path_only = h.path.split("?", 1)[0]
     if path_only != h.path:
         h.path = path_only
@@ -369,7 +398,8 @@ def handle(h, db, user, post):
                "live_revision": None, "live_config": None, "live_logo": None}
         if not post:
             assets = library.catalog(db, user["company"] or 0)     # 平台素材属于设计室公司 0
-            return scene_page(h, row, "edit", assets, studio=True, boot="edit")
+            return scene_page(h, row, "edit", assets, studio=True, boot="edit",
+                              base_guide=bases.guide(db))
         size = h.headers.get("Content-Length", "")
         if not re.fullmatch(r"[0-9]{1,8}", size) or int(size) > MAX_UPLOAD:
             raise SceneError(413, "基础库配置过大。")
@@ -406,7 +436,7 @@ def handle(h, db, user, post):
         assets = library.catalog(db,user["company"]) if mode=="edit" else [dict(x) for x in db.execute(
             """select distinct m.id,m.name,m.kind,m.size from media m join placements p on m.id=p.asset where p.hall=? and p.version=? and p.slot!='logo'""",
             (hid,"live" if mode=="live" else "draft"))]
-        return scene_page(h,row,mode,assets,studio=studio)
+        return scene_page(h,row,mode,assets,studio=studio,guest=guest,base_guide=bases.guide(db))
     header = h.headers.get("If-Match","")
     if header != str(row["revision"]):
         raise SceneError(409, "草稿已变更，请刷新后核对，不会覆盖其他人的修改。")

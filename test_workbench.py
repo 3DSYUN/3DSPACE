@@ -1694,10 +1694,10 @@ class PackageTest(PilotServer):
                  'data-os="android"', 'data-os="ios"',
                  'data-orient="portrait"', 'data-orient="landscape"',
                  'dev-winbar', 'dev-notch', 'dev-hole', 'dev-hbar',
-                 'device=phone&pr=2')
+                 'device=phone&pr=2&guest=1')
         for mark in marks:
             self.assertIn(mark, page)
-        self.assertIn('<iframe id="devIframe" src="/scene/7-live?device=phone&pr=2"', page)
+        self.assertIn('<iframe id="devIframe" src="/scene/7-live?device=phone&pr=2&guest=1"', page)
         self.assertEqual(page.count("data-for="), 3)      # 手机 / iPad / 桌面 各一组小图标
         self.request("preview/7", "", status=403)
         self.request("preview/7", self.login("bravo"), status=403)

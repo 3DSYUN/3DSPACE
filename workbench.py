@@ -703,7 +703,7 @@ def preview_page(db, user, hid):
                'data-device="phone" data-os="ios" data-orient="portrait">'
                '<div class="dev-winbar"><i></i><i></i><i></i><span>展厅预览</span></div>'
                '<div class="dev-screen">'
-               f'<iframe id="devIframe" src="/scene/{hid}-{mode}?device=phone&pr=2" title="展厅预览" '
+               f'<iframe id="devIframe" src="/scene/{hid}-{mode}?device=phone&pr=2&guest=1" title="展厅预览" '
                'loading="lazy" allow="fullscreen; xr-spatial-tracking"></iframe>'
                '<span class="dev-notch"></span><span class="dev-hole"></span><span class="dev-hbar"></span>'
                '</div></div></div>'
@@ -1175,7 +1175,7 @@ APP_JS = ('if("serviceWorker" in navigator){addEventListener("load",()=>'
           "var k=av>0&&h>av?Math.max(.35,av/h):1;f.style.transform='scale('+k+')';"
           "if(note)note.textContent='当前：'+NAME[S.device]+(S.device==='phone'?' · '+OS[S.os]:'')+' · '+(S.orient==='landscape'?'横屏':'竖屏')+' '+w+'×'+h+'（'+(S.device==='desktop'?'1×':'2×')+' 渲染）';}"
           "function src(){var pr=S.device==='desktop'?1:2,dev=S.device==='tablet'?'tablet':(S.device==='phone'?'phone':'desktop');"
-          "return base+'?device='+dev+'&pr='+pr;}"
+          "return base+'?device='+dev+'&pr='+pr+'&guest=1';}"
           "window.__devPreview={device:function(v){if(!NAME[v]||v===S.device)return;S.orientOf[S.device]=S.orient;S.device=v;"
           "S.orient=S.orientOf[v]||'portrait';fr.setAttribute('src',src());paint();},"
           "os:function(v){if(S.os===v)return;S.os=v;paint();},"

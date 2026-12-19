@@ -45,6 +45,13 @@ def config(db):
     return json.loads(raw) if raw else None
 
 
+def guide(db):
+    """基础库里的数字人装配（rig / strap 等）；没有则返回空字典。"""
+    cfg = config(db) or {}
+    g = cfg.get("guide")
+    return g if isinstance(g, dict) else {}
+
+
 def revision(db):
     r = row(db)
     return int(r["revision"]) if r else 0
