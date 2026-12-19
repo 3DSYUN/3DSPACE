@@ -14778,7 +14778,8 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       cap(s.p.name, `第 ${A.i + 1} / ${A.list.length} 站`, 0);
       A.arrive = () => { A.face = s; A.wait = true; A.timer = setTimeout(nextStop, 5000); };
     }
-    function goTo(x, z, onArrive) { stopAuto(); const p = findPath(R.pos.x, R.pos.z, x, z); if (!p) { cap("那里过不去"); return false; } R.path = p; R.pathI = 0; R.onArrive = onArrive || null; showMarker(p[p.length - 1][0], p[p.length - 1][1]); return true; }
+    // 摄像机不走家具绕路：直接朝目标走（穿家具可以，穿墙不行），只把目标点夹在墙内。
+    function goTo(x, z, onArrive) { stopAuto(); const wb = wallBox(); x = clamp(x, wb.x0, wb.x1); z = clamp(z, wb.z0, wb.z1); R.path = [[x, z]]; R.pathI = 0; R.onArrive = onArrive || null; showMarker(x, z); return true; }
     function approach(item, after) {
       const s = G.stops.find(q => q.p.o === item.o);
       let tx, tz;
@@ -14976,6 +14977,16 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
     // ---------- 每帧 ----------
     const tmp = new T(), gtv = new T();
+    // 导览只参观「展台上的内容」与「画面」：C1–C4 展台、D1–D4 海报/屏幕/灯箱。
+    // 接待台、造型墙、绿植、导视牌、沙发等设施不再进参观路线。
+    const TOUR_CODES = /^(C[1-4]|D[1-4])$/;
+    // 摄像机不做家具碰撞：只被「四周的墙」挡住（内侧留 0.35 m）。
+    function wallBox(m = .35) {
+      let b = null;
+      try { if (typeof v2Bounds === "function") b = v2Bounds(); } catch (e) { }
+      if (!b) b = { x0: -qe, x1: qe, z0: -Ye, z1: Ye };
+      return { x0: b.x0 + m, x1: b.x1 - m, z0: b.z0 + m, z1: b.z1 - m };
+    }
     // v14.3 / v14.4: guided tour owns the camera only while enabled.
     // ---------- 正式画面（到达展品后的定格构图）----------
     // 到站讲解时：镜头对着展品、把人物落在画面一侧（产品 + 讲解人），并收起漫游 HUD，
@@ -15004,9 +15015,9 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     const lightingButton=document.createElement('button');lightingButton.type='button';lightingButton.textContent='\u706F\u5149 / \u683C\u6805';lightingButton.style.cssText='min-height:36px;margin:4px 0';lightingButton.onclick=()=>{const box=document.getElementById('v4GuideSettings');if(box){box.open=!box.open;box.scrollIntoView({block:'nearest'});}};bar.appendChild(lightingButton);
     const gtText=t=>bar.querySelector('#gtText').textContent=t;
     function stopGuided(){if(!GT)return;delete Be.observationTarget;GT=null;bar.hidden=true;document.body.classList.remove('gtPresent');applyFov();const gd=guide();gd?.silence();gd?.resetGuide();R.vel.set(0,0,0);R.path=null;R.keys.clear();}
-    function startGuided(){if(GT)stopGuided();const gd=guide();if(!gd?.realistic||!gd.position()){cap('请先加载并显示写实导购');return false;}if(!R.on)enter();if(!R.on)return false;stopAuto();R.path=null;R.keys.clear();R.vel.set(0,0,0);const oldC=S.collide;S.collide=true;const p=gd.position(),f=nearestFree(p.x,p.z,20);S.collide=oldC;if(!f){cap('接待台附近没有可通行位置');return false;}const list=tourOrder().filter(s=>s.p.code!=='B1'&&!gd.tourNote(s.p.o.userData.uid).skip).sort((a,b)=>(gd.tourNote(a.p.o.userData.uid).order??500)-(gd.tourNote(b.p.o.userData.uid).order??500));if(!list.length){cap('没有可参观展品');return false;}GT={x:f[0],z:f[1],yaw:Math.atan2(gd.forward().x,gd.forward().z),list,i:-1,path:null,j:0,wait:0,paused:false,view:'first',settled:false};gd.moveGuide(GT.x,GT.z,GT.yaw);bar.hidden=false;gtNext();return true;}
+    function startGuided(){if(GT)stopGuided();const gd=guide();if(!gd?.realistic||!gd.position()){cap('请先加载并显示写实导购');return false;}if(!R.on)enter();if(!R.on)return false;stopAuto();R.path=null;R.keys.clear();R.vel.set(0,0,0);const oldC=S.collide;S.collide=true;const p=gd.position(),f=nearestFree(p.x,p.z,20);S.collide=oldC;if(!f){cap('接待台附近没有可通行位置');return false;}const list=tourOrder().filter(s=>TOUR_CODES.test(s.p.code||'')&&!gd.tourNote(s.p.o.userData.uid).skip).sort((a,b)=>(gd.tourNote(a.p.o.userData.uid).order??500)-(gd.tourNote(b.p.o.userData.uid).order??500));if(!list.length){cap('没有可参观展品');return false;}GT={x:f[0],z:f[1],yaw:Math.atan2(gd.forward().x,gd.forward().z),list,i:-1,path:null,j:0,wait:0,paused:false,view:'first',settled:false};gd.moveGuide(GT.x,GT.z,GT.yaw);bar.hidden=false;gtNext();return true;}
     function safeRoute(x,z,path){const old=S.collide;S.collide=true;try{for(const p of path){if(!los(x,z,p[0],p[1]))return false;[x,z]=p;}return true;}finally{S.collide=old;}}
-    function gtNext(){const g=GT;if(!g)return;const gd=guide();gd.silence();g.paused=false;g.path=null;g.wait=0;while(++g.i<g.list.length){const s=g.list[g.i];const oldCollision=S.collide;S.collide=true;let path;try{path=findPath(g.x,g.z,s.x,s.z);}finally{S.collide=oldCollision;}if(path?.length && safeRoute(g.x,g.z,path)){g.path=path;g.j=0;g.settled=false;gtText('跟随导购 · '+(g.i+1)+' / '+g.list.length+' · '+s.p.name);gd.playMotion('walk');return;}}stopGuided();cap('导览结束，可自由参观');}
+    function gtNext(){const g=GT;if(!g)return;const gd=guide();gd.silence();g.paused=false;g.path=null;g.wait=0;while(++g.i<g.list.length){const s=g.list[g.i];if(!TOUR_CODES.test(s.p.code||''))continue;const oldCollision=S.collide;S.collide=true;let path;try{path=findPath(g.x,g.z,s.x,s.z);}finally{S.collide=oldCollision;}if(path?.length && safeRoute(g.x,g.z,path)){g.path=path;g.j=0;g.settled=false;gtText('跟随导购 · '+(g.i+1)+' / '+g.list.length+' · '+s.p.name);gd.playMotion('walk');return;}}stopGuided();cap('导览结束，可自由参观');}
     bar.addEventListener('click',e=>{const a=e.target.closest('[data-gt]')?.dataset.gt;if(!GT||!a)return;if(a==='stop')stopGuided();else if(a==='next')gtNext();else if(a==='pause'){GT.paused=!GT.paused;guide().playMotion(GT.paused?'idle':GT.path?'walk':'explain');if(GT.paused)guide().silence();else if(!GT.path)guide().narrate('现在来到'+GT.list[GT.i].p.name+'，请您参观。');gtText(GT.paused?'已暂停，点击继续':'继续导览');}else if(a==='formal'){GTF.on=!GTF.on;document.body.classList.toggle('gtPresent',GTF.on&&!GT.path);gtText(GTF.on?'正式画面：镜头对展品 · 人物在画面一侧':'普通视角');GTF.on&&!GT.path?applyFormalFov():applyFov();}else {GT.view=a;for(const b of bar.querySelectorAll('[data-gt=first],[data-gt=third]')){b.setAttribute('aria-pressed',String(b.dataset.gt===a));b.style.background=b.dataset.gt===a?'#d6eafa':'#f5f8fa';}} });
     function gtTick(dt){const g=GT,gd=guide();if(!g||!gd?.realistic||!gd.position()){stopGuided();return;}if(!g.paused){if(g.path){const p=g.path[g.j],dx=p[0]-g.x,dz=p[1]-g.z,d=Math.hypot(dx,dz);if(d<.035){g.j++;if(g.j>=g.path.length){g.path=null;const note=gd.tourNote(g.list[g.i].p.o.userData.uid);g.wait=Math.max(3,Math.min(180,Number(note.seconds)||6));g.arrivalYaw=Math.atan2(R.pos.x-g.x,R.pos.z-g.z);gd.playMotion('explain');const s=g.list[g.i];gd.narrate(note.text||'现在来到'+s.p.name+'，请您参观。');gtText('正在参观 · '+(note.title||s.p.name)+(note.text?' · '+note.text:''));}}else{const step=Math.min(d,dt*.85);const nx=g.x+dx/d*step,nz=g.z+dz/d*step;if(!(g.unstickTo&&g.j===0&&p===g.unstickTo)&&!safeRoute(g.x,g.z,[[nx,nz]])){const tgt=g.list[g.i],near=Math.hypot(tgt.x-g.x,tgt.z-g.z),L=(window.__tourReplans=window.__tourReplans||[]);if(near<.6||(g.j>=g.path.length-1&&d<.6)){g.j=g.path.length-1;g.path[g.j]=[g.x,g.z];L.push({station:g.i,kind:'arrive-near',dist:+near.toFixed(3)});return;}g.replans=(g.replans||0)+1;const oldC=S.collide;S.collide=true;let rp=null,f=null;try{f=nearestFree(g.x,g.z,6);rp=findPath(f?f[0]:g.x,f?f[1]:g.z,tgt.x,tgt.z);if(rp&&f&&Math.hypot(f[0]-g.x,f[1]-g.z)>.01)rp=[[f[0],f[1]],...rp];}finally{S.collide=oldC;}const unstick=!!f&&Math.hypot(f[0]-g.x,f[1]-g.z)<.5;const ok=!!rp?.length&&(safeRoute(g.x,g.z,rp)||(unstick&&safeRoute(rp[0][0],rp[0][1],rp.slice(1))));L.push({station:g.i,kind:'replan',x:+g.x.toFixed(3),z:+g.z.toFixed(3),ok,unstick});if(g.replans<=3&&ok){g.path=rp;g.j=0;g.unstickTo=unstick?rp[0]:null;return;}gtText('路线受阻，已暂停，请选择下一站或自由漫游');g.paused=true;gd.playMotion('idle');return;}g.replans=0;g.x=nx;g.z=nz;g.yaw=lerpAng(g.yaw,Math.atan2(dx,dz),1-Math.exp(-dt*5));if(gd.motion!=='walk')gd.playMotion('walk');}}else{const s=g.list[g.i];g.yaw=lerpAng(g.yaw,g.arrivalYaw,1-Math.exp(-dt*3));g.wait-=dt;if(g.wait<=0){gtNext();return;}}}
       gd.moveGuide(g.x,g.z,g.yaw);const walking=!!g.path;
@@ -15047,7 +15058,14 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       }
       // 站定讲解时人物始终面向观众（镜头）：正式画面、普通视角、暂停状态都一样。
       if(!walking&&GTF.faceCam!==false)g.yaw=lerpAng(g.yaw,Math.atan2((R.pos.x-g.x)*GTF.faceSign,(R.pos.z-g.z)*GTF.faceSign),1-Math.exp(-dt*2.6));
-      const free=nearestFree(cx,cz,16);if(free){cx=free[0];cz=free[1];}else{cx=R.pos.x;cz=R.pos.z;}const k=1-Math.exp(-dt*4);const nx=R.pos.x+(cx-R.pos.x)*k,nz=R.pos.z+(cz-R.pos.z)*k;if(safeRoute(R.pos.x,R.pos.z,[[nx,nz]])){R.pos.x=nx;R.pos.z=nz;}else{const path=findPath(R.pos.x,R.pos.z,cx,cz);if(path?.length){const p=path[0],dd=Math.hypot(p[0]-R.pos.x,p[1]-R.pos.z),step=Math.min(dd,dt*1.6);if(dd>.001){R.pos.x+=(p[0]-R.pos.x)*step/dd;R.pos.z+=(p[1]-R.pos.z)*step/dd;}}}Be.position.set(R.pos.x,h,R.pos.z);Ge.target.set(lookX,lookY,lookZ);Be.observationTarget=Ge.target.clone();Be.lookAt(Ge.target);R.yaw=Math.atan2(R.pos.x-g.x,R.pos.z-g.z);drawMap();}
+      // 摄像机不做家具碰撞、也不绕路重规划（原来会因此抖动）：直接平滑过去，只夹在四周墙内侧。
+      {
+        const wb=wallBox();
+        cx=clamp(cx,wb.x0,wb.x1);cz=clamp(cz,wb.z0,wb.z1);
+        const k=1-Math.exp(-dt*4);
+        R.pos.x=clamp(R.pos.x+(cx-R.pos.x)*k,wb.x0,wb.x1);
+        R.pos.z=clamp(R.pos.z+(cz-R.pos.z)*k,wb.z0,wb.z1);
+      }Be.position.set(R.pos.x,h,R.pos.z);Ge.target.set(lookX,lookY,lookZ);Be.observationTarget=Ge.target.clone();Be.lookAt(Ge.target);R.yaw=Math.atan2(R.pos.x-g.x,R.pos.z-g.z);drawMap();}
     function tick() {
       const now = performance.now(), rawDt = clamp((now - R.last) / 1000, 0, 1), dt = Math.min(rawDt, .05); R.last = now;
       if (!R.on) return;
@@ -15113,11 +15131,11 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       R.lookHold = Math.max(0, R.lookHold - dt);
       R.vel.lerp(want, 1 - Math.exp(-dt * (want.lengthSq() ? 10 : 14)));
       const mx = R.vel.x * dt, mz = R.vel.z * dt;
+      // 摄像机可以穿过任何家具/展品，只有四周的墙不能穿出去。
       if (Math.abs(mx) + Math.abs(mz) > 1e-6) {
-        if (walkable(R.pos.x + mx, R.pos.z + mz)) { R.pos.x += mx; R.pos.z += mz; }
-        else if (walkable(R.pos.x + mx, R.pos.z)) { R.pos.x += mx; R.vel.z = 0; }
-        else if (walkable(R.pos.x, R.pos.z + mz)) { R.pos.z += mz; R.vel.x = 0; }
-        else { R.vel.set(0, 0, 0); R.wheel = null; }
+        const wb = wallBox();
+        R.pos.x = clamp(R.pos.x + mx, wb.x0, wb.x1);
+        R.pos.z = clamp(R.pos.z + mz, wb.z0, wb.z1);
       }
       const spd = Math.hypot(R.vel.x, R.vel.z);
       R.phase += dt * spd * 5.2;
@@ -15148,12 +15166,14 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     (function loop() { if (R.on && performance.now() - lastTick > 12) { tick(); lastTick = performance.now(); } requestAnimationFrame(loop); })();
 
     window.ShowroomRoam = {
-      auditRoute(){const gd=guide();if(!gd?.position())return [];const old=S.collide;S.collide=true;try{buildGrid();const p=gd.position(),f=nearestFree(p.x,p.z,20);if(!f)return [];let [x,z]=f;return tourOrder().filter(s=>s.p.code!=='B1'&&!gd.tourNote(s.p.o.userData.uid).skip).sort((a,b)=>(gd.tourNote(a.p.o.userData.uid).order??500)-(gd.tourNote(b.p.o.userData.uid).order??500)).map(s=>{const path=findPath(x,z,s.x,s.z),ok=!!path?.length&&safeRoute(x,z,path);let length=0;if(ok){for(const q of path){length+=Math.hypot(q[0]-x,q[1]-z);[x,z]=q;}}return {name:s.p.name,uid:s.p.o.userData.uid,reachable:ok,meters:Math.round(length*100)/100};});}finally{S.collide=old;}},
+      auditRoute(){const gd=guide();if(!gd?.position())return [];const old=S.collide;S.collide=true;try{buildGrid();const p=gd.position(),f=nearestFree(p.x,p.z,20);if(!f)return [];let [x,z]=f;return tourOrder().filter(s=>TOUR_CODES.test(s.p.code||'')&&!gd.tourNote(s.p.o.userData.uid).skip).sort((a,b)=>(gd.tourNote(a.p.o.userData.uid).order??500)-(gd.tourNote(b.p.o.userData.uid).order??500)).map(s=>{const path=findPath(x,z,s.x,s.z),ok=!!path?.length&&safeRoute(x,z,path);let length=0;if(ok){for(const q of path){length+=Math.hypot(q[0]-x,q[1]-z);[x,z]=q;}}return {name:s.p.name,uid:s.p.o.userData.uid,reachable:ok,meters:Math.round(length*100)/100};});}finally{S.collide=old;}},
       enter, exit, startAuto, stopAuto, approachGuide, startGuided, stopGuided, get guided(){return !!GT;},debugTour(){return GT?{x:GT.x,z:GT.z,station:GT.i,stationName:GT.list[GT.i]?.p.name??null,stations:GT.list.length,waypoint:GT.j,pathLength:GT.path?.length??0,wait:GT.wait,paused:GT.paused,view:GT.view,roamOn:R.on,tween:R.tween?{t:R.tween.t,dur:R.tween.dur}:null,lastTick:R.last}:null},segmentSafe(x0,z0,x1,z1){const old=S.collide;S.collide=true;try{return safeRoute(x0,z0,[[x1,z1]])}finally{S.collide=old}},
+      get exhibits() { return tourOrder().map(s => ({ code: s.p.code, name: s.p.name, uid: String(s.p.o.userData.uid), r: +(s.p.r || 0).toFixed(2) })); },
       get active() { return R.on; },
       get cam() { return { x: +Be.position.x.toFixed(2), y: +Be.position.y.toFixed(2), z: +Be.position.z.toFixed(2), fov: +Be.fov.toFixed(1) }; },
       get pos() { return { x: +R.pos.x.toFixed(2), z: +R.pos.z.toFixed(2), yaw: +(R.yaw * 180 / Math.PI).toFixed(1) }; },
       get formal() { return GTF; },
+      get walls() { return wallBox(); },
       get gt() { return GT ? { yaw: +(GT.yaw * 180 / Math.PI).toFixed(1), arrivalYaw: +(GT.arrivalYaw * 180 / Math.PI).toFixed(1), wait: +GT.wait.toFixed(1), view: GT.view, paused: GT.paused, i: GT.i } : null; },
       goToObject(o) { const it = G.inst.find(p => p.o === o); if (it) { Ua(o, false); approach(it); } }
     };
@@ -15641,12 +15661,12 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     const isEdit = () => typeof gi !== "undefined" && gi === "edit" && !(typeof LOCKED !== "undefined" && LOCKED);
     const greetText = () => CFG.greet.replace(/\{name\}/g, nameOf());
     function products() {
-      const want = /^(B2|B3|B4|C\d|D\d|E3|F4)$/, out = [];
+      const want = /^(C[1-4]|D[1-4])$/, out = [];   // ????????
       for (const o of Di) { const c = o.userData.code; if (!want.test(c) || !o.parent) continue; out.push({ o, code: c, name: (typeof Cr !== "undefined" && Cr[c] && Cr[c].name) || c, uid: o.userData.uid }); }
       return out;
     }
     let view = "home";
-    function tourItems(){return Di.filter(o=>/^[BCD]|^E3$|^F4$/.test(o.userData.code||'')&&o.userData.code!=='B1').map(o=>({uid:String(o.userData.uid),name:(Cr[o.userData.code]?.name||o.userData.code),code:o.userData.code}));}
+    function tourItems(){return Di.filter(o=>/^(C[1-4]|D[1-4])$/.test(o.userData.code||'')).map(o=>({uid:String(o.userData.uid),name:(Cr[o.userData.code]?.name||o.userData.code),code:o.userData.code}));}
     function note(uid){return (CFG.tourNotes||{})[String(uid)]||{};}
     let noteUid='';
     function noteEditor(){const items=tourItems();if(!items.some(o=>o.uid===noteUid))noteUid=items[0]?.uid||'';const n=note(noteUid);return `<div class="gdSec">v14.5 展品 / 海报 / 屏幕讲解</div><div class="gdSet"><label>选择展项</label><select id="gtNoteItem" style="width:100%">${items.map(o=>`<option value="${esc(o.uid)}" ${o.uid===noteUid?'selected':''}>${esc(o.code+' '+o.name+' '+o.uid)}</option>`).join('')}</select><label>讲解标题</label><input data-note="title" type="text" maxlength="100" value="${esc(n.title||'')}"><label>讲解词（语音与字幕）</label><textarea data-note="text" maxlength="3000">${esc(n.text||'')}</textarea><label>停留秒数</label><input data-note="seconds" type="number" min="3" max="180" value="${n.seconds||6}"><label>参观顺序（数字越小越早）</label><input data-note="order" type="number" min="0" max="999" value="${n.order??500}"><label class="ck"><input data-note="skip" type="checkbox" ${n.skip?'checked':''}>跳过此站</label><button type="button" data-gd="note-audit">检查路线</button><div id="gtAudit" role="status" style="white-space:pre-wrap"></div><button type="button" data-gd="note-test">试听讲解</button><button type="button" data-gd="note-reset">清除此站设置</button></div>`;}
