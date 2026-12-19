@@ -181,9 +181,51 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
         bar += '<button type="button" id="walkHall" disabled>进入漫游</button>'
     bar += '<output id="saveStatus" aria-live="polite">正在载入展厅…</output></nav>'
     if visitor:
-        # 访客页面保持干净：隐藏设计室的「导览/部件库」面板、视图与画质按钮、保存状态等
+        # 访客页面保持干净：隐藏设计室的「导览/部件库」面板、视图与画质按钮、保存状态等；
+        # 右侧留一个很小的三角，点开以横向弹出「风格 / 灯光 / 画质」等访客可用的设置。
         bar += ('<style>#panel,#saveStatus,#qinfo,#views,#modeTip,#rpanel,#cadTitle,#cadBar,#pipFrame,#labels,'
-                '#style,#v2resources,#v2bar [data-v3q]{display:none!important}</style>')
+                '#style,#v2resources,#v2bar [data-v3q]{display:none!important}'
+                '#visToolsBtn{position:fixed;z-index:3001;right:8px;top:50%;transform:translateY(-50%);'
+                'width:30px;height:46px;border-radius:13px;border:1px solid #e3e3e9;background:#ffffffe6;'
+                'color:#152f43;box-shadow:0 2px 10px #0002;cursor:pointer;display:flex;align-items:center;'
+                'justify-content:center;padding:0}'
+                '#visToolsBtn svg{width:16px;height:16px;transition:transform .2s;display:block}'
+                '#visToolsBtn.open svg{transform:rotate(180deg)}'
+                '#visTools{position:fixed;z-index:3001;right:44px;top:50%;transform:translateY(-50%);'
+                'display:flex;flex-direction:row;align-items:center;gap:10px;padding:8px 12px;border-radius:14px;'
+                'background:#ffffffdd;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);'
+                'border:1px solid #ffffffcc;box-shadow:0 6px 22px #0002;font:13px/1.3 system-ui;color:#152f43;'
+                'max-width:min(84vw,1000px);overflow-x:auto}'
+                '#visTools[hidden]{display:none}'
+                '#visTools .vtRow{display:flex;flex-wrap:nowrap;gap:6px;align-items:center;flex:0 0 auto}'
+                '#visTools .vtRow+.vtRow{border-left:1px solid #e3e3e9;padding-left:10px}'
+                '#visTools .vtRow b{font-size:11px;color:#6a6a75;font-weight:600;margin-right:2px}'
+                '#visTools .vtChip{border:1px solid #dcdce4;background:#fff;color:#152f43;border-radius:999px;'
+                'padding:5px 10px;font:inherit;cursor:pointer;white-space:nowrap;min-height:0}'
+                '#visTools .vtChip.on{background:#152f43;border-color:#152f43;color:#fff}'
+                'body.roaming #visToolsBtn,body.roaming #visTools{display:none}</style>'
+                '<button type="button" id="visToolsBtn" aria-label="\u8bbe\u7f6e" aria-expanded="false">'
+                '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 8.4 18 15H6z"/></svg>'
+                '</button><div id="visTools" hidden></div>')
+        # 场景页不加载 /app.js：访客工具条的逻辑内联（nonce 由 CSP 放行）
+        bar += ('<script nonce="' + nonce + '">(function(){'
+                "var btn=document.getElementById('visToolsBtn'),tools=document.getElementById('visTools');"
+                "if(!btn||!tools)return;var built=false;"
+                "function group(sel,label){var src=[].slice.call(document.querySelectorAll(sel));if(!src.length)return;"
+                "var row=document.createElement('div');row.className='vtRow';var t=document.createElement('b');"
+                "t.textContent=label;row.appendChild(t);"
+                "src.forEach(function(s){var b=document.createElement('button');b.type='button';b.className='vtChip';"
+                "b.textContent=(s.textContent||s.getAttribute('aria-label')||'').trim();b._src=s;"
+                "b.addEventListener('click',function(){try{s.click()}catch(e){}setTimeout(sync,80)});row.appendChild(b)});"
+                "tools.appendChild(row)}"
+                "function sync(){[].slice.call(tools.querySelectorAll('.vtChip')).forEach(function(b){"
+                "b.classList.toggle('on',!!(b._src&&b._src.classList&&b._src.classList.contains('on')))})}"
+                "function build(){group('#themes .theme','\\u98ce\\u683c');group('#style [data-lp]','\\u706f\\u5149');"
+                "group('#views [data-q]','\\u753b\\u8d28');built=true;sync()}"
+                "btn.addEventListener('click',function(){var open=tools.hidden;if(open&&!built)build();"
+                "tools.hidden=!open;btn.classList.toggle('open',open);btn.setAttribute('aria-expanded',String(open));"
+                "if(open)sync()});"
+                "window.__visTools={get open(){return !tools.hidden},build:build,sync:sync};})();</" + "script>")
     bar += '<script src="/lang.js"></script>'
     data = (before + bar + f'<script type="application/json" id="hallState">{payload}</script>'
             + f'<script nonce="{nonce}" id="__main">window.__PRESET={{locked:{str(mode!="edit").lower()}{bootmode}}};\n'

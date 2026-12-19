@@ -1704,6 +1704,15 @@ class PackageTest(PilotServer):
         # 预览 iframe 会带 ?device=&pr=：展厅路由不能被 404
         _, scene = self.request("scene/7-live?device=phone&pr=2", alpha)
         self.assertIn("hallState", scene)
+        # 访客页：右侧小三角 + 展开的横向工具条（风格 / 灯光 / 画质）
+        for mark in ('id="visToolsBtn"', 'id="visTools"', "__visTools", "#visToolsBtn",
+                     "vtRow", "vtChip", "#themes .theme", "[data-lp]", "[data-q]"):
+            self.assertIn(mark, scene)
+        self.assertNotIn('data-lang-toggle', scene)          # 访客页不显示语言切换
+        # 设计室不受影响：有小三角的反面 —— 仍然有语言切换与部件面板
+        _, edit = self.request("scene/7-edit", alpha)
+        self.assertNotIn('id="visToolsBtn"', edit)
+        self.assertIn('data-lang-toggle', edit)
 
 
 class SeoTest(PortalSeedMixin, PilotServer):
