@@ -15546,7 +15546,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       rig:{},
       show: true, gender: "female", motion: "auto", name: "", voice: true, followLogo: true, logo: null,
       // 语音音色（随发布配置走，所有访客共用）：auto / warm_f / bright_f / calm_f / steady_m / clear_m / news_m / child
-      timbre: "auto", rate: 0, pitch: 0,
+      timbre: "auto", rate: 0, pitch: 0, engine: "local", ttsVoice: "",
       greet: "您好，欢迎来到我们的数字展厅！我是您的导购{name}。我可以带您参观，也可以为您介绍展品。",
       contact: "电话：请在设置里填写\n邮箱：请在设置里填写\n地址：请在设置里填写"
     };
@@ -16405,11 +16405,15 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
           <div class="gdSec">主视图：拖动胸牌 = 平移 ｜ Shift + 拖动 = 旋转 ｜ 滚轮 = 缩放</div>
           <label class="ck"><input type="checkbox" data-gdk="strap" ${CFG.strap ? "checked" : ""}> 胸牌挂带（实验）</label>` : `<div class="gdSec">点「3D 调整胸牌」后可在场景里直接拖动 / 旋转 / 缩放</div>`}` : `<div class="gdSec">胸牌大小与位置由平台统一设置；企业可换胸牌图片与文字</div>`}<details><summary class="gdSec" style="cursor:pointer">动作预览 / 状态</summary><div class="gdBtns">${[["idle","待机"],["wave","招手"],["nod","点头"],["explain","讲解"],["walk","步态预演"],["turn","转身预演"]].map(([k,n])=>`<button type="button" data-gd="motion-${k}">${n}</button>`).join("")}</div><p>${esc(rbStatus)}</p></details><label>职位</label><input type="text" data-gdk="badgeTitle" value="${esc(CFG.badgeTitle)}"><label>胸牌底色</label><button type="button" data-gd="badge-finish">${CFG.badgeFinish}</button>
           <div class="seg2"><button type="button" data-gd="g-female" class="${CFG.gender === "female" ? "on" : ""}">女士</button><button type="button" data-gd="g-male" class="${CFG.gender === "male" ? "on" : ""}">男士</button></div>
+          <label>语音引擎</label>
+          <div class="seg2"><button type="button" class="${CFG.engine === "server" ? "" : "on"}" data-gd="engine-local">本地（内置）</button><button type="button" class="${CFG.engine === "server" ? "on" : ""}" data-gd="engine-server">在线（更逼真）</button></div>
+          <p class="gdHint">${engineHint()}</p>
           <label>语音音色（男 / 女 · 多音色）</label>
           <div class="gdChips">${Object.keys(TIMBRES).map(k => `<button type="button" class="${(CFG.timbre || "auto") === k ? "on" : ""}" data-gd="timbre-${k}">${TIMBRES[k].label}</button>`).join("")}</div>
           <label>系统语音（本机已安装，只影响这台设备）</label>
           <select data-gdsel="voiceName">${voiceOptions()}</select>
           <p class="gdHint">${voiceHint()}</p>
+          ${CFG.engine === "server" && TTS.voices.length ? `<label>在线音色（服务器 edge-tts）</label><select data-gdsel="ttsVoice">${ttsOptions()}</select>` : ""}
           <label>语速 <output data-gdo="rate">${rateLabel()}</output></label><input type="range" data-gdk="rate" min="0.5" max="1.6" step="0.01" value="${Number(CFG.rate) > 0 ? Number(CFG.rate) : 1}">
           <label>音调 <output data-gdo="pitch">${pitchLabel()}</output></label><input type="range" data-gdk="pitch" min="0" max="2" step="0.01" value="${Number(CFG.pitch) || 0}">
           <div class="gdBtns"><button type="button" data-gd="voice-test">试听语音</button><button type="button" data-gd="voice-refresh">重新检测语音</button></div>
@@ -16472,6 +16476,8 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       }
       else if (a === "voice-test") { CFG.voice = true; save(); speak("您好，我是" + nameOf() + "，很高兴为您介绍这件展品。", true); }
       else if (a === "voice-refresh") { refreshVoices(); render(); toast(voiceHint()); }
+      else if (a === "engine-local") { if (CFG.engine !== "local") { CFG.engine = "local"; stopSpeak(); save(); render(); } }
+      else if (a === "engine-server") { if (CFG.engine !== "server") { CFG.engine = "server"; save(); ttsProbe(); render(); speak("您好，我是" + nameOf() + "。", true); } }
       else if (a === "m-auto" || a === "m-proc") { const m = a === "m-proc" ? "procedural" : "auto"; if (m !== CFG.motion) { CFG.motion = m; save(); rebuild(); render(); } }
       else if (a === "badge-edit") badgeEditToggle();
       else if (a === "badge-capture") { if (captureBadge()) { const R = rigOf(CFG.gender, true), b = badgeMesh(); applyRig(b, R, badgeK(b)); toast("已按当前姿态记录"); render(); } }
@@ -16490,6 +16496,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     panel.addEventListener("change", e => {
       if(e.target.id==='gtNoteItem'){noteUid=e.target.value;render();return;}
       if(e.target.dataset && e.target.dataset.gdsel==='voiceName'){VCFG.voiceName=e.target.value;saveVoice();render();speak("已切换到系统语音："+((pickVoice()||{}).name||"默认")+"。",true);return;}
+      if(e.target.dataset && e.target.dataset.gdsel==='ttsVoice'){CFG.ttsVoice=e.target.value;save();speak("这是在线音色的试听。",true);return;}
       if(e.target.dataset.note){const k=e.target.dataset.note;if(!noteUid)return;const v=e.target.type==='checkbox'?e.target.checked:e.target.type==='number'?Math.max(+e.target.min,Math.min(+e.target.max,Number(e.target.value)||+e.target.min)):e.target.value;CFG.tourNotes={...(CFG.tourNotes||{}),[noteUid]:{...note(noteUid),[k]:v}};save();return;}
 
       const k = e.target.dataset && e.target.dataset.gdk;
@@ -16546,10 +16553,45 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
     // ---------- 语音 ----------
     let speaking = false;
-    function speak(t, force) {
-      if ((!CFG.voice && !force) || !window.speechSynthesis || !t) return;
+    // 在线语音（edge-tts，可选）：服务器启用且装了 edge-tts 时才用，否则自动回退本机语音。
+    const TTS = { ok: false, enabled: false, probed: false, reason: "", voices: [], default: "" };
+    function ttsProbe() {
+      if (TTS.probed) { panel.hidden || render(); return; }
+      TTS.probed = true;
+      if (!/^http/i.test(location.protocol)) { TTS.reason = "离线 / 本地文件打开，只能用本机语音"; panel.hidden || render(); return; }
+      fetch("/tts/voices", { headers: { "Accept": "application/json" } })
+        .then(r => r.ok ? r.json() : null)
+        .then(j => {
+          if (j) { TTS.ok = !!j.available; TTS.enabled = !!j.enabled; TTS.voices = j.voices || []; TTS.default = j.default || ""; TTS.reason = j.reason || ""; }
+          else { TTS.reason = "服务器没有在线语音接口"; }
+          panel.hidden || render();
+        })
+        .catch(() => { TTS.reason = "取不到在线语音清单"; panel.hidden || render(); });
+    }
+    function engineHint() {
+      if (CFG.engine !== "server") return "本地：零依赖、断网也能用；音色取决于这台设备的系统语音。";
+      if (!TTS.probed) return "正在检测服务器在线语音…";
+      if (!TTS.ok) return "在线语音暂不可用（" + esc(TTS.reason || "服务器未启用") + "）→ 会自动改用本机语音。";
+      const m = TTS.voices.filter(v => v.gender === "male").length;
+      return "在线：edge-tts 已启用，共 " + TTS.voices.length + " 个中文音色（含男声 " + m + " 个），更接近真人。";
+    }
+    function ttsOptions() {
+      const cur = CFG.ttsVoice;
+      let h = "";
+      for (const v of TTS.voices) {
+        const on = cur ? cur === v.name : v.name === TTS.default;
+        h += '<option value="' + esc(v.name) + '"' + (on ? " selected" : "") + '>' + esc(v.label) +
+             "（" + (v.gender === "male" ? "男" : "女") + "）· " + esc(v.style) + "</option>";
+      }
+      return h;
+    }
+    // 语速 / 音调（乘数）→ edge-tts 的百分比 / 赫兹
+    const ttsRate = () => Math.round(clamp(((Number(CFG.rate) > 0 ? Number(CFG.rate) : 1) - 1) * 100, -50, 50));
+    const ttsPitch = () => Math.round(clamp(((Number(CFG.pitch) > 0 ? Number(CFG.pitch) : 1) - 1) * 100, -50, 50));
+    let ttsAudio = null, ttsUrl = null, ttsSeq = 0;
+    function speakLocal(t) {
+      if (!window.speechSynthesis) return;
       try {
-        speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(t), v = pickVoice();
         const T = TIMBRES[CFG.timbre] || TIMBRES.auto, g = effGender();
         v && (u.voice = v); u.lang = v ? v.lang : "zh-CN";
@@ -16559,7 +16601,35 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         speechSynthesis.speak(u);
       } catch { speaking = false; }
     }
-    function stopSpeak() { try { window.speechSynthesis && speechSynthesis.cancel(); } catch {} speaking = false; }
+    function speakServer(t) {
+      const seq = ++ttsSeq;
+      fetch("/tts", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: t, voice: CFG.ttsVoice || "", rate: ttsRate(), pitch: ttsPitch(), volume: 0 }) })
+        .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.blob(); })
+        .then(blob => {
+          if (seq !== ttsSeq) return;
+          if (ttsUrl) { try { URL.revokeObjectURL(ttsUrl); } catch (e) {} }
+          ttsUrl = URL.createObjectURL(blob);
+          ttsAudio = new Audio(ttsUrl);
+          ttsAudio.onplay = () => speaking = true;
+          ttsAudio.onended = ttsAudio.onerror = () => speaking = false;
+          ttsAudio.play().catch(() => { speaking = false; speakLocal(t); });
+        })
+        .catch(() => { if (seq === ttsSeq) speakLocal(t); });   // 服务器不可用 → 本机语音
+    }
+    function speak(t, force) {
+      if ((!CFG.voice && !force) || !t) return;
+      stopSpeak();
+      if (CFG.engine === "server" && TTS.ok) { speakServer(t); return; }
+      speakLocal(t);
+    }
+    function stopSpeak() {
+      try { window.speechSynthesis && speechSynthesis.cancel(); } catch {}
+      ttsSeq++;
+      if (ttsAudio) { try { ttsAudio.pause(); } catch (e) {} ttsAudio = null; }
+      if (ttsUrl) { const u = ttsUrl; ttsUrl = null; setTimeout(() => { try { URL.revokeObjectURL(u); } catch (e) {} }, 0); }
+      speaking = false;
+    }
 
     // ---------- 点击数字人 ----------
     const ray = new rc(), ndc = new $();
@@ -16683,6 +16753,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       // 语音列表是异步加载的：加载完成后如果面板开着就刷新一下选项
       speechSynthesis.addEventListener?.("voiceschanged", () => { refreshVoices(); panel.hidden || render(); });
     }
+    if (CFG.engine === "server") ttsProbe();
     // 自检：ShowroomMotion.freeze('walk', 相位) 把动作定格到某个步态相位，便于逐帧核对姿态。
     window.ShowroomMotion={
       get mode(){return MOT.mode},get phase(){return MOT.phase},get speed(){return MOT.speed},

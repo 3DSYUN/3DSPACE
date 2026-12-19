@@ -26,6 +26,7 @@ import portal
 import seo
 import subprocess
 import sqlite3
+import tts
 import zipfile
 from contextlib import closing
 
@@ -1618,6 +1619,37 @@ class DomainTest(PilotServer):
         self.req("company-domain-remove", root, {"domain": "showroom.acme.test"}, 303, host="acme.abc.com")
         with w.database() as db:
             self.assertEqual(domains.domains_of(db, 1), [])
+
+
+class TtsTest(PilotServer):
+    """可选在线语音（edge-tts）：清单/开关/回落；缺依赖或未启用时都不报错。"""
+
+    def test_voice_catalog(self):
+        import settings as st
+        info = tts.catalog()
+        self.assertEqual(len(info["voices"]), 8)
+        self.assertIn(info["default"], {v["name"] for v in info["voices"]})
+        self.assertEqual({v["gender"] for v in info["voices"]}, {"male", "female"})
+        self.assertTrue({"晓晓", "云希", "云健"} <= {v["label"] for v in info["voices"]})
+        self.assertEqual(tts.clean_text("x" * 5000), "x" * tts.MAX_CHARS)   # 限长，防滥用
+        self.assertEqual(tts._signed(10, "%"), "+10%")
+        self.assertEqual(tts._signed(-5, "Hz"), "-5Hz")
+        self.assertEqual(st.DEFAULTS["tts"]["enabled"], "0")               # 默认关闭
+
+    def test_invoices_are_anonymous_and_gated(self):
+        # 清单可匿名读取（含可用性），合成默认关闭 → 503，前端自动回退本机语音
+        _, body = self.request("tts/voices", headers={"Accept": "application/json"})
+        info = json.loads(body)
+        self.assertEqual(len(info["voices"]), 8)
+        self.assertFalse(info["enabled"])
+        self.request("tts", data=json.dumps({"text": "你好"}).encode(), status=503,
+                     headers={"Content-Type": "application/json"})
+
+    def test_bad_payload_is_rejected(self):
+        old = dict(w._SETTINGS.get("tts") or {})
+        w._SETTINGS["tts"] = dict(old, enabled="1")
+        self.addCleanup(lambda: w._SETTINGS.__setitem__("tts", old))
+        self.request("tts", data=b"not json", status=400, headers={"Content-Type": "application/json"})
 
 
 class PackageTest(PilotServer):

@@ -40,6 +40,11 @@ DEFAULTS = {
         "public_key": "",   # 发证方公钥（base64url 或 64 位十六进制）
         "file": "",         # 可选：许可证文件路径（脱机部署用）
     },
+    "tts": {
+        "enabled": "0",     # 1 = 前端可选「在线（更逼真）」；需服务器能联网并 pip install edge-tts
+        "default_voice": "zh-CN-XiaoxiaoNeural",
+        "cache_mib": "200",  # 合成音频磁盘缓存上限；0 = 不缓存
+    },
 }
 
 # 环境变量覆盖项（服务器环境文件与 CI 都走这里）
@@ -58,6 +63,9 @@ ENV = {
     ("brand", "powered_by"): "SHOWROOM_POWERED_BY",
     ("license", "public_key"): "SHOWROOM_LICENSE_PUBLIC_KEY",
     ("license", "file"): "SHOWROOM_LICENSE_FILE",
+    ("tts", "enabled"): "SHOWROOM_TTS_ENABLED",
+    ("tts", "default_voice"): "SHOWROOM_TTS_VOICE",
+    ("tts", "cache_mib"): "SHOWROOM_TTS_CACHE_MIB",
 }
 
 _COLOR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")

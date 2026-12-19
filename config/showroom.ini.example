@@ -73,3 +73,19 @@ public_key =
 # 可选：直接从文件读取许可证令牌（脱机部署用）。
 # 用 maintenance.py license set 写入数据库时，无需填写这里。
 file =
+
+
+[tts]
+# 可选：数字人导购的「在线语音」（比浏览器内置语音更像真人）。
+# 引擎是 edge-tts（微软 Edge 的免费神经语音，无需 API Key），服务器需能联网：
+#   1) 在服务器执行：  pip install edge-tts
+#   2) 把 enabled 改成 1，重启服务
+# 之后在展厅编辑模式 → 导购 → 语音引擎里选「在线（更逼真）」。
+# 未启用 / 未安装 / 连不上时，前端会自动回退到浏览器内置语音；离线包不受影响。
+enabled = 0
+
+# 默认在线音色（男声：云希/云健/云扬/云夏；女声：晓晓/晓伊；方言：晓北/晓妮）。
+default_voice = zh-CN-XiaoxiaoNeural
+
+# 合成音频的磁盘缓存上限（MiB）；0 = 不缓存。缓存目录在数据目录下的 tts-cache/。
+cache_mib = 200

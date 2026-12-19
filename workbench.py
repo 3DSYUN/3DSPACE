@@ -29,6 +29,7 @@ import hosts
 import metrics
 import i18n
 import package
+import tts
 import plans
 import portal
 import releases
@@ -71,6 +72,7 @@ LICENSE_FILE = _SETTINGS["license"]["file"]
 BASE_DOMAIN = hosts.base_domain(_SETTINGS["server"]["base_domain"])
 DATA_DIR = data_dir_default()
 DB = DATA_DIR / "workbench.sqlite3"
+TTS_CACHE = DATA_DIR / "tts-cache"
 HOST = _SETTINGS["server"]["host"] or "127.0.0.1"
 PORT = port_default()
 BUILD_ID = "showroom-v3.2-20261216"
@@ -78,6 +80,17 @@ URL = f"http://127.0.0.1:{PORT}"
 
 def log(message):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), message, flush=True)
+
+def tts_options():
+    """[tts] 是否启用 + 音频缓存上限（字节）。缺失或填错时按默认值处理。"""
+    cfg = _SETTINGS.get("tts", settings.DEFAULTS["tts"])
+    on = settings.as_bool(cfg.get("enabled", "0"), False)
+    try:
+        mib = max(0, int(cfg.get("cache_mib", "200")))
+    except (TypeError, ValueError):
+        mib = 200
+    return on, mib << 20
+
 SCHEMA = """
 create table if not exists companies(id integer primary key,name text unique not null);
 create table if not exists users(id integer primary key,login text unique collate nocase not null,
@@ -1508,6 +1521,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "max-age=604800")
             self.end_headers()
             return
+        if self.path.split("?", 1)[0] in ("/tts", "/tts/voices"):
+            enabled, cache_bytes = tts_options()
+            return tts.handle(self, post, TTS_CACHE, cache_bytes, enabled)
         if not post and (self.path in ("/app.js", "/lang.js", "/sw.js", "/manifest.webmanifest")
                          or re.fullmatch(r"/icon-(192|512)\.png", self.path)):
             return brand_asset(self, self.path)
