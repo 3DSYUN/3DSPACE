@@ -190,9 +190,7 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
     if visitor:
         # 访客页面保持干净：隐藏设计室的「导览/部件库」面板、视图与画质按钮、保存状态等；
         # 右侧留一个很小的三角，点开以横向弹出「风格 / 灯光 / 画质」等访客可用的设置。
-        bar += ('<style>#panel,#saveStatus,#qinfo,#views,#modeTip,#rpanel,#cadTitle,#cadBar,#pipFrame,#labels,'
-                '#style,#v2resources,#v2bar [data-v3q]{display:none!important}'
-                                '<style>#panel,#saveStatus,#qinfo,#views,#modeTip,#rpanel,#cadTitle,#cadBar,#pipFrame,#labels,#style,#v2resources,#v2bar [data-v3q]{display:n'
+        bar += ('<style>#panel,#saveStatus,#qinfo,#views,#modeTip,#rpanel,#cadTitle,#cadBar,#pipFrame,#labels,#style,#v2resources,#v2bar [data-v3q]{display:n'
                 'one!important}#visToolsBtn{position:fixed;z-index:3001;right:10px;top:50%;width:32px;height:48px;border-radius:16px;border:1px solid rgba(25'
                 '5,255,255,.7);background:rgba(255,255,255,.42);backdrop-filter:blur(14px) saturate(1.7);-webkit-backdrop-filter:blur(14px) saturate(1.7);col'
                 'or:#152f43;box-shadow:0 4px 18px rgba(0,0,0,.18);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;transform:t'
