@@ -908,6 +908,37 @@ def attach_label(key):
     return "胸部"
 
 
+FLOOR_LABELS = (("keep", "保留现场地面"), ("marble_white", "白色大理石"),
+                ("marble_dark", "深色大理石"), ("terrazzo", "水磨石"))
+
+
+def base_floor_name(db):
+    key = bases.floor(db)
+    for k, name in FLOOR_LABELS:
+        if k == key:
+            return name
+    return FLOOR_LABELS[0][1]
+
+
+def base_manage(db, user, data):
+    """平台：设置基础库的地板材质（模板/展厅只继承，全平台统一）。"""
+    if not user or user["role"] != "platform":
+        raise Notice(403, "仅平台管理员可修改基础库。")
+    choices = dict(FLOOR_LABELS)
+    key = data.get("floor", "")
+    if key not in choices:
+        raise Notice(400, "请选择有效的地板材质。")
+    cfg = bases.config(db) or {}
+    v3 = cfg.get("v3")
+    if not isinstance(v3, dict):
+        v3 = {}
+    v3["floor"] = key
+    cfg["v3"] = v3
+    bases.save(db, json.dumps(cfg, ensure_ascii=False))
+    releases.audit(db, None, user["login"], "基础库地板材质", choices[key])
+    db.commit()
+
+
 def base_page(db):
     """平台：基础库（新建模板/展厅从这里继承，含数字人胸牌装配）。"""
     base = bases.row(db)
@@ -936,6 +967,7 @@ def base_page(db):
                                    ui.btn("工作台", "/workbench", ghost=True)))
     body += ui.section("基础库内容",
                        ui.pills([
+                           ("地板材质", base_floor_name(db)),
                            ("布局部件", f"{len(cfg.get('layout') or [])} 件"),
                            ("三维展品", f"{len(cfg.get('exhibits') or [])} 件"),
                            ("素材引用", f"{len(cfg.get('resources') or {})} 个"),
@@ -945,6 +977,12 @@ def base_page(db):
                        + ui.hint("基础库里的一切都会被子模板/子展厅继承："
                                  "空间与造型墙、展具与展台、材质与贴图、灯光氛围，以及数字人胸牌装配。"
                                  "要新增基础物件，直接在这里「进入 3D 调整」里布置即可（后续会再拆出更细的「基础物件库」）。"))
+    body += ui.section("地板材质（平台统一）",
+                       ui.form("base", ui.select("floor", "地板材质", "".join(
+                           f'<option value="{k}"{" selected" if k == bases.floor(db) else ""}>{name}</option>'
+                           for k, name in FLOOR_LABELS)), "保存地板材质")
+                       + ui.hint("模板与企业展厅只继承、不能覆盖：地面材质在这里统一设定，改一次全平台生效。"
+                                 "企业工作台「光影与画质」里的「地面」会被锁定，避免各展厅地板不一致。"))
     body += ui.section("继承与权限",
                        "<p>模板 / 展厅：<b>只继承、不能覆盖</b>（要改就改这里，全平台一致）。</p>"
                        "<p>企业管理员：只能更换胸牌图片、职位文字、姓名与「是否跟随展厅 Logo」。</p>")
@@ -1572,6 +1610,8 @@ class Handler(BaseHTTPRequestHandler):
                                "quota" if self.path=="/quota" else self.path,data)
                 if self.path=="/quota":
                     releases.audit(db,number(data,"company"),user["login"],"调整配额",f'{library.number(data,"mib")} MiB')
+            elif self.path == "/base":
+                base_manage(db,user,data)
             elif self.path == "/guide":
                 guide_manage(db,user,self.path,data)
             elif self.path in ("/release","/account","/company-state","/new-admin"):

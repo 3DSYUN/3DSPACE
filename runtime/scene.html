@@ -174,12 +174,12 @@ body.touring #mHint{opacity:0}
 <div class="sec">点缀色应用范围</div><div class="chips"><button type="button" class="chip" data-tg="glow">灯带发光</button><button type="button" class="chip" data-tg="trim">边框描线</button><button type="button" class="chip" data-tg="grille">格栅背光</button><button type="button" class="chip" data-tg="ceiling">天花光环</button></div><div class="chips" style="margin-top:6px"><button type="button" class="chip" id="linkChip">辅助色跟随主色</button></div>
 <div id="acc2Box"><div class="sec">辅助色 · 格栅背光</div><div class="pal" id="accents2"></div><div class="pal" style="margin-top:8px"><input type="color" id="ac2Custom" aria-label="自定义辅助色"><span style="font-size:12px;color:#6e6e73">自定义</span></div></div>
 <div class="grpbox"><div class="gt">灯带发光</div>
-<div class="sec"><span>发光强度</span><span id="intV">2.2</span></div><input type="range" id="intensity" min="0" max="8" step="0.1" value="2.2" aria-label="发光强度">
-<div class="sec"><span>光晕强度</span><span id="bloomV">0.80</span></div><input type="range" id="bloom" min="0" max="2.5" step="0.05" value="0.8" aria-label="光晕强度">
+<div class="sec"><span>发光强度</span><span id="intV">0.01</span></div><input type="range" id="intensity" min="0" max="8" step="0.01" value="0.01" aria-label="发光强度">
+<div class="sec"><span>光晕强度</span><span id="bloomV">0.01</span></div><input type="range" id="bloom" min="0" max="2.5" step="0.01" value="0.01" aria-label="光晕强度">
 <div class="sec"><span>光晕范围</span><span id="bloomRV">30%</span></div><input type="range" id="bloomR" min="0" max="1" step="0.05" value="0.3" aria-label="光晕范围">
 <div class="sec"><span>灯带宽度</span><span id="glowWV">1.5×</span></div><input type="range" id="glowW" min="1" max="5" step="0.1" value="1.5" aria-label="灯带宽度"></div>
 <div class="grpbox"><div class="gt">边框描线</div>
-<div class="sec"><span>描线粗细</span><span id="trimWV">2.5×</span></div><input type="range" id="trimW" min="1" max="6" step="0.1" value="2.5" aria-label="描线粗细">
+<div class="sec"><span>描线粗细</span><span id="trimWV">4.0×</span></div><input type="range" id="trimW" min="1" max="6" step="0.1" value="4" aria-label="描线粗细">
 <div class="sec"><span>描线亮度</span><span id="trimBV">100%</span></div><input type="range" id="trimB" min="0" max="3" step="0.05" value="1" aria-label="描线亮度"></div>
 <div class="sec">灯光氛围</div><div class="chips"><button type="button" class="chip" data-lp="day">白天</button><button type="button" class="chip" data-lp="show">展陈</button><button type="button" class="chip" data-lp="night">夜间</button></div>
 <div class="sec"><span>射灯亮度</span><span id="spotV">60</span></div><input type="range" id="spot" min="0" max="150" step="1" value="60" aria-label="射灯亮度">
@@ -12419,7 +12419,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     },graphite:{
       n:"\u77F3\u58A8\u9AD8\u7EA7",ceil:4014149,cap:1381914,bg:2763824,gloss:4540494,matte:3422012,gray:4935510,wood:9071180,fabric:5922405,ceramic:5396060,floor:"#3a3d42",accent:5223679,accent2:7330216
     }
-  },vm=[[5223679,"\u5929\u7A7A\u84DD"],[689407,"\u79D1\u6280\u84DD"],[3721192,"\u9752\u84DD"],[5232288,"\u8584\u8377\u7EFF"],[8176762,"\u53F6\u7EFF"],[10194175,"\u85B0\u8863\u8349"],[16758087,"\u6696\u91D1"],[16743787,"\u73CA\u745A"],[16777215,"\u7EAF\u767D"]],Mm={intensity:2.2,bloom:.8,bloomR:.3,trimW:2.5,trimB:1,glowW:1.5,link:!0,edge:.55},Q={
+  },vm=[[5223679,"\u5929\u7A7A\u84DD"],[689407,"\u79D1\u6280\u84DD"],[3721192,"\u9752\u84DD"],[5232288,"\u8584\u8377\u7EFF"],[8176762,"\u53F6\u7EFF"],[10194175,"\u85B0\u8863\u8349"],[16758087,"\u6696\u91D1"],[16743787,"\u73CA\u745A"],[16777215,"\u7EAF\u767D"]],Mm={intensity:.01,bloom:.01,bloomR:.3,trimW:4,trimB:1,glowW:1.5,link:!0,edge:.55},Q={
     theme:"base",accent:5223679,accent2:7330216,...Mm,targets:{glow:!0,trim:!0,grille:!0,ceiling:!0},light:"show",spot:60,sun:1.25
   },As=new Pn({color:2764341,transparent:!0,opacity:.3,depthWrite:!1});
 
@@ -12817,7 +12817,6 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
   function jc(i){
     let e=wm[i]||wm.show;
     Q.light=i,Q.sun=e.sun,Q.spot=e.spot,Q.glow=e.glow,
-    e.intensity!=null&&(Q.intensity=e.intensity),   // 灯带 / 天花光环也一起切换
     mm.intensity=e.hemi,st.environmentIntensity=e.env,
     typeof bi=="function"&&bi(),typeof is=="function"&&is(),La()
   }
@@ -13738,7 +13737,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
   function is(){
     document.querySelectorAll(".theme").forEach(e=>e.classList.toggle("on",e.dataset.t===Q.theme)),document.querySelectorAll("[data-a]").forEach(e=>e.classList.toggle("on",+e.dataset.a===Q.accent)),document.querySelectorAll("[data-a2]").forEach(e=>e.classList.toggle("on",+e.dataset.a2===Q.accent2)),W("acCustom").value=cn(Q.accent),W("ac2Custom").value=cn(Q.accent2),document.querySelectorAll("[data-tg]").forEach(e=>e.classList.toggle("on",Q.targets[e.dataset.tg])),W("linkChip").classList.toggle("on",Q.link),W("acc2Box").style.display=Q.link?"none":"";
     let i=(e,t,n)=>{W(e).value=t,W(e+"V").textContent=n};
-    W("intensity").value=Q.intensity,W("intV").textContent=Q.intensity.toFixed(1),i("bloom",Q.bloom,Q.bloom.toFixed(2)),i("bloomR",Q.bloomR,Math.round(Q.bloomR*100)+"%"),i("glowW",Q.glowW,Q.glowW.toFixed(1)+"\xD7"),i("trimW",Q.trimW,Q.trimW.toFixed(1)+"\xD7"),i("trimB",Q.trimB,Math.round(Q.trimB*100)+"%"),i("edge",Q.edge,Math.round(Q.edge*100)+"%")
+    W("intensity").value=Q.intensity,W("intV").textContent=(Q.intensity<1?Q.intensity.toFixed(2):Q.intensity.toFixed(1)),i("bloom",Q.bloom,Q.bloom.toFixed(2)),i("bloomR",Q.bloomR,Math.round(Q.bloomR*100)+"%"),i("glowW",Q.glowW,Q.glowW.toFixed(1)+"\xD7"),i("trimW",Q.trimW,Q.trimW.toFixed(1)+"\xD7"),i("trimB",Q.trimB,Math.round(Q.trimB*100)+"%"),i("edge",Q.edge,Math.round(Q.edge*100)+"%")
   }
   function rS(){
     document.querySelectorAll("[data-lp]").forEach(i=>i.classList.toggle("on",i.dataset.lp===Q.light)),W("spot").value=Q.spot,W("spotV").textContent=Math.round(Q.spot),W("sunR").value=Q.sun,W("sunV").textContent=Q.sun.toFixed(1)
@@ -13762,7 +13761,9 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
   Cs("edge","edge",0,1,Kc);
   document.querySelectorAll("[data-tg]").forEach(i=>i.onclick=()=>{Q.targets[i.dataset.tg]=!Q.targets[i.dataset.tg],bi(),is()});
   W("linkChip").onclick=()=>{Q.link=!Q.link,bi(),is()};
-  document.querySelectorAll("[data-lp]").forEach(i=>i.onclick=()=>jc(i.dataset.lp));
+  document.querySelectorAll("[data-lp]").forEach(i=>i.onclick=()=>{
+    let e=wm[i.dataset.lp];e&&e.intensity!=null&&(Q.intensity=e.intensity);jc(i.dataset.lp)
+  });
   W("spot").oninput=i=>{Q.spot=gt.clamp(+i.target.value||0,0,150),Q.light="",La()};
   W("sunR").oninput=i=>{Q.sun=gt.clamp(+i.target.value||0,0,4),Q.light="",La()};
   W("resetBase").onclick=()=>{
@@ -14280,7 +14281,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     const guide = () => window.ShowroomGuide || null;
 
     // ---------- 设置（会记住） ----------
-    const S = Object.assign({ speed: 1, eye: 1.6, fov: TOUCH ? 78 : 72, invert: false, bob: !REDUCED, collide: true }, store.get("settings", {}));
+    const S = Object.assign({ speed: 1, eye: 1.6, fov: 50, invert: false, bob: !REDUCED, collide: true }, store.get("settings", {}));
     const saveS = () => store.set("settings", S);
 
     // ---------- 状态 ----------

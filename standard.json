@@ -4,13 +4,13 @@
   "accent": "#4fb4ff",
   "accent2": "#6fd9a8",
   "linkAccent2": true,
-  "glowIntensity": 2.2,
+  "glowIntensity": 0.01,
   "bloom": {
-    "strength": 0.8,
+    "strength": 0.01,
     "radius": 0.3
   },
   "glowWidth": 1.5,
-  "trimWidth": 2.5,
+  "trimWidth": 4.0,
   "trimBrightness": 1,
   "edgeStrength": 0.55,
   "accentTargets": {
@@ -22,7 +22,7 @@
   "lighting": {
     "preset": "show",
     "spot": 60,
-    "sun": 1.25
+    "sun": 0.9
   },
   "layout": [
     {
@@ -278,5 +278,37 @@
       ],
       "fov": 45
     }
-  ]
+  ],
+  "v3": {
+    "quality": "clean",
+    "floor": "terrazzo",
+    "reflect": 0.8,
+    "gloss": 0.08,
+    "metal": 1.2,
+    "wallFade": true,
+    "wallOpacity": 0.2,
+    "tileU": 1,
+    "tileV": 1,
+    "tileRotation": 0,
+    "grilleVisible": true,
+    "grilleGlow": 1,
+    "planar": false,
+    "dynamicShadows": false,
+    "materialOverrides": {},
+    "lights": {
+      "on": true,
+      "level": 1,
+      "cct": 4000,
+      "spacing": 3,
+      "main": false
+    }
+  },
+  "roam": {
+    "speed": 1,
+    "eye": 1.6,
+    "fov": 50,
+    "invert": false,
+    "bob": true,
+    "collide": true
+  }
 }

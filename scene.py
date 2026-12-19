@@ -121,7 +121,7 @@ def runtime():
 
 
 def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None, boot=None,
-               guest=False, base_guide=None):
+               guest=False, base_guide=None, base_floor=None):
     """Build the read-only hall document (bytes) plus its CSP.
 
     `nav` overrides the top-left link: portal pages return to the portal, the
@@ -144,6 +144,13 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
             config["guide"] = g
         except Exception:
             pass
+    # 地板材质同样以「基础库」为准：模板与企业都不能覆盖（改基础库即全平台生效）。
+    if base_floor:
+        v3 = config.get("v3")
+        if not isinstance(v3, dict):
+            v3 = {}
+        v3["floor"] = base_floor
+        config["v3"] = v3
     state = {"id":row["id"], "name":row["name"], "mode":mode,"templateDesign":studio and mode=="edit","studio":studio,
              "config":config,
              "rev":row["live_revision"] if live else row["revision"], "assets":assets,
@@ -185,60 +192,58 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
         # 右侧留一个很小的三角，点开以横向弹出「风格 / 灯光 / 画质」等访客可用的设置。
         bar += ('<style>#panel,#saveStatus,#qinfo,#views,#modeTip,#rpanel,#cadTitle,#cadBar,#pipFrame,#labels,'
                 '#style,#v2resources,#v2bar [data-v3q]{display:none!important}'
-                '#visToolsBtn{position:fixed;z-index:3001;right:8px;top:50%;transform:translateY(-50%);'
-                'width:30px;height:46px;border-radius:13px;border:1px solid #e3e3e9;background:#ffffffe6;'
-                'color:#152f43;box-shadow:0 2px 10px #0002;cursor:pointer;display:flex;align-items:center;'
-                'justify-content:center;padding:0}'
-                '#visToolsBtn svg{width:16px;height:16px;transition:transform .2s;display:block}'
-                '#visToolsBtn.open svg{transform:rotate(180deg)}'
-                '#visTools{position:fixed;z-index:3001;right:44px;top:50%;transform:translateY(-50%);'
-                'display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:14px;'
-                'background:#ffffffdd;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);'
-                'border:1px solid #ffffffcc;box-shadow:0 6px 22px #0002;font:13px/1.3 system-ui;color:#152f43;'
-                'width:min(78vw,300px);max-height:min(72vh,560px);overflow:auto}'
-                '#visTools[hidden]{display:none}'
-                '#visTools .vtGroup{display:flex;flex-direction:column}'
-                '#visTools .vtParent{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;'
-                'border:0;background:#f5f5f8;color:#152f43;border-radius:10px;padding:8px 10px;font:inherit;'
-                'font-weight:600;cursor:pointer;min-height:0}'
-                '#visTools .vtParent .vtArrow{font-size:11px;color:#6a6a75;transition:transform .2s}'
-                '#visTools .vtGroup.open .vtParent{background:#152f43;color:#fff}'
-                '#visTools .vtGroup.open .vtParent .vtArrow{transform:rotate(90deg);color:#fff}'
-                '#visTools .vtKids{display:flex;flex-wrap:wrap;gap:6px;padding:7px 4px 9px 10px}'
-                '#visTools .vtKids[hidden]{display:none}'
-                '#visTools .vtChip{border:1px solid #dcdce4;background:#fff;color:#152f43;border-radius:999px;'
-                'padding:5px 10px;font:inherit;cursor:pointer;white-space:nowrap;min-height:0}'
-                '#visTools .vtChip.on{background:#152f43;border-color:#152f43;color:#fff}'
-                'body.roaming #visToolsBtn,body.roaming #visTools{display:none}</style>'
-                '<button type="button" id="visToolsBtn" aria-label="\u8bbe\u7f6e" aria-expanded="false">'
-                '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 8.4 18 15H6z"/></svg>'
-                '</button><div id="visTools" hidden></div>')
+                                '<style>#panel,#saveStatus,#qinfo,#views,#modeTip,#rpanel,#cadTitle,#cadBar,#pipFrame,#labels,#style,#v2resources,#v2bar [data-v3q]{display:n'
+                'one!important}#visToolsBtn{position:fixed;z-index:3001;right:10px;top:50%;width:32px;height:48px;border-radius:16px;border:1px solid rgba(25'
+                '5,255,255,.7);background:rgba(255,255,255,.42);backdrop-filter:blur(14px) saturate(1.7);-webkit-backdrop-filter:blur(14px) saturate(1.7);col'
+                'or:#152f43;box-shadow:0 4px 18px rgba(0,0,0,.18);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;transform:t'
+                'ranslateY(-50%);transition:transform .38s cubic-bezier(.4,0,.2,1),opacity .38s,background .2s}#visToolsBtn:hover{background:rgba(255,255,255'
+                ',.6)}#visToolsBtn svg{width:16px;height:16px;transition:transform .2s;display:block}#visToolsBtn.open svg{transform:rotate(180deg)}#visTools'
+                'Btn.tucked{transform:translateY(-50%) translateX(21px);opacity:.5}#visToolsBtn.tucked:hover{opacity:.85}#visToolsBtn.tucked::before{content:'
+                "'';position:absolute;left:-30px;top:-6px;width:64px;height:60px}#visTools{position:fixed;z-index:3001;right:46px;top:50%;transform:translate"
+                'Y(-50%);display:flex;flex-direction:column;gap:6px;padding:9px;border-radius:16px;background:rgba(255,255,255,.5);backdrop-filter:blur(22px)'
+                ' saturate(1.8);-webkit-backdrop-filter:blur(22px) saturate(1.8);border:1px solid rgba(255,255,255,.62);box-shadow:0 12px 36px rgba(0,0,0,.22'
+                ');font:13px/1.3 system-ui;color:#152f43;width:min(78vw,300px);max-height:min(72vh,560px);overflow:auto}#visTools[hidden]{display:none}#visTo'
+                'ols .vtGroup{display:flex;flex-direction:column}#visTools .vtParent{display:flex;align-items:center;justify-content:space-between;gap:8px;wi'
+                'dth:100%;border:0;background:rgba(255,255,255,.5);color:#152f43;border-radius:10px;padding:8px 10px;font:inherit;font-weight:600;cursor:poin'
+                'ter;min-height:0}#visTools .vtParent .vtArrow{font-size:11px;color:#6a6a75;transition:transform .2s}#visTools .vtGroup.open .vtParent{backgr'
+                'ound:rgba(21,47,67,.86);color:#fff}#visTools .vtGroup.open .vtParent .vtArrow{transform:rotate(90deg);color:#fff}#visTools .vtKids{display:f'
+                'lex;flex-wrap:wrap;gap:6px;padding:7px 4px 9px 10px}#visTools .vtKids[hidden]{display:none}#visTools .vtChip{border:1px solid rgba(255,255,2'
+                '55,.75);background:rgba(255,255,255,.62);color:#152f43;border-radius:999px;padding:5px 10px;font:inherit;cursor:pointer;white-space:nowrap;m'
+                'in-height:0}#visTools .vtChip.on{background:rgba(21,47,67,.86);border-color:rgba(21,47,67,.86);color:#fff}@media(max-width:700px){#visTools{'
+                'right:48px;max-width:calc(100vw - 66px)}}</style><button type="button" id="visToolsBtn" aria-label="设置" aria-expanded="false"><svg viewBox="'
+                '0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 8.4 18 15H6z"/></svg></button><div id="visTools" hidden></div>')
         # 场景页不加载 /app.js：访客工具条的逻辑内联（nonce 由 CSP 放行）
-        bar += ('<script nonce="' + nonce + '">(function(){'
-                "var btn=document.getElementById('visToolsBtn'),tools=document.getElementById('visTools');"
-                "if(!btn||!tools)return;var built=false;"
-                "function group(sel,label){var src=[].slice.call(document.querySelectorAll(sel));if(!src.length)return;"
-                "var g=document.createElement('div');g.className='vtGroup';"
-                "var head=document.createElement('button');head.type='button';head.className='vtParent';"
-                "head.appendChild(document.createTextNode(label));"
-                "var ar=document.createElement('span');ar.className='vtArrow';ar.textContent='\\u25B8';head.appendChild(ar);"
-                "var kids=document.createElement('div');kids.className='vtKids';kids.hidden=true;"
-                "src.forEach(function(s){var b=document.createElement('button');b.type='button';b.className='vtChip';"
-                "b.textContent=(s.textContent||s.getAttribute('aria-label')||'').trim();b._src=s;"
-                "b.addEventListener('click',function(){try{s.click()}catch(e){}setTimeout(sync,80)});kids.appendChild(b)});"
-                "head.addEventListener('click',function(){var open=kids.hidden;"
-                "[].slice.call(tools.querySelectorAll('.vtGroup')).forEach(function(x){x.classList.remove('open');"
-                "var k=x.querySelector('.vtKids');if(k)k.hidden=true});"
-                "if(open){g.classList.add('open');kids.hidden=false}});"
-                "g.appendChild(head);g.appendChild(kids);tools.appendChild(g)}"
-                "function sync(){[].slice.call(tools.querySelectorAll('.vtChip')).forEach(function(b){"
-                "b.classList.toggle('on',!!(b._src&&b._src.classList&&b._src.classList.contains('on')))})}"
-                "function build(){group('#themes .theme','\\u98ce\\u683c');group('#style [data-lp]','\\u706f\\u5149');"
-                "group('#views [data-q]','\\u753b\\u8d28');built=true;sync();var f=tools.querySelector('.vtGroup .vtParent');if(f)f.click()}"
-                "btn.addEventListener('click',function(){var open=tools.hidden;if(open&&!built)build();"
-                "tools.hidden=!open;btn.classList.toggle('open',open);btn.setAttribute('aria-expanded',String(open));"
-                "if(open)sync()});"
-                "window.__visTools={get open(){return !tools.hidden},build:build,sync:sync};})();</" + "script>")
+        bar += ('<script nonce="' + nonce + '">' +
+                "(function(){\nvar btn=document.getElementById('visToolsBtn'),tools=document.getElementById('visTools');\nif(!btn||!tools)return;\nvar built=fal"
+                'se,timer=0,last=0;\n// After 6 s without any pointer or key interaction the panel closes and the tab\n// tucks itself flat against the right e'
+                "dge; tapping or hovering it brings it back.\nfunction tuck(){btn.classList.add('tucked')}\nfunction untuck(){btn.classList.remove('tucked')}\nf"
+                "unction hide(){clearTimeout(timer);tools.hidden=true;btn.classList.remove('open');btn.setAttribute('aria-expanded','false')}\nfunction rest()"
+                '{hide();tuck()}\nfunction arm(){var now=Date.now();if(now-last<400)return;last=now;clearTimeout(timer);timer=setTimeout(rest,6000)}\nfunction '
+                "kidsOf(g){return g.querySelector('.vtKids')}\nfunction closeGroups(){[].slice.call(tools.querySelectorAll('.vtGroup')).forEach(function(x){\n "
+                " x.classList.remove('open');var k=kidsOf(x);if(k)k.hidden=true})}\nfunction makeParent(g,label){var head=document.createElement('button');hea"
+                "d.type='button';head.className='vtParent';\n  head.appendChild(document.createTextNode(label));var ar=document.createElement('span');ar.class"
+                "Name='vtArrow';\n  ar.textContent='\\u25B8';head.appendChild(ar);\n  head.addEventListener('click',function(){var k=kidsOf(g);if(!k)return;var "
+                "was=k.hidden;closeGroups();\n    if(was){g.classList.add('open');k.hidden=false}arm()});g.appendChild(head)}\nfunction newGroup(label){var g=d"
+                "ocument.createElement('div');g.className='vtGroup';makeParent(g,label);\n  var kids=document.createElement('div');kids.className='vtKids';kid"
+                's.hidden=true;g.appendChild(kids);\n  tools.appendChild(g);return kids}\n// Proxy group: mirrors the hidden studio controls of the same name.\n'
+                'function group(sel,label){var src=[].slice.call(document.querySelectorAll(sel));if(!src.length)return;\n  var kids=newGroup(label);\n  src.for'
+                "Each(function(s){var b=document.createElement('button');b.type='button';b.className='vtChip';\n    b.textContent=(s.textContent||s.getAttribu"
+                "te('aria-label')||'').trim();b._src=s;\n    b.addEventListener('click',function(){try{s.click()}catch(e){}setTimeout(sync,80);arm()});kids.ap"
+                "pendChild(b)})}\n// Realism quality (the platform admin's visitor default): this screen only, never saved.\nfunction v3Api(){return window.Sho"
+                'wroomV3&&window.ShowroomV3.state&&window.ShowroomV3.view?window.ShowroomV3:null}\nfunction v3Now(){var a=v3Api();if(!a)return null;try{var st'
+                '=a.state();return st.local||st.quality}catch(e){return null}}\nfunction qualityGroup(label,items){var a=v3Api();if(!a)return;var kids=newGrou'
+                "p(label);\n  items.forEach(function(it){var b=document.createElement('button');b.type='button';b.className='vtChip';\n    b.textContent=it[0];"
+                "b.dataset.v3v=it[1];\n    b.addEventListener('click',function(){try{a.view(it[1])}catch(e){}setTimeout(sync,80);arm()});kids.appendChild(b)})"
+                "}\nfunction sync(){[].slice.call(tools.querySelectorAll('.vtChip')).forEach(function(b){\n  if(b.dataset.v3v){b.classList.toggle('on',v3Now()="
+                "==b.dataset.v3v);return}\n  b.classList.toggle('on',!!(b._src&&b._src.classList&&b._src.classList.contains('on')))})}\nfunction build(){group("
+                "'#themes .theme','\\u98ce\\u683c');\n  qualityGroup('\\u753b\\u8d28',[['\\u6e05\\u723d','clean'],['\\u771f\\u5b9e','real'],['\\u81ea\\u52a8','auto']]);"
+                "\n  group('#style [data-lp]','\\u706f\\u5149');group('#views [data-q]','\\u6027\\u80fd');\n  built=true;sync();var f=tools.querySelector('.vtGroup"
+                " .vtParent');if(f)f.click()}\nbtn.addEventListener('click',function(){untuck();var open=tools.hidden;if(open&&!built)build();\n  tools.hidden="
+                "!open;btn.classList.toggle('open',open);btn.setAttribute('aria-expanded',String(open));\n  if(open){last=0;sync();arm()}else{arm()}});\n['poin"
+                "terdown','pointermove','keydown'].forEach(function(ev){\n  tools.addEventListener(ev,function(){arm()},true)});\nbtn.addEventListener('pointer"
+                "enter',function(){untuck();arm()});\nwindow.__visTools={get open(){return !tools.hidden},get tucked(){return btn.classList.contains('tucked')"
+                '},\n  hide:hide,tuck:tuck,arm:arm,build:build,sync:sync};\narm();})();' + "</" + "script>")
+
     bar += '<script src="/lang.js"></script>'
     data = (before + bar + f'<script type="application/json" id="hallState">{payload}</script>'
             + f'<script nonce="{nonce}" id="__main">window.__PRESET={{locked:{str(mode!="edit").lower()}{bootmode}}};\n'
@@ -255,9 +260,9 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
 
 
 def scene_page(h, row, mode, assets=(), *, studio=False, portal=False, nav=None, boot=None,
-                guest=False, base_guide=None):
+                guest=False, base_guide=None, base_floor=None):
     data, csp = scene_html(h, row, mode, assets, studio=studio, portal=portal, nav=nav, boot=boot,
-                           guest=guest, base_guide=base_guide)
+                           guest=guest, base_guide=base_guide, base_floor=base_floor)
     send(h, data, "text/html; charset=utf-8", csp)
 
 
@@ -299,7 +304,8 @@ def public_hall(h, db, hid, *, company=None, nav=None):
     listed in the industry portal, and gets a link back to the enterprise home.
     """
     row, assets = hall_live(db, hid, company=company)
-    return scene_page(h, row, "live", assets, portal=True, nav=nav, base_guide=bases.guide(db))
+    return scene_page(h, row, "live", assets, portal=True, nav=nav, base_guide=bases.guide(db),
+                      base_floor=bases.floor(db))
 
 
 def model_preview(h,db,user,aid):
@@ -491,7 +497,8 @@ def handle(h, db, user, post):
         assets = library.catalog(db,user["company"]) if mode=="edit" else [dict(x) for x in db.execute(
             """select distinct m.id,m.name,m.kind,m.size from media m join placements p on m.id=p.asset where p.hall=? and p.version=? and p.slot!='logo'""",
             (hid,"live" if mode=="live" else "draft"))]
-        return scene_page(h,row,mode,assets,studio=studio,guest=guest,base_guide=bases.guide(db))
+        return scene_page(h,row,mode,assets,studio=studio,guest=guest,base_guide=bases.guide(db),
+                          base_floor=bases.floor(db))
     header = h.headers.get("If-Match","")
     if header != str(row["revision"]):
         raise SceneError(409, "草稿已变更，请刷新后核对，不会覆盖其他人的修改。")
@@ -524,6 +531,13 @@ def handle(h, db, user, post):
         changed = db.execute("update hall_state set revision=revision+1 where hall=? and revision=?",(hid,rev))
         result = {"rev":rev+1,"logo":"data:image/png;base64,"+base64.b64encode(normalized).decode()}
     elif mode=="config":
+        # 地板材质由平台基础库统一：即使客户端伪造，保存时也一律覆盖回基础库的值。
+        forced_floor = bases.floor(db)
+        v3 = cfg.get("v3")
+        if not isinstance(v3, dict):
+            v3 = {}
+        v3["floor"] = forced_floor
+        cfg["v3"] = v3
         db.execute("delete from placements where hall=? and version='draft' and slot!='logo'",(hid,))
         for slot,aid in refs.items():
             item=db.execute("select kind from media where id=? and company=?",(aid,user["company"])).fetchone()

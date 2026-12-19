@@ -1,7 +1,7 @@
 // V3 lighting + realism. Runs inside the RC5 renderer closure (st=scene, Ve=renderer, qn=ceiling height).
 // Pure helpers first (unit-tested in Node), renderer-bound code below them.
 
-const V3_DEFAULTS={quality:"clean",floor:"keep",reflect:.8,gloss:.08,metal:1.2,wallFade:true,wallOpacity:.2,tileU:1,tileV:1,tileRotation:0,grilleVisible:true,grilleGlow:1,planar:true,dynamicShadows:true,materialOverrides:{},
+const V3_DEFAULTS={quality:"clean",floor:"keep",reflect:.8,gloss:.08,metal:1.2,wallFade:true,wallOpacity:.2,tileU:1,tileV:1,tileRotation:0,grilleVisible:true,grilleGlow:1,planar:false,dynamicShadows:false,materialOverrides:{},
   lights:{on:true,level:1,cct:4000,spacing:3,main:false}};
 
 function v3Clone(o){return JSON.parse(JSON.stringify(o))}
@@ -415,6 +415,18 @@ function v3Panel(){
     <label>主厅也补充筒灯<input type="checkbox" data-l="main"></label>
     <small>筒灯按房间形状自动排布；每个房间 1 盏实时补光（电脑最多 8 间、平板 4、手机 2），其余为发光灯具，保证帧率。</small>`;
   document.body.append(p);
+  // 地板材质由平台基础库统一设定（模板/展厅只继承），只有基础库编辑器可以改。
+  let baseLibrary=false;
+  try{baseLibrary=JSON.parse(document.getElementById("hallState").textContent).id==="base"}catch(e){}
+  if(!baseLibrary){
+    const sel=p.querySelector('[data-k="floor"]');
+    if(sel){
+      sel.disabled=true;sel.title="地板材质由平台基础库统一设置";
+      const row=sel.closest("label");
+      if(row)row.insertAdjacentHTML("afterend",
+        '<small>地板材质由平台「基础库」统一设置，模板与展厅只继承。</small>');
+    }
+  }
   const sync=()=>{
     p.querySelector("[data-wallfade]").checked=v3State.wallFade;
     p.querySelectorAll("[data-q] button").forEach(b=>b.classList.toggle("on",b.dataset.v===v3State.quality));
@@ -548,7 +560,7 @@ if(typeof window!=="undefined")window.ShowroomV3={
     if(mode==="edit")addEventListener("pointerup",()=>{if(v3R.on)v3Refresh()});
   },
   config:()=>v3Saved===undefined?undefined:v3Clone(v3Saved),
-  state:()=>({...v3Clone(v3State),effective:v3Effective(),tier:v3Tier(),fps:v3R.fps,lights:v3LightGroup?v3LightGroup.children.filter(o=>o.isLight).length:0,
+  state:()=>({...v3Clone(v3State),effective:v3Effective(),tier:v3Tier(),fps:v3R.fps,local:v3LocalQuality,lights:v3LightGroup?v3LightGroup.children.filter(o=>o.isLight).length:0,
     fixtures:v3FixtureGroup?v3FixtureGroup.children.length:0}),
   set(patch){v3Saved=v3Merge(v3State,patch);v3State=v3Clone(v3Saved);v3RoomLights();return v3ApplyRealism()},
   view(q){v3LocalQuality=q;return v3ApplyRealism()},

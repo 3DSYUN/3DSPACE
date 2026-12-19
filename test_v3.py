@@ -51,12 +51,20 @@ class V3Test(PilotServer):
         self.request("grant", self.root, {"company": 1, "template": 1, "mode": "allow"}, 303)
         self.request("hall", self.alpha, {"template": 1, "name": "Copy"}, 303)
         copied = self.state(self.alpha, "scene/2-edit")["config"]
+        with w.database() as db:
+            cfg["v3"]["floor"] = scene.bases.floor(db)   # 地板材质由基础库统一
         self.assertEqual(copied["v3"], cfg["v3"])
         self.assertEqual(copied["architecture"]["grilles"][0]["finish"], "walnut")
         # Enterprise may retune lighting and realism...
-        copied["v3"] = {"quality": "clean", "floor": "terrazzo", "lights": {"level": .6}}
+        copied["v3"] = {"quality": "clean", "floor": "marble_white", "lights": {"level": .6}}
         self.save(self.alpha, 2, copied, 0)
-        self.assertEqual(self.state(self.alpha, "scene/2-preview")["config"]["v3"]["floor"], "terrazzo")
+        preview = self.state(self.alpha, "scene/2-preview")["config"]["v3"]
+        self.assertEqual(preview["quality"], "clean")
+        self.assertEqual(preview["lights"]["level"], .6)
+        # ...but the floor material is a platform base-library item, so the forged one is ignored.
+        with w.database() as db:
+            base_floor = scene.bases.floor(db)
+        self.assertEqual(preview["floor"], base_floor)
         # ...but the grille finish belongs to the locked building.
         locked = json.loads(json.dumps(copied))
         locked["architecture"]["grilles"][0]["finish"] = "black"
@@ -64,12 +72,38 @@ class V3Test(PilotServer):
 
     def test_v4_settings_persist(self):
         cfg = self.state(self.root, f"scene/{self.design}-edit")["config"]
-        cfg["v3"] = {"quality":"real","floor":"marble_white","planar":True,"dynamicShadows":True,"tileU":2.5,"tileV":.5,"tileRotation":45,"grilleVisible":False,"grilleGlow":.4,"materialOverrides":{"m12345678":"steel"},"lights":{"main":True,"cct":3500,"level":1.3}}
+        cfg["v3"] = {"quality":"real","planar":True,"dynamicShadows":True,"tileU":2.5,"tileV":.5,"tileRotation":45,"grilleVisible":False,"grilleGlow":.4,"materialOverrides":{"m12345678":"steel"},"lights":{"main":True,"cct":3500,"level":1.3}}
         self.save(self.root,self.design,cfg,0)
+        with w.database() as db:
+            cfg["v3"]["floor"] = scene.bases.floor(db)   # 地板材质由基础库统一写入
         self.assertEqual(self.state(self.root,f"scene/{self.design}-edit")["config"]["v3"],cfg["v3"])
         self.assertEqual(self.state(self.root,f"scene/{self.design}-preview")["config"]["v3"],cfg["v3"])
         for key in ("planar","dynamicShadows","grilleVisible"):
             with self.assertRaises(ValueError): scene.check_v3({key:1})
+
+    def test_floor_material_comes_from_the_base_library(self):
+        """地板材质是平台基础库项：平台在 /base 设一次，模板与企业展厅只继承、不能覆盖。"""
+        template = self.state(self.root, f"scene/{self.design}-edit")["config"]
+        self.assertIn("floor", template["v3"])
+        self.request("base", self.root, {"floor": "terrazzo"}, 303)
+        self.request("base", self.root, {"floor": "<b>gold</b>"}, 400)
+        self.assertEqual(self.state(self.root, f"scene/{self.design}-edit")["config"]["v3"]["floor"], "terrazzo")
+        self.assertEqual(self.state(self.root, f"scene/{self.design}-preview")["config"]["v3"]["floor"], "terrazzo")
+        self.request(f"scene/{self.design}-publish", self.root, b"", rev=0)
+        self.request("grant", self.root, {"company": 1, "template": 1, "mode": "allow"}, 303)
+        self.request("hall", self.alpha, {"template": 1, "name": "Floors"}, 303)
+        self.assertEqual(self.state(self.alpha, "scene/2-edit")["config"]["v3"]["floor"], "terrazzo")
+        # 企业伪造地板材质：保存成功，但渲染 / 预览一律回到基础库的值。
+        forged = self.state(self.alpha, "scene/2-edit")["config"]
+        forged["v3"]["floor"] = "marble_dark"
+        self.save(self.alpha, 2, forged, 0)
+        self.assertEqual(self.state(self.alpha, "scene/2-edit")["config"]["v3"]["floor"], "terrazzo")
+        self.assertEqual(self.state(self.alpha, "scene/2-preview")["config"]["v3"]["floor"], "terrazzo")
+        # 平台换基础库：全平台即时生效。
+        self.request("base", self.root, {"floor": "marble_white"}, 303)
+        self.assertEqual(self.state(self.alpha, "scene/2-preview")["config"]["v3"]["floor"], "marble_white")
+        # 只有基础库编辑器保留自己的值（可改）。
+        self.assertEqual(self.state(self.root, "scene/base-edit")["config"]["v3"]["floor"], "marble_white")
 
     def test_runtime_bundles_v3_module(self):
         page = self.request(f"scene/{self.design}-edit", self.root)[1]

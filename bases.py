@@ -45,6 +45,16 @@ def config(db):
     return json.loads(raw) if raw else None
 
 
+FLOORS = ("keep", "marble_white", "marble_dark", "terrazzo")
+
+
+def floor(db):
+    """基础库里的地板材质：平台统一设定，模板/展厅只继承、不能覆盖。"""
+    v3 = (config(db) or {}).get("v3")
+    value = v3.get("floor") if isinstance(v3, dict) else None
+    return value if value in FLOORS else "keep"
+
+
 def guide(db):
     """基础库里的数字人装配（rig / strap 等）；没有则返回空字典。"""
     cfg = config(db) or {}
