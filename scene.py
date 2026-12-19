@@ -162,6 +162,7 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None)
             + f'<script nonce="{nonce}" id="__main">window.__PRESET={{locked:{str(mode!="edit").lower()}}};\n'
             + 'const v2Local={data:new Map(),getItem(k){return this.data.get(k)??null},setItem(k,v){this.data.set(k,v)}};\n'
             + 'const startRoam=JSON.parse(document.getElementById("hallState").textContent).config.roam;if(startRoam)v2Local.setItem("roam_settings",JSON.stringify(startRoam));\n'
+            + 'const startGuide=JSON.parse(document.getElementById("hallState").textContent).config.guide;if(startGuide)v2Local.setItem("guide_cfg_v1",JSON.stringify(startGuide));\n'
             + script + "\n" + bridge + "\n})();</script></body></html>" + end).encode()
     csp = (f"default-src 'none'; script-src 'nonce-{nonce}' 'self' blob: 'wasm-unsafe-eval'; "
            "style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: data:; "

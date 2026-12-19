@@ -814,9 +814,161 @@ def home(db, user):
                    + form("member", account_fields(), "添加普通会员")),
         ui.details("门户域名与流量", ui.hint("设置企业二级域名、绑定自己的独立域名，并查看门户访问量。")
                    + ui.actions(ui.btn("管理门户域名", "/domain"), ui.btn("查看门户流量", "/stats", ghost=True))),
+        ui.details("数字人导购（胸牌）", ui.hint("给每个展厅配置导购姓名、性别、胸牌职位、底色、大小与胸牌图片；挂带颜色跟随展厅主点缀色。")
+                   + ui.actions(ui.btn("配置数字人导购", "/guide"))),
         operations_panel(db, user),
     ], hint="日常布展不需要用到这些。")
     return body
+
+GUIDE_TEXT = re.compile(r"[<>&\"'`\\]")
+
+
+def guide_clean(value, limit):
+    """Plain text only: the hall draft validator rejects markup and quotes."""
+    return GUIDE_TEXT.sub("", (value or "").strip())[:limit]
+
+
+def guide_defaults(cfg):
+    g = cfg.get("guide") if isinstance(cfg.get("guide"), dict) else {}
+
+    def num(key, default, lo, hi):
+        try:
+            value = int(g.get(key, default))
+        except (TypeError, ValueError):
+            return default
+        return max(lo, min(hi, value))
+
+    return {
+        "name": guide_clean(g.get("name"), 24),
+        "gender": "male" if g.get("gender") == "male" else "female",
+        "badgeTitle": guide_clean(g.get("badgeTitle"), 16) or "产品顾问",
+        "badgeFinish": "silver" if g.get("badgeFinish") == "silver" else "white",
+        "badgeWidth": num("badgeWidth", 85, 40, 140),
+        "badgeHeight": num("badgeHeight", 37, 20, 80),
+        "badgeX": num("badgeX", 0, -50, 50),
+        "badgeY": num("badgeY", 0, -50, 50),
+        "badgeZ": num("badgeZ", 0, -20, 50),
+        "followLogo": g.get("followLogo") is not False,
+    }
+
+
+def guide_manage(db, user, path, data):
+    """企业管理员：数字人导购（姓名 / 性别 / 胸牌 / 胸牌图片）。挂带颜色跟随展厅主点缀色。"""
+    if not user or user["role"] != "admin":
+        raise Notice(403, "仅企业管理员可配置数字人导购。")
+    hid = number(data, "hall")
+    row = db.execute("select id,name,draft from halls where id=? and company=?",
+                     (hid, user["company"])).fetchone()
+    if not row:
+        raise Notice(404, "展厅不存在。")
+    try:
+        cfg = json.loads(row["draft"])
+    except (TypeError, ValueError):
+        raise Notice(400, "展厅草稿无法读取，请先在 3D 场景里保存一次。")
+    if not isinstance(cfg, dict):
+        raise Notice(400, "展厅草稿无法读取。")
+    base = guide_defaults(cfg)
+
+    def sized(key, low, high, label):
+        raw = (data.get(key) or "").strip()
+        if not re.fullmatch(r"-?\d{1,4}", raw) or not low <= int(raw) <= high:
+            raise Notice(400, f"{label}需为 {low}–{high} 的整数（毫米）。")
+        return int(raw)
+
+    cfg["guide"] = {
+        "name": guide_clean(data.get("name"), 24),
+        "gender": "male" if data.get("gender") == "male" else "female",
+        "badgeTitle": guide_clean(data.get("badgeTitle"), 16) or base["badgeTitle"],
+        "badgeFinish": "silver" if data.get("badgeFinish") == "silver" else "white",
+        "badgeWidth": sized("badgeWidth", 40, 140, "胸牌宽度"),
+        "badgeHeight": sized("badgeHeight", 20, 80, "胸牌高度"),
+        "badgeX": sized("badgeX", -50, 50, "胸牌左右"),
+        "badgeY": sized("badgeY", -50, 50, "胸牌上下"),
+        "badgeZ": sized("badgeZ", -20, 50, "胸牌前后"),
+        "followLogo": bool(data.get("followLogo")),
+        "show": True,
+        "logo": None,
+    }
+    resources = cfg.get("resources") if isinstance(cfg.get("resources"), dict) else {}
+    badge = (data.get("badge") or "").strip()
+    if badge == "0":
+        resources.pop("badge", None)
+    elif re.fullmatch(r"[1-9]\d{0,14}", badge):
+        media = db.execute("select id,kind from media where id=? and company=?",
+                           (int(badge), user["company"])).fetchone()
+        if not media or media["kind"] != "image":
+            raise Notice(400, "胸牌图片需为本企业素材库里的图片。")
+        resources["badge"] = int(badge)
+        cfg["guide"]["followLogo"] = False
+    cfg["resources"] = resources
+    db.execute("insert into hall_state(hall) values(?) on conflict do nothing", (hid,))
+    db.execute("update halls set draft=? where id=?", (json.dumps(cfg, ensure_ascii=False), hid))
+    db.execute("update hall_state set revision=revision+1 where hall=?", (hid,))
+    if resources.get("badge"):
+        library.place(db, hid, "draft", "badge", resources["badge"])
+    else:
+        db.execute("delete from placements where hall=? and version='draft' and slot='badge'", (hid,))
+    releases.audit(db, user["company"], user["login"], "保存数字人导购", row["name"])
+
+
+def guide_page(db, user):
+    """企业管理员：数字人导购设置（每个展厅一张卡）。"""
+    halls = db.execute("""select h.id,h.name,h.draft,s.live_revision from halls h
+        left join hall_state s on s.hall=h.id where h.company=? order by h.id desc""",
+        (user["company"],)).fetchall()
+    if not halls:
+        return ui.section("数字人导购", ui.hint("还没有展厅：先在「可用模板」里创建草稿，再回来配置导购。"))
+    cards = []
+    for h in halls:
+        try:
+            cfg = json.loads(h["draft"])
+        except (TypeError, ValueError):
+            cfg = {}
+        if not isinstance(cfg, dict):
+            cfg = {}
+        g = guide_defaults(cfg)
+        refs = cfg.get("resources") if isinstance(cfg.get("resources"), dict) else {}
+        badge_id = refs.get("badge")
+        badge_name = None
+        if badge_id:
+            found = db.execute("select name from media where id=?", (badge_id,)).fetchone()
+            badge_name = found[0] if found else None
+        gender_options = "".join(f'<option value="{v}"{" selected" if g["gender"] == v else ""}>{t}</option>'
+                                 for v, t in (("female", "女 · 小艾"), ("male", "男 · 小安")))
+        gender = f'<label>性别<select name="gender" required>{gender_options}</select></label>'
+        finish_options = "".join(f'<option value="{v}"{" selected" if g["badgeFinish"] == v else ""}>{t}</option>'
+                                 for v, t in (("white", "白色"), ("silver", "银灰")))
+        finish = f'<label>胸牌底色<select name="badgeFinish" required>{finish_options}</select></label>'
+        rows = "".join(
+            f'<label>{label}<input name="{key}" type="number" min="{lo}" max="{hi}" value="{g[key]}" required></label>'
+            for key, label, lo, hi in (
+                ("badgeWidth", "胸牌宽度 mm", 40, 140), ("badgeHeight", "胸牌高度 mm", 20, 80),
+                ("badgeX", "胸牌左右 mm", -50, 50), ("badgeY", "胸牌上下 mm", -50, 50),
+                ("badgeZ", "胸牌前后 mm", -20, 50)))
+        checked = ' checked' if g["followLogo"] else ''
+        fields = (
+            f'<input type="hidden" name="hall" value="{h["id"]}">'
+            f'<input type="hidden" name="badge" value="">'
+            f'<label>导购姓名（留空用默认「小艾 / 小安」）<input name="name" maxlength="24" value="{escape(g["name"])}"></label>'
+            f'{gender}'
+            f'<label>胸牌职位<input name="badgeTitle" maxlength="16" value="{escape(g["badgeTitle"])}"></label>'
+            f'{finish}'
+            f'{rows}'
+            f'<label class="ck"><input type="checkbox" name="followLogo" value="1"{checked}> 胸牌 Logo 跟随展厅 Logo</label>'
+            f'<label>胸牌图片（可选，上传后覆盖 Logo）<input type="file" accept="image/*" data-badge-upload></label>'
+            f'<p><small>当前：{escape(badge_name or "跟随展厅 Logo")}</small> '
+            f'<button type="button" data-guide-clear>清除胸牌图片</button></p>'
+            f'<output data-guide-status aria-live="polite"></output>')
+        mark = "已发布" if h["live_revision"] is not None else "未发布"
+        cards.append(ui.card(f'<b>{escape(h["name"])}</b> <small>{mark} · 挂带颜色自动跟随该展厅主点缀色</small>'
+                             + form("guide", fields, "保存数字人导购设置")))
+    return ui.section("数字人导购（胸牌 · 挂带 · 形象）",
+                      ui.hint("胸牌挂在脖子上，挂带颜色自动跟随该展厅的「主点缀色（企业主色）」；"
+                              "胸牌画面默认用企业 Logo，也可以给这个展厅单独上传一张图片。"
+                              "保存后进入展厅刷新即可看到；发布后访客看到的也是这套设置。")
+                      + ui.grid(cards, 1)
+                      + '<script src="/guide.js" defer></script>')
+
 
 def create_record(db, user, action, data):
     required = {"company": "platform", "template": "platform", "grant": "platform", "member": "admin", "hall": "admin"}
@@ -1174,6 +1326,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, ui.page_header("门户流量", form("logout", "", "退出"))
                                   + stats_page(db, user),
                                   seo={"robots": "noindex,nofollow"})
+            if not post and self.path == "/guide.js":
+                return scene.send(self, (ROOT / "guide.js").read_bytes(), "text/javascript")
+            if not post and self.path == "/guide":
+                if not user or user["role"] != "admin":
+                    raise Notice(403, "仅企业管理员可配置数字人导购。")
+                return self.reply(200, ui.page_header("数字人导购", form("logout", "", "退出"))
+                                  + guide_page(db, user),
+                                  seo={"robots": "noindex,nofollow"})
             if not post and self.path == "/domain":
                 if not user or user["role"] != "admin":
                     raise Notice(403, "仅企业管理员可管理门户域名。")
@@ -1271,6 +1431,8 @@ class Handler(BaseHTTPRequestHandler):
                                "quota" if self.path=="/quota" else self.path,data)
                 if self.path=="/quota":
                     releases.audit(db,number(data,"company"),user["login"],"调整配额",f'{library.number(data,"mib")} MiB')
+            elif self.path == "/guide":
+                guide_manage(db,user,self.path,data)
             elif self.path in ("/release","/account","/company-state","/new-admin"):
                 operate(db,user,self.path,data)
             elif self.path in ("/license","/plan","/assign-plan"):

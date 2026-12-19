@@ -187,11 +187,95 @@ class PilotTest(PilotServer):
         self.request("hall",a,dict(hall,name="Second"),403)
         self.assertIn("Alpha Hall",self.request("workbench",a)[1])
         self.assertNotIn("Alpha Hall",self.request("workbench",b)[1])
+
         with w.database() as db:
             row = db.execute("select draft from halls where company=1").fetchone()
             self.assertEqual(json.loads(row["draft"]),json.loads((w.ROOT/"standard.json").read_text("utf-8")))
         w.initialize()
         self.assertIn("Alpha Hall",self.request("workbench", self.login("alpha"))[1])
+
+    def test_enterprise_admin_configures_digital_guide_badge(self):
+        """企业管理员在后台配数字人导购：胸牌文字/尺寸写进草稿，胸牌图片走素材库，发布版也带上。"""
+        root = self.login("platform")
+        for name in ("alpha", "bravo"):
+            self.request("company", root, {"name": name, "login": name, "password": self.password}, 303)
+        self.request("template", root, {"name": "Industrial", "description": "Factory",
+                                        "source": "standard"}, 303)
+        self.publish_template(root)
+        self.request("grant", root, {"company": 1, "template": 1, "mode": "allow"}, 303)
+        self.request("assign-plan", root, {"company": 1, "code": "trial"}, 303)
+        alpha, bravo = self.login("alpha"), self.login("bravo")
+        self.request("hall", alpha, {"name": "Alpha Hall", "template": 1}, 303)
+        with w.database() as db:
+            hall = db.execute("select id from halls where company=1").fetchone()[0]
+
+        # 配置页：企业管理员可打开，会员被拒
+        _, page = self.request("guide", alpha)
+        self.assertIn("数字人导购", page)
+        self.assertIn("/guide.js", page)
+        _, other = self.request("guide", bravo)
+        self.assertNotIn("Alpha Hall", other)                      # 只能看到自家展厅
+        self.request("member", alpha, {"login": "viewer", "password": self.password}, 303)
+        viewer = self.login("viewer")
+        self.request("guide", viewer, status=403)                  # 会员不能配置
+        self.request("guide", alpha, {"hall": hall}, status=400)   # 尺寸缺失
+
+        # 保存胸牌设置 → 写进该展厅草稿
+        self.request("guide", alpha, {"hall": hall, "name": "小艾", "gender": "female",
+                                      "badgeTitle": "技术顾问", "badgeFinish": "silver",
+                                      "badgeWidth": 92, "badgeHeight": 40, "badgeX": 10,
+                                      "badgeY": -6, "badgeZ": 8, "followLogo": "1", "badge": ""}, 303)
+        with w.database() as db:
+            cfg = json.loads(db.execute("select draft from halls where id=?", (hall,)).fetchone()[0])
+        guide = cfg["guide"]
+        self.assertEqual(guide["badgeTitle"], "技术顾问")
+        self.assertEqual(guide["badgeFinish"], "silver")
+        self.assertEqual([guide[k] for k in ("badgeWidth", "badgeHeight", "badgeX", "badgeY", "badgeZ")],
+                         [92, 40, 10, -6, 8])
+        self.assertTrue(guide["followLogo"])
+        self.assertNotIn("badge", cfg.get("resources") or {})
+
+        # 上传胸牌图片：走企业素材库，并记进 resources.badge（同时改为不跟随展厅 Logo）
+        image = io.BytesIO()
+        Image.new("RGB", (8, 8), (12, 34, 56)).save(image, "PNG")
+        raw = image.getvalue()
+        _, body = self.request("library/upload", alpha, raw, 200,
+                               headers={"X-Filename": "badge.png", "Content-Type": "image/png"})
+        asset = json.loads(body)["id"]
+        self.request("guide", alpha, {"hall": hall, "name": "小艾", "gender": "female",
+                                      "badgeTitle": "技术顾问", "badgeFinish": "white",
+                                      "badgeWidth": 85, "badgeHeight": 37, "badgeX": 0,
+                                      "badgeY": 0, "badgeZ": 0, "followLogo": "1", "badge": asset}, 303)
+        with w.database() as db:
+            cfg = json.loads(db.execute("select draft from halls where id=?", (hall,)).fetchone()[0])
+        self.assertEqual(cfg["resources"]["badge"], asset)
+        self.assertFalse(cfg["guide"]["followLogo"])
+        # 别人的素材不能挂到自家展厅
+        _, body = self.request("library/upload", bravo, raw, 200,
+                               headers={"X-Filename": "other.png", "Content-Type": "image/png"})
+        self.request("guide", alpha, {"hall": hall, "badgeTitle": "技术顾问", "badgeFinish": "white",
+                                      "badgeWidth": 85, "badgeHeight": 37, "badgeX": 0, "badgeY": 0,
+                                      "badgeZ": 0, "badge": json.loads(body)["id"]}, 400)
+
+        # 清除胸牌图片 → 回到跟随展厅 Logo
+        self.request("guide", alpha, {"hall": hall, "badgeTitle": "技术顾问", "badgeFinish": "white",
+                                      "badgeWidth": 85, "badgeHeight": 37, "badgeX": 0, "badgeY": 0,
+                                      "badgeZ": 0, "followLogo": "1", "badge": "0"}, 303)
+        with w.database() as db:
+            cfg = json.loads(db.execute("select draft from halls where id=?", (hall,)).fetchone()[0])
+        self.assertNotIn("badge", cfg["resources"])
+        self.assertTrue(cfg["guide"]["followLogo"])
+
+        # 发布后，访客页面把 guide 一起带上（场景启动时读它）
+        self.publish_template(root)
+        with w.database() as db:
+            rev = db.execute("select revision from hall_state where hall=?", (hall,)).fetchone()[0]
+        self.request(f"scene/{hall}-publish", alpha, b"", rev=rev)
+        _, live = self.request(f"scene/{hall}-live", alpha)
+        self.assertIn("startGuide", live)                      # 场景启动时读 config.guide
+        self.assertIn("guide_cfg_v1", live)
+        self.assertIn("badgeTitle", live)
+        self.assertIn("\\u6280\\u672f\\u987e\\u95ee", live)   # 技术顾问（JSON 转义后的存法）
 
     def test_failed_creation_and_session_boundary(self):
         root = self.login("platform")

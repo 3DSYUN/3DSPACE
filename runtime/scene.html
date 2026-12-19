@@ -13766,7 +13766,9 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       })),exhibits:Di.filter(t=>kc(t)).map(t=>{
         let n=kc(t).userData;
         return{instance:t.userData.uid,type:n.kind,file:n.file,fit:n.fit,rotY:n.rotY,height:n.height,scale:kc(t).scale.x}
-      }),screens:WM().filter(t=>t.userData.video).map(t=>({instance:qm(t).userData.uid,video:t.userData.videoName,fit:t.userData.fit})),clones:Di.filter(t=>t.userData.clone).map(t=>({code:t.userData.code,instance:t.userData.uid,y:+t.position.y.toFixed(3)})),posters:Di.filter(t=>t.userData.poster).map(t=>({instance:t.userData.uid,format:t.userData.poster.fmt,w:t.userData.poster.w,h:t.userData.poster.h})),materialOverrides:i,cameraShots:Un.map(t=>({name:t.n,pos:t.p,target:t.t,fov:t.f}))
+      }),screens:WM().filter(t=>t.userData.video).map(t=>({instance:qm(t).userData.uid,video:t.userData.videoName,fit:t.userData.fit})),clones:Di.filter(t=>t.userData.clone).map(t=>({code:t.userData.code,instance:t.userData.uid,y:+t.position.y.toFixed(3)})),posters:Di.filter(t=>t.userData.poster).map(t=>({instance:t.userData.uid,format:t.userData.poster.fmt,w:t.userData.poster.w,h:t.userData.poster.h})),materialOverrides:i,cameraShots:Un.map(t=>({name:t.n,pos:t.p,target:t.t,fov:t.f})),
+      // 数字人导购（胸牌 / 形象）：写进草稿与发布版；胸牌图片走 resources.badge
+      guide:(function(){try{const c=window.ShowroomGuide&&window.ShowroomGuide.config;if(!c)return undefined;return {name:c.name||'',gender:c.gender,badgeTitle:c.badgeTitle||'',badgeFinish:c.badgeFinish,badgeWidth:c.badgeWidth,badgeHeight:c.badgeHeight,badgeX:c.badgeX,badgeY:c.badgeY,badgeZ:c.badgeZ,followLogo:!!c.followLogo,show:!!c.show,logo:null};}catch(e){return undefined}})()
     };
     return e
   }
@@ -15527,14 +15529,14 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       g.fillStyle = "#" + accentHex().toString(16).padStart(6, "0"); g.fillRect(0, 100, 256, 12);
       const img = logoImage();
       if (img) {
-        const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, s = Math.min(232 / w, 64 / h);
-        g.drawImage(img, (256 - w * s) / 2, 8 + (64 - h * s) / 2, w * s, h * s);
-        g.fillStyle = "#1d1d1f"; g.font = "600 22px -apple-system,'Microsoft YaHei',sans-serif"; g.textAlign = "center"; g.fillText(nameOf(), 128, 92);
+        const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, s = Math.min(200 / w, 56 / h);
+        g.drawImage(img, (256 - w * s) / 2, 6 + (56 - h * s) / 2, w * s, h * s);
+        g.fillStyle = "#1d1d1f"; g.font = "600 26px -apple-system,'Microsoft YaHei',sans-serif"; g.textAlign = "center"; g.fillText(nameOf(), 128, 86);
       } else {
         g.fillStyle = "#1d1d1f"; g.font = "700 34px -apple-system,'Microsoft YaHei',sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(nameOf(), 128, 50);
         g.fillStyle = "#6e6e73"; g.font = "400 18px sans-serif"; g.fillText("GUIDE", 128, 82);
       }
-      g.fillStyle="#25364a";g.textAlign="center";g.font="12px sans-serif";g.fillText(CFG.badgeTitle||"",128,99,230); const t = new hr(c); typeof ht !== "undefined" && (t.colorSpace = ht); t.anisotropy = 4; return t;
+      g.fillStyle="#25364a";g.textAlign="center";g.font="600 14px -apple-system,'Microsoft YaHei',sans-serif";g.fillText(CFG.badgeTitle||"",128,98,238); const t = new hr(c); typeof ht !== "undefined" && (t.colorSpace = ht); t.anisotropy = 4; return t;
     }
     let customLogo = null;
     function loadCustomLogo() {
