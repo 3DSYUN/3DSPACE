@@ -1716,9 +1716,11 @@ class PackageTest(PilotServer):
         # 访客页：右侧小三角 + 展开的横向工具条（风格 / 灯光 / 画质）
         for mark in ('id="visToolsBtn"', 'id="visTools"', "__visTools", "#visToolsBtn",
                      "vtGroup", "vtParent", "vtKids", "vtChip", "#themes .theme",
-                     "[data-lp]", "[data-q]"):
+                     "[data-lp]", "qualityGroup", "brandMobile",
+                     "#mZones{display:none!important}"):
             self.assertIn(mark, scene)
         self.assertNotIn('data-lang-toggle', scene)          # 访客页不显示语言切换
+        self.assertNotIn("\\u6027\\u80fd", scene)             # 「性能」这一组整组去掉
         # 设计室不受影响：有小三角的反面 —— 仍然有语言切换与部件面板
         _, edit = self.request("scene/7-edit", alpha)
         self.assertNotIn('id="visToolsBtn"', edit)

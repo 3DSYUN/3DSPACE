@@ -190,7 +190,7 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
     if visitor:
         # 访客页面保持干净：隐藏设计室的「导览/部件库」面板、视图与画质按钮、保存状态等；
         # 右侧留一个很小的三角，点开以横向弹出「风格 / 灯光 / 画质」等访客可用的设置。
-        bar += ('<style>#panel,#saveStatus,#qinfo,#views,#modeTip,#rpanel,#cadTitle,#cadBar,#pipFrame,#labels,#style,#v2resources,#v2bar [data-v3q]{display:n'
+        bar += ('<style>#mZones{display:none!important}#panel,#saveStatus,#qinfo,#views,#modeTip,#rpanel,#cadTitle,#cadBar,#pipFrame,#labels,#style,#v2resources,#v2bar [data-v3q]{display:n'
                 'one!important}#visToolsBtn{position:fixed;z-index:3001;right:10px;top:50%;width:32px;height:48px;border-radius:16px;border:1px solid rgba(25'
                 '5,255,255,.7);background:rgba(255,255,255,.42);backdrop-filter:blur(14px) saturate(1.7);-webkit-backdrop-filter:blur(14px) saturate(1.7);col'
                 'or:#152f43;box-shadow:0 4px 18px rgba(0,0,0,.18);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;transform:t'
@@ -213,40 +213,44 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
         # 场景页不加载 /app.js：访客工具条的逻辑内联（nonce 由 CSP 放行）
         bar += ('<script nonce="' + nonce + '">' +
                 "(function(){\nvar btn=document.getElementById('visToolsBtn'),tools=document.getElementById('visTools');\nif(!btn||!tools)return;\nvar built=fal"
-                'se,timer=0,last=0;\n// After 6 s without any pointer or key interaction the panel closes and the tab\n// tucks itself flat against the right e'
-                "dge; tapping or hovering it brings it back.\nfunction tuck(){btn.classList.add('tucked')}\nfunction untuck(){btn.classList.remove('tucked')}\nf"
-                "unction hide(){clearTimeout(timer);tools.hidden=true;btn.classList.remove('open');btn.setAttribute('aria-expanded','false')}\nfunction rest()"
-                '{hide();tuck()}\nfunction arm(){var now=Date.now();if(now-last<400)return;last=now;clearTimeout(timer);timer=setTimeout(rest,6000)}\nfunction '
-                "kidsOf(g){return g.querySelector('.vtKids')}\nfunction closeGroups(){[].slice.call(tools.querySelectorAll('.vtGroup')).forEach(function(x){\n "
-                " x.classList.remove('open');var k=kidsOf(x);if(k)k.hidden=true})}\nfunction makeParent(g,label){var head=document.createElement('button');hea"
-                "d.type='button';head.className='vtParent';\n  head.appendChild(document.createTextNode(label));var ar=document.createElement('span');ar.class"
-                "Name='vtArrow';\n  ar.textContent='\\u25B8';head.appendChild(ar);\n  head.addEventListener('click',function(){var k=kidsOf(g);if(!k)return;var "
-                "was=k.hidden;closeGroups();\n    if(was){g.classList.add('open');k.hidden=false}arm()});g.appendChild(head)}\nfunction newGroup(label){var g=d"
-                "ocument.createElement('div');g.className='vtGroup';makeParent(g,label);\n  var kids=document.createElement('div');kids.className='vtKids';kid"
-                's.hidden=true;g.appendChild(kids);\n  tools.appendChild(g);return kids}\n// Proxy group: mirrors the hidden studio controls of the same name. '
-                '`extras` are chips\n// with their own behaviour (not backed by a studio control).\nfunction group(sel,label,extras){var src=[].slice.call(docu'
-                'ment.querySelectorAll(sel));if(!src.length&&!extras)return;\n  var kids=newGroup(label);\n  src.forEach(function(s){var b=document.createEleme'
-                "nt('button');b.type='button';b.className='vtChip';\n    b.textContent=(s.textContent||s.getAttribute('aria-label')||'').trim();b._src=s;\n    "
-                "b.addEventListener('click',function(){try{s.click()}catch(e){}setTimeout(sync,80);arm()});kids.appendChild(b)});\n  (extras||[]).forEach(func"
-                "tion(it){if(!it)return;var b=document.createElement('button');b.type='button';\n    b.className='vtChip';b.textContent=it.text;b._live=it;\n  "
-                "  b.addEventListener('click',function(){try{it.run()}catch(e){}setTimeout(sync,80);arm()});kids.appendChild(b)})}\n// Realism quality (the pl"
-                "atform admin's visitor default): this screen only, never saved.\nfunction v3Api(){return window.ShowroomV3&&window.ShowroomV3.state&&window.S"
-                'howroomV3.view?window.ShowroomV3:null}\nfunction v3StateNow(){var a=v3Api();if(!a)return null;try{return a.state()}catch(e){return null}}\nfun'
-                'ction v3Now(){var st=v3StateNow();return st?(st.local||st.quality):null}\nfunction qualityGroup(label,items){var a=v3Api();if(!a)return;var k'
-                "ids=newGroup(label);\n  items.forEach(function(it){var b=document.createElement('button');b.type='button';b.className='vtChip';\n    b.textCon"
-                "tent=it[0];b.dataset.v3v=it[1];\n    b.addEventListener('click',function(){try{a.view(it[1])}catch(e){}setTimeout(sync,80);arm()});kids.appen"
-                'dChild(b)})}\n// 实景: real quality plus the real-time mirrored floor, so the room shows up in it.\nfunction liveChip(){var a=v3Api();if(!a||!a.'
-                "set)return null;return {\n  text:'\\u5b9e\\u666f',\n  on:function(st){return !!(st.planar&&st.reflect>=1.5&&(st.local||st.quality)==='real')},\n "
-                " run:function(){a.set({planar:true,reflect:2,gloss:.05});a.view('real')}}}\nfunction sync(){var st=v3StateNow();[].slice.call(tools.querySele"
-                "ctorAll('.vtChip')).forEach(function(b){\n  if(b._live){b.classList.toggle('on',!!(st&&b._live.on(st)));return}\n  if(b.dataset.v3v){b.classLi"
-                "st.toggle('on',v3Now()===b.dataset.v3v);return}\n  b.classList.toggle('on',!!(b._src&&b._src.classList&&b._src.classList.contains('on')))})}\n"
-                "function build(){group('#themes .theme','\\u98ce\\u683c');\n  qualityGroup('\\u753b\\u8d28',[['\\u6e05\\u723d','clean'],['\\u771f\\u5b9e','real'],['\\"
-                "u81ea\\u52a8','auto']]);\n  group('#style [data-lp]','\\u706f\\u5149');group('#views [data-q]','\\u6027\\u80fd',[liveChip()]);\n  built=true;sync()"
-                ";var f=tools.querySelector('.vtGroup .vtParent');if(f)f.click()}\nbtn.addEventListener('click',function(){untuck();var open=tools.hidden;if(o"
-                "pen&&!built)build();\n  tools.hidden=!open;btn.classList.toggle('open',open);btn.setAttribute('aria-expanded',String(open));\n  if(open){last="
-                "0;sync();arm()}else{arm()}});\n['pointerdown','pointermove','keydown'].forEach(function(ev){\n  tools.addEventListener(ev,function(){arm()},tr"
-                "ue)});\nbtn.addEventListener('pointerenter',function(){untuck();arm()});\nwindow.__visTools={get open(){return !tools.hidden},get tucked(){ret"
-                "urn btn.classList.contains('tucked')},\n  hide:hide,tuck:tuck,arm:arm,build:build,sync:sync};\narm();})();" + "</" + "script>")
+                "se,timer=0,last=0;\n// The phone chrome still carried the stock 「3D 数字展厅」 title; use the hall's own name.\nfunction brandMobile(){try{\n  var h"
+                "s=JSON.parse(document.getElementById('hallState').textContent);\n  var tb=document.querySelector('#mTop .mTitle b'),ts=document.querySelector"
+                "('#mTop .mTitle small');\n  if(tb&&hs&&hs.name)tb.textContent=hs.name;\n  if(ts)ts.textContent='\\u4f01\\u4e1a\\u5c55\\u5385';\n  if(hs&&hs.name&&d"
+                'ocument.title.indexOf(hs.name)<0)document.title=hs.name;\n}catch(e){}}\n// After 6 s without any pointer or key interaction the panel closes a'
+                "nd the tab\n// tucks itself flat against the right edge; tapping or hovering it brings it back.\nfunction tuck(){btn.classList.add('tucked')}\n"
+                "function untuck(){btn.classList.remove('tucked')}\nfunction hide(){clearTimeout(timer);tools.hidden=true;btn.classList.remove('open');btn.set"
+                "Attribute('aria-expanded','false')}\nfunction rest(){hide();tuck()}\nfunction arm(){var now=Date.now();if(now-last<400)return;last=now;clearTi"
+                "meout(timer);timer=setTimeout(rest,6000)}\nfunction kidsOf(g){return g.querySelector('.vtKids')}\nfunction closeGroups(){[].slice.call(tools.q"
+                "uerySelectorAll('.vtGroup')).forEach(function(x){\n  x.classList.remove('open');var k=kidsOf(x);if(k)k.hidden=true})}\nfunction makeParent(g,l"
+                "abel){var head=document.createElement('button');head.type='button';head.className='vtParent';\n  head.appendChild(document.createTextNode(lab"
+                "el));var ar=document.createElement('span');ar.className='vtArrow';\n  ar.textContent='\\u25B8';head.appendChild(ar);\n  head.addEventListener('"
+                "click',function(){var k=kidsOf(g);if(!k)return;var was=k.hidden;closeGroups();\n    if(was){g.classList.add('open');k.hidden=false}arm()});g."
+                "appendChild(head)}\nfunction newGroup(label){var g=document.createElement('div');g.className='vtGroup';makeParent(g,label);\n  var kids=docume"
+                "nt.createElement('div');kids.className='vtKids';kids.hidden=true;g.appendChild(kids);\n  tools.appendChild(g);return kids}\nfunction addExtras"
+                "(kids,extras){(extras||[]).forEach(function(it){if(!it)return;\n  var b=document.createElement('button');b.type='button';b.className='vtChip'"
+                ";b.textContent=it.text;b._live=it;\n  b.addEventListener('click',function(){try{it.run()}catch(e){}setTimeout(sync,80);arm()});kids.appendChi"
+                'ld(b)})}\n// Proxy group: mirrors the hidden studio controls of the same name.\nfunction group(sel,label,extras){var src=[].slice.call(documen'
+                't.querySelectorAll(sel));if(!src.length&&!extras)return;\n  var kids=newGroup(label);\n  src.forEach(function(s){var b=document.createElement('
+                "'button');b.type='button';b.className='vtChip';\n    b.textContent=(s.textContent||s.getAttribute('aria-label')||'').trim();b._src=s;\n    b.a"
+                "ddEventListener('click',function(){try{s.click()}catch(e){}setTimeout(sync,80);arm()});kids.appendChild(b)});\n  addExtras(kids,extras)}\n// R"
+                "ealism quality (the platform admin's visitor default): this screen only, never saved.\nfunction v3Api(){return window.ShowroomV3&&window.Show"
+                'roomV3.state&&window.ShowroomV3.view?window.ShowroomV3:null}\nfunction v3StateNow(){var a=v3Api();if(!a)return null;try{return a.state()}catc'
+                'h(e){return null}}\nfunction v3Now(){var st=v3StateNow();return st?(st.local||st.quality):null}\nfunction qualityGroup(label,items,extras){var'
+                " a=v3Api();if(!a)return;var kids=newGroup(label);\n  items.forEach(function(it){var b=document.createElement('button');b.type='button';b.clas"
+                "sName='vtChip';\n    b.textContent=it[0];b.dataset.v3v=it[1];\n    b.addEventListener('click',function(){try{a.view(it[1])}catch(e){}setTimeou"
+                't(sync,80);arm()});kids.appendChild(b)});\n  addExtras(kids,extras)}\n// 实景: real quality plus the real-time mirrored floor, so the room shows'
+                " up in it.\nfunction liveChip(){var a=v3Api();if(!a||!a.set)return null;return {\n  text:'\\u5b9e\\u666f',\n  on:function(st){return !!(st.planar"
+                "&&st.reflect>=1.5&&(st.local||st.quality)==='real')},\n  run:function(){a.set({planar:true,reflect:2,gloss:.05});a.view('real')}}}\nfunction s"
+                "ync(){var st=v3StateNow();[].slice.call(tools.querySelectorAll('.vtChip')).forEach(function(b){\n  if(b._live){b.classList.toggle('on',!!(st&"
+                "&b._live.on(st)));return}\n  if(b.dataset.v3v){b.classList.toggle('on',v3Now()===b.dataset.v3v);return}\n  b.classList.toggle('on',!!(b._src&&"
+                "b._src.classList&&b._src.classList.contains('on')))})}\nfunction build(){group('#themes .theme','\\u98ce\\u683c');\n  qualityGroup('\\u753b\\u8d28"
+                "',[['\\u6e05\\u723d','clean'],['\\u771f\\u5b9e','real'],['\\u81ea\\u52a8','auto']],[liveChip()]);\n  group('#style [data-lp]','\\u706f\\u5149');\n  bu"
+                "ilt=true;sync();var f=tools.querySelector('.vtGroup .vtParent');if(f)f.click()}\nbtn.addEventListener('click',function(){untuck();var open=to"
+                "ols.hidden;if(open&&!built)build();\n  tools.hidden=!open;btn.classList.toggle('open',open);btn.setAttribute('aria-expanded',String(open));\n "
+                " if(open){last=0;sync();arm()}else{arm()}});\n['pointerdown','pointermove','keydown'].forEach(function(ev){\n  tools.addEventListener(ev,funct"
+                "ion(){arm()},true)});\nbtn.addEventListener('pointerenter',function(){untuck();arm()});\nwindow.__visTools={get open(){return !tools.hidden},g"
+                "et tucked(){return btn.classList.contains('tucked')},\n  hide:hide,tuck:tuck,arm:arm,brand:brandMobile,build:build,sync:sync};\nbrandMobile();"
+                'arm();\nsetTimeout(brandMobile,1200);setTimeout(brandMobile,3000);})();' + "</" + "script>")
 
     bar += '<script src="/lang.js"></script>'
     data = (before + bar + f'<script type="application/json" id="hallState">{payload}</script>'
