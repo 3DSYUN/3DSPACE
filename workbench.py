@@ -857,6 +857,18 @@ def guide_defaults(cfg):
     }
 
 
+ATTACH_LABELS = (("bip01spine2", "胸部"), ("bip01spine1", "胸口下方"), ("bip01spine", "腹部"),
+                 ("bip01neck1", "颈部（上）"), ("bip01neck", "颈部"), ("bip01lclavicle", "左肩"),
+                 ("bip01rclavicle", "右肩"), ("bip01pelvis", "腰部"))
+
+
+def attach_label(key):
+    for k, name in ATTACH_LABELS:
+        if k == key:
+            return name
+    return "胸部"
+
+
 def base_page(db):
     """平台：基础库（新建模板/展厅从这里继承，含数字人胸牌装配）。"""
     base = bases.row(db)
@@ -872,7 +884,7 @@ def base_page(db):
         rot = r.get("rot") if isinstance(r.get("rot"), list) else [0, 0, 0]
         state = "已设置（模板继承这一套）" if r.get("set") else "未单独设置：车间默认为「贴合身体」的自动位置"
         return (f'<p><b>{title}</b> · {state}<br>'
-                f'挂接点 {escape(str(r.get("attach") or "bip01spine2"))}'
+                f'挂接位置 {escape(attach_label(r.get("attach")))}'
                 f' · 尺寸 {sz[0]}×{sz[1]} mm'
                 f' · 位移 {pos[0]}, {pos[1]}, {pos[2]} mm'
                 f' · 旋转 {rot[0]}, {rot[1]}, {rot[2]}°</p>')

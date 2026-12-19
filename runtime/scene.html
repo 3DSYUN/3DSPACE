@@ -15844,11 +15844,25 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       return { text: `${sz[0]}×${sz[1]} mm ｜ 位移 ${r1(p[0])}, ${r1(p[1])}, ${r1(p[2])} mm ｜ 旋转 ${r1(q[0])}, ${r1(q[1])}, ${r1(q[2])}°` };
     }
     function updateBadgeInfo() { const el = panel.querySelector("#gdBadgeInfo"); if (el) el.textContent = badgeInfo().text; }
+    // 挂接点只暴露「人看得懂」的部位：默认胸部；骨骼名不对外显示
+    const ATTACH_POINTS = [
+      ["bip01spine2", "胸部（推荐）"],
+      ["bip01spine1", "胸口下方"],
+      ["bip01spine", "腹部"],
+      ["bip01neck", "颈部"],
+      ["bip01neck1", "颈部（上）"],
+      ["bip01lclavicle", "左肩"],
+      ["bip01rclavicle", "右肩"],
+      ["bip01pelvis", "腰部"]
+    ];
+    function attachList() {
+      const bs = bonesOf() || {};
+      const list = ATTACH_POINTS.filter(([k]) => bs[k]);
+      return list.length ? list : [["bip01spine2", "胸部（推荐）"]];
+    }
     function boneOptions() {
-      const bs = bonesOf(); if (!bs) return '<option value="">（写实模型加载后可选）</option>';
-      const cur = (rigOf(CFG.gender, false) || {}).attach || "";
-      const keys = Object.keys(bs).sort();
-      return keys.map(k => `<option value="${k}"${k === cur ? " selected" : ""}>${k.replace(/^bip01/, "")}</option>`).join("");
+      const cur = (rigOf(CFG.gender, false) || {}).attach || "bip01spine2";
+      return attachList().map(([k, n]) => `<option value="${k}"${k === cur ? " selected" : ""}>${n}</option>`).join("");
     }
     function captureBadge(quiet) {
       const b = badgeMesh(); if (!b) { if (!quiet) toast("胸牌还没准备好"); return false; }
@@ -15868,7 +15882,15 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     }
     function badgeHit(cx, cy) {
       const b = badgeMesh(); if (!b) return null;
-      try { return badgeRay(cx, cy).intersectObject(b, false)[0] || null; } catch (e) { return null; }
+      try {
+        const ray = badgeRay(cx, cy);
+        const hit = ray.intersectObject(b, false)[0];
+        if (hit) return hit;
+        const c = b.getWorldPosition(new T()), sc = b.getWorldScale(new T());
+        const r = Math.max(.03, Math.max(Math.abs(sc.x), Math.abs(sc.y)) * .085 * .8);
+        const p = new T();
+        return ray.ray.intersectSphere(new (window.THREE.Sphere)(c, r), p) ? { point: p, object: b, tolerance: true } : null;
+      } catch (e) { return null; }
     }
     function badgeEditToggle(on) {
       BADGE.on = on === undefined ? !BADGE.on : !!on;
@@ -16253,7 +16275,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       if (edit) {
         h += `<div class="gdSec">导购设置（编辑模式可见）</div><div class="gdSet"><div class="gdSec">v14.2 动作预览（原地）</div><div class="gdBtns">${[["idle","待机"],["wave","招手"],["nod","点头"],["explain","讲解"],["walk","步态预演"],["turn","转身预演"]].map(([k,n])=>`<button type="button" data-gd="motion-${k}">${n}</button>`).join("")}</div><p>${esc(rbStatus)}</p><label>职位</label><input type="text" data-gdk="badgeTitle" value="${esc(CFG.badgeTitle)}"><label>胸牌底色</label><button type="button" data-gd="badge-finish">${CFG.badgeFinish}</button>${PLATFORM ? `<div class="gdSec">基础库 · 胸牌装配（男女各一套，新建模板自动继承）</div>
           <div class="gdBtns"><button type="button" class="${BADGE.on ? "pri" : ""}" data-gd="badge-edit">${BADGE.on ? "结束 3D 调整" : "3D 调整胸牌"}</button><button type="button" data-gd="badge-capture">取自当前姿态</button></div>
-          ${BADGE.on ? `<label>挂接点（骨骼）</label><select data-gdk="badge-attach">${boneOptions()}</select>
+          ${BADGE.on ? `<label>挂接位置</label><select data-gdk="badge-attach">${boneOptions()}</select>
           <label>正在调：<b>${CFG.gender === "male" ? "男士" : "女士"}</b> 这一套（换性别后各调一套）</label>
           <div class="seg2"><button type="button" class="${BADGE.mode !== "rotate" ? "on" : ""}" data-gd="badge-mode-move">平移</button><button type="button" class="${BADGE.mode === "rotate" ? "on" : ""}" data-gd="badge-mode-rotate">旋转</button><button type="button" data-gd="badge-reset">重置这套</button></div>
           <label>尺寸 mm（宽 / 高）</label><input type="range" data-gd="badge-w" min="40" max="200" value="${rigSize(rigOf(CFG.gender, true))[0]}"><input type="range" data-gd="badge-h" min="20" max="160" value="${rigSize(rigOf(CFG.gender, true))[1]}">
@@ -16314,7 +16336,14 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       else if (a === "badge-edit") badgeEditToggle();
       else if (a === "badge-capture") { if (captureBadge()) { const R = rigOf(CFG.gender, true), b = badgeMesh(); applyRig(b, R, badgeK(b)); toast("已按当前姿态记录"); render(); } }
       else if (a === "badge-mode-move" || a === "badge-mode-rotate") { BADGE.mode = a === "badge-mode-rotate" ? "rotate" : "move"; render(); }
-      else if (a === "badge-reset") { const R = rigOf(CFG.gender, true); R.pos = [0, 0, 0]; R.rot = [0, 0, 0]; R.size = [CFG.badgeWidth || 85, CFG.badgeHeight || 37]; R.set = true; save(); rebuild(); refreshBadge(); render(); }
+      else if (a === "badge-reset") {
+        const R = rigOf(CFG.gender, true);
+        R.set = false;                       // 关掉规格 → 回到「贴合身体」的自动位置
+        R.size = [CFG.badgeWidth || 85, CFG.badgeHeight || 37];
+        R.attach = R.attach || "bip01spine2";
+        save(); rebuild();
+        setTimeout(() => { if (captureBadge(true)) { render(); toast("已重新贴合身体"); } }, 900);
+      }
       else if (a === "logo") panel.querySelector("#gdLogoFile").click();
       else if (a === "reset") { CFG = Object.assign({}, DEF, { show: CFG.show }); save(); loadCustomLogo(); rebuild(); render(); }
     });
