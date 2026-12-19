@@ -15060,6 +15060,57 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       const lat = (bad || lo > hi) ? 0 : clamp(0, lo, hi);
       return { x: cx + px * lat, z: cz + pz * lat, lx: F.c.x + px * lat, lz: F.c.z + pz * lat, lat: lat, D: Dl };
     }
+    // ??????????????????? maxDist?????????????????
+    // ???????? ?? ????????????????
+    function faceShot(F, o, asp, safe, obj) {
+      const b = wallBox(.5);
+      let dmax = 16;
+      if (o.x > 1e-4) dmax = Math.min(dmax, (b.x1 - F.c.x) / o.x); else if (o.x < -1e-4) dmax = Math.min(dmax, (b.x0 - F.c.x) / o.x);
+      if (o.z > 1e-4) dmax = Math.min(dmax, (b.z1 - F.c.z) / o.z); else if (o.z < -1e-4) dmax = Math.min(dmax, (b.z0 - F.c.z) / o.z);
+      const baseY = Math.tan(formalFovY() / 2);            // ?????????
+      const Dfit = faceDistance(F, asp, formalFovY(), safe); // ?????????
+      const D = clamp(Math.min(Dfit, dmax), GTF.minDist, GTF.maxDist);
+      const availY = (1 - safe.top) + (1 - safe.bottom), availX = 2 * (1 - safe.x);
+      const needY = (F.size.y / 2) / (D * (availY / 2));
+      const needX = ((F.size.x / 2) / D) / Math.max(.2, asp * (availX / 2));
+      // ???????????????????????????????
+      const tanUse = clamp(Math.max(baseY, needY, needX), Math.tan(GTF.fovMin * Math.PI / 360), Math.tan(GTF.fovMax * Math.PI / 360));
+      const fovY = 2 * Math.atan(tanUse);
+      const px = o.z, pz = -o.x, cx0 = F.c.x + o.x * D, cz0 = F.c.z + o.z * D;
+      let lo = -1e9, hi = 1e9, bad = false;
+      const rng = (c, p2, a, bb) => {
+        if (Math.abs(p2) < 1e-5) { if (c < a || c > bb) bad = true; return; }
+        const t1 = (a - c) / p2, t2 = (bb - c) / p2;
+        lo = Math.max(lo, Math.min(t1, t2)); hi = Math.min(hi, Math.max(t1, t2));
+      };
+      rng(cx0, px, b.x0, b.x1); rng(cz0, pz, b.z0, b.z1);
+      let lat = (bad || lo > hi) ? 0 : clamp(0, lo, hi);
+      // ???????????????????/???????????????
+      try {
+        if (!bad && lo <= hi && typeof rc === "function" && obj) {
+          const cands = [lat, 0, lo, hi, lo * .5, hi * .5].filter(v => Number.isFinite(v) && v >= lo - 1e-6 && v <= hi + 1e-6);
+          const org = F.c.clone().addScaledVector(new T(o.x, 0, o.z).normalize(), .05);
+          const scorer = L => {
+            const cam = new T(cx0 + px * L, org.y, cz0 + pz * L);
+            const dir = cam.clone().sub(org), len = dir.length();
+            if (len < .2) return 1;
+            dir.normalize();
+            const ray = new rc(); ray.set(org, dir); ray.far = len - .25;
+            const hits = ray.intersectObject(hn, true).filter(h => !obj.getObjectById ? true : true);
+            const blocked = hits.some(h => { let n = h.object; while (n && n.parent && n.parent !== hn) { if (n === obj) return false; n = n.parent; } return n !== obj; });
+            return blocked ? 0 : 1 + 1 / (1 + Math.abs(L));
+          };
+          let best = lat, bs = -1;
+          for (const L of cands) { const sc = scorer(L); if (sc > bs) { bs = sc; best = L; } }
+          lat = best;
+        }
+      } catch (e) { }
+
+      const tanY = Math.tan(fovY / 2), yOff = (safe.bottom - safe.top) / 2;
+      const ly = clamp(F.c.y - yOff * D * tanY, .8, 3.2);
+      return { D: D, fovY: fovY, x: cx0 + px * lat, z: cz0 + pz * lat, lx: F.c.x + px * lat, lz: F.c.z + pz * lat,
+               lookY: ly, h: clamp(ly + GTF.lookUp, 1.15, 2.3) };
+    }
     function formalFovY() {  // (comment trimmed)
       const asp = Be.aspect || innerWidth / innerHeight;
       let v = asp >= 1 ? S.fov * GTF.zoom / Math.max(1, Math.min(asp, 1.78) * .62)
@@ -15072,15 +15123,13 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       if (!F) return null;
       const o = faceOut(F, faceFlip(s)), px = o.z, pz = -o.x;  // (comment trimmed)
       const asp = Be.aspect || innerWidth / innerHeight;
-      const D0 = faceDistOnAxis(F, o, asp, formalFovY());
-      const D = faceSlide(F, o, D0).D;
-      const pOut = Math.min(GTF.personOut, D * .42);
-      const depth = Math.max(.6, D - pOut);
-      const tanY2 = Math.tan(formalFovY() / 2), tanX2 = tanY2 * asp;
-      const halfNdc = (F.size.x / 2) / Math.max(.2, D * tanX2);
+      const sp = faceShot(F, o, asp, GTF.safe, s && s.p && s.p.o);
+      const depth = Math.max(.5, sp.D - GTF.personOut);
+      const tanY2 = Math.tan(sp.fovY / 2), tanX2 = tanY2 * asp;
+      const halfNdc = (F.size.x / 2) / Math.max(.2, sp.D * tanX2);
       const target = clamp(Math.max(halfNdc + (GTF.edgeNdc || .07), GTF.sideNdc || .78), .3, .92);
       const off = Math.max(.45, target * tanX2 * depth) * GTF.personSide;
-      return [F.c.x + o.x * pOut + px * off, F.c.z + o.z * pOut + pz * off];
+      return [F.c.x + o.x * GTF.personOut + px * off, F.c.z + o.z * GTF.personOut + pz * off];
     }
     function wallBox(m = .35) {
       let b = null;
@@ -15095,7 +15144,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     let lastFaceNdc = null;  // (comment trimmed)
     // 到站讲解时：镜头对着展品、把人物落在画面一侧（产品 + 讲解人），并收起漫游 HUD，
     // 画面更"满"（略收视野 + 更近的距离）。可在导览条上切换「正式画面 / 普通视角」。
-    const GTF={on:true,faceCam:true,faceSign:1,zoom:.78,safe:{x:.06,top:.05,bottom:.20},teleport:true,minDist:1.6,personSide:1,personOut:.85,edgeNdc:.07,sideNdc:.78,biasFallback:.22,flipFace:false,back0:.9,backR:.8,off0:.7,offR:.5,side:1,bias:.45,lookUp:.05,eyeUp:.18};
+    const GTF={on:true,faceCam:true,faceSign:1,zoom:.78,safe:{x:.06,top:.05,bottom:.20},teleport:true,minDist:1.4,maxDist:6,fovMin:34,fovMax:78,personSide:1,personOut:.3,edgeNdc:.07,sideNdc:.78,biasFallback:.22,flipFace:false,back0:.9,backR:.8,off0:.7,offR:.5,side:1,bias:.45,lookUp:.05,eyeUp:.18};
     window.ShowroomFormalShot=GTF;
     (function(){
       const st=document.createElement('style');
@@ -15143,17 +15192,16 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       let h,cx,cz,lookX,lookY,lookZ;
       if(GTF.on){
   // (comment trimmed)
-        document.body.classList.add('gtPresent');applyFormalFov();
+        document.body.classList.add('gtPresent');
         const s=g.list[g.i],E=(s&&s.p&&s.p.c)||{x:g.x,y:1.2,z:g.z};
         const F=contentFace(s&&s.p&&s.p.o);
         if(F){
           const o=faceOut(F,faceFlip(s));
-          const asp=Be.aspect||innerWidth/innerHeight,fovY=Math.max(.4,Be.fov*Math.PI/180);
-          const D0=faceDistOnAxis(F,o,asp,fovY),sl=faceSlide(F,o,D0),D=sl.D;
-          cx=sl.x;cz=sl.z;lookX=sl.lx;lookZ=sl.lz;
-          const yOff=(GTF.safe.bottom-GTF.safe.top)/2;  // (comment trimmed)
-          lookY=clamp(F.c.y-yOff*D*Math.tan(fovY/2),0.8,3.2);
-          h=clamp(lookY+GTF.lookUp,1.15,2.3);
+          const asp=Be.aspect||innerWidth/innerHeight;
+          const sp=faceShot(F,o,asp,GTF.safe,s&&s.p&&s.p.o);
+          cx=sp.x;cz=sp.z;lookX=sp.lx;lookZ=sp.lz;lookY=sp.lookY;h=sp.h;
+          const vDeg=clamp(sp.fovY*180/Math.PI,GTF.fovMin,GTF.fovMax);
+          if(Math.abs(Be.fov-vDeg)>.05){Be.fov=vDeg;Be.updateProjectionMatrix();}
         }else{
           const r=Math.max(.4,Number(s&&s.p&&s.p.r)||1.0);
           const hE=Math.max(.85,Number(E.y)||1.15);
