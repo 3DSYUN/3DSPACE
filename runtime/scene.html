@@ -14981,6 +14981,57 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     // 接待台、造型墙、绿植、导视牌、沙发等设施不再进参观路线。
     const TOUR_CODES = /^(C[1-4]|D[1-4])$/;
     // 摄像机不做家具碰撞：只被「四周的墙」挡住（内侧留 0.35 m）。
+    // content face (poster / screen / logo panel): framing aims at the artwork, not the device shell.
+    function contentFace(o) {
+      if (!o) return null;
+      let best = null;
+      const scan = m => {
+        if (!m || !m.isMesh || !m.geometry) return;
+        if (!/(poster|screen|logo)_surface$/.test(m.name || "")) return;
+        m.updateWorldMatrix(true, false);
+        m.geometry.computeBoundingBox();
+        const lb = m.geometry.boundingBox, lc = lb.getCenter(new T()), ls = lb.getSize(new T());
+        const c = lc.clone().applyMatrix4(m.matrixWorld);
+        const n = new T(0, 0, 1).applyQuaternion(m.getWorldQuaternion(new zt())).normalize();
+        const area = Math.abs(ls.x * ls.y);
+        if (!best || area > best.area) best = { c, n, size: { x: Math.abs(ls.x), y: Math.abs(ls.y) }, area, mesh: m };
+      };
+      try { if (typeof ad === "function") ad(o).forEach(scan); } catch (e) { }
+      if (!best) o.traverse(scan);
+      return best;
+    }
+    // distance needed so the face covers `target` of the frame (fits both width and height).
+    function faceDistance(F, aspect, fovY, target) {
+      const tanY = Math.tan(fovY / 2), tanX = tanY * Math.max(.2, aspect);
+      return Math.max((F.size.y / 2) / tanY, (F.size.x / 2) / tanX) / target;
+    }
+    // where the guide should stand: one side of the content face so the screen stays clear
+    // (a positive offset lands on the camera's right, as asked).
+    function faceOut(F) {                     // ???????????= ??????????????
+      let b = { x0: -qe, x1: qe, z0: -Ye, z1: Ye };
+      try { if (typeof v2Bounds === "function") b = v2Bounds(); } catch (e) { }
+      const mx = (b.x0 + b.x1) / 2, mz = (b.z0 + b.z1) / 2;
+      let nx = F.n.x, nz = F.n.z;
+      if (nx * (mx - F.c.x) + nz * (mz - F.c.z) < 0) { nx = -nx; nz = -nz; }
+      return { x: nx, z: nz };
+    }
+    function formalFovY() {                    // ? applyFormalFov ??????????????
+      const asp = Be.aspect || innerWidth / innerHeight;
+      let v = asp >= 1 ? S.fov * GTF.zoom / Math.max(1, Math.min(asp, 1.78) * .62)
+                       : 2 * Math.atan(Math.tan(S.fov * GTF.zoom * Math.PI / 360) / asp) * 180 / Math.PI;
+      return clamp(v, 38, 64) * Math.PI / 180;
+    }
+    // ???????????????????????????????????????????
+    function sideSpot(s) {
+      const F = contentFace(s && s.p && s.p.o);
+      if (!F) return null;
+      const o = faceOut(F), px = o.z, pz = -o.x;              // ??????????
+      const asp = Be.aspect || innerWidth / innerHeight;
+      const D = clamp(faceDistance(F, asp, formalFovY(), GTF.fill), GTF.minDist, 14);
+      const depth = Math.max(.6, D - GTF.personOut);
+      const off = Math.max(.45, GTF.sideNdc * Math.tan(formalFovY() / 2) * asp * depth) * GTF.personSide;
+      return [F.c.x + o.x * GTF.personOut + px * off, F.c.z + o.z * GTF.personOut + pz * off];
+    }
     function wallBox(m = .35) {
       let b = null;
       try { if (typeof v2Bounds === "function") b = v2Bounds(); } catch (e) { }
@@ -14991,9 +15042,10 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     // ---------- 正式画面（到达展品后的定格构图）----------
     // 导览行进速度（m/s）：动作片段的播放速度会按「实际速度 / 片段原速」自动对齐，所以加速不会打滑。
     const TOUR = { speed: 1.35 };
+    let lastFaceNdc = null;   // ??????????????????1 ?????
     // 到站讲解时：镜头对着展品、把人物落在画面一侧（产品 + 讲解人），并收起漫游 HUD，
     // 画面更"满"（略收视野 + 更近的距离）。可在导览条上切换「正式画面 / 普通视角」。
-    const GTF={on:true,faceCam:true,faceSign:1,zoom:.78,back0:.9,backR:.8,off0:.7,offR:.5,side:1,bias:.45,lookUp:.05,eyeUp:.18};
+    const GTF={on:true,faceCam:true,faceSign:1,zoom:.78,fill:.72,minDist:2.4,personSide:1,personOut:.85,sideNdc:.78,biasFallback:.22,back0:.9,backR:.8,off0:.7,offR:.5,side:1,bias:.45,lookUp:.05,eyeUp:.18};
     window.ShowroomFormalShot=GTF;
     (function(){
       const st=document.createElement('style');
@@ -15019,9 +15071,9 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     function stopGuided(){if(!GT)return;delete Be.observationTarget;GT=null;bar.hidden=true;document.body.classList.remove('gtPresent');applyFov();const gd=guide();gd?.silence();gd?.resetGuide();R.vel.set(0,0,0);R.path=null;R.keys.clear();}
     function startGuided(){if(GT)stopGuided();const gd=guide();if(!gd?.realistic||!gd.position()){cap('请先加载并显示写实导购');return false;}if(!R.on)enter();if(!R.on)return false;stopAuto();R.path=null;R.keys.clear();R.vel.set(0,0,0);const oldC=S.collide;S.collide=true;const p=gd.position(),f=nearestFree(p.x,p.z,20);S.collide=oldC;if(!f){cap('接待台附近没有可通行位置');return false;}const list=tourOrder().filter(s=>TOUR_CODES.test(s.p.code||'')&&!gd.tourNote(s.p.o.userData.uid).skip).sort((a,b)=>(gd.tourNote(a.p.o.userData.uid).order??500)-(gd.tourNote(b.p.o.userData.uid).order??500));if(!list.length){cap('没有可参观展品');return false;}GT={x:f[0],z:f[1],yaw:Math.atan2(gd.forward().x,gd.forward().z),list,i:-1,path:null,j:0,wait:0,paused:false,view:'first',settled:false};gd.moveGuide(GT.x,GT.z,GT.yaw);bar.hidden=false;gtNext();return true;}
     function safeRoute(x,z,path){const old=S.collide;S.collide=true;try{for(const p of path){if(!los(x,z,p[0],p[1]))return false;[x,z]=p;}return true;}finally{S.collide=old;}}
-    function gtNext(){const g=GT;if(!g)return;const gd=guide();gd.silence();g.paused=false;g.path=null;g.wait=0;while(++g.i<g.list.length){const s=g.list[g.i];if(!TOUR_CODES.test(s.p.code||''))continue;const oldCollision=S.collide;S.collide=true;let path;try{path=findPath(g.x,g.z,s.x,s.z);}finally{S.collide=oldCollision;}if(path?.length && safeRoute(g.x,g.z,path)){g.path=path;g.j=0;g.settled=false;gtText('跟随导购 · '+(g.i+1)+' / '+g.list.length+' · '+s.p.name);gd.playMotion('walk');return;}}stopGuided();cap('导览结束，可自由参观');}
+    function gtNext(){const g=GT;if(!g)return;const gd=guide();gd.silence();g.paused=false;g.path=null;g.wait=0;while(++g.i<g.list.length){const s=g.list[g.i];if(!TOUR_CODES.test(s.p.code||''))continue;const oldCollision=S.collide;S.collide=true;let path;try{path=findPath(g.x,g.z,s.x,s.z);}finally{S.collide=oldCollision;}if(path?.length && safeRoute(g.x,g.z,path)){const side=sideSpot(s);if(side){let leg=side,half=[(s.x+side[0])/2,(s.z+side[1])/2];if(!safeRoute(s.x,s.z,[leg]))leg=safeRoute(s.x,s.z,[half])?half:leg;path.push(leg);}g.path=path;g.j=0;g.settled=false;gtText('跟随导购 · '+(g.i+1)+' / '+g.list.length+' · '+s.p.name);gd.playMotion('walk');return;}}stopGuided();cap('导览结束，可自由参观');}
     bar.addEventListener('click',e=>{const a=e.target.closest('[data-gt]')?.dataset.gt;if(!GT||!a)return;if(a==='stop')stopGuided();else if(a==='next')gtNext();else if(a==='pause'){GT.paused=!GT.paused;guide().playMotion(GT.paused?'idle':GT.path?'walk':'explain');if(GT.paused)guide().silence();else if(!GT.path)guide().narrate('现在来到'+GT.list[GT.i].p.name+'，请您参观。');gtText(GT.paused?'已暂停，点击继续':'继续导览');}else if(a==='formal'){GTF.on=!GTF.on;document.body.classList.toggle('gtPresent',GTF.on&&!GT.path);gtText(GTF.on?'正式画面：镜头对展品 · 人物在画面一侧':'普通视角');GTF.on&&!GT.path?applyFormalFov():applyFov();}else {GT.view=a;for(const b of bar.querySelectorAll('[data-gt=first],[data-gt=third]')){b.setAttribute('aria-pressed',String(b.dataset.gt===a));b.style.background=b.dataset.gt===a?'#d6eafa':'#f5f8fa';}} });
-    function gtTick(dt){const g=GT,gd=guide();if(!g||!gd?.realistic||!gd.position()){stopGuided();return;}if(!g.paused){if(g.path){const p=g.path[g.j],dx=p[0]-g.x,dz=p[1]-g.z,d=Math.hypot(dx,dz);if(d<.035){g.j++;if(g.j>=g.path.length){g.path=null;const note=gd.tourNote(g.list[g.i].p.o.userData.uid);g.wait=Math.max(3,Math.min(180,Number(note.seconds)||6));g.arrivalYaw=Math.atan2(R.pos.x-g.x,R.pos.z-g.z);gd.playMotion('explain');const s=g.list[g.i];gd.narrate(note.text||'现在来到'+s.p.name+'，请您参观。');gtText('正在参观 · '+(note.title||s.p.name)+(note.text?' · '+note.text:''));}}else{const step=Math.min(d,dt*TOUR.speed);const nx=g.x+dx/d*step,nz=g.z+dz/d*step;if(!(g.unstickTo&&g.j===0&&p===g.unstickTo)&&!safeRoute(g.x,g.z,[[nx,nz]])){const tgt=g.list[g.i],near=Math.hypot(tgt.x-g.x,tgt.z-g.z),L=(window.__tourReplans=window.__tourReplans||[]);if(near<.6||(g.j>=g.path.length-1&&d<.6)){g.j=g.path.length-1;g.path[g.j]=[g.x,g.z];L.push({station:g.i,kind:'arrive-near',dist:+near.toFixed(3)});return;}g.replans=(g.replans||0)+1;const oldC=S.collide;S.collide=true;let rp=null,f=null;try{f=nearestFree(g.x,g.z,6);rp=findPath(f?f[0]:g.x,f?f[1]:g.z,tgt.x,tgt.z);if(rp&&f&&Math.hypot(f[0]-g.x,f[1]-g.z)>.01)rp=[[f[0],f[1]],...rp];}finally{S.collide=oldC;}const unstick=!!f&&Math.hypot(f[0]-g.x,f[1]-g.z)<.5;const ok=!!rp?.length&&(safeRoute(g.x,g.z,rp)||(unstick&&safeRoute(rp[0][0],rp[0][1],rp.slice(1))));L.push({station:g.i,kind:'replan',x:+g.x.toFixed(3),z:+g.z.toFixed(3),ok,unstick});if(g.replans<=3&&ok){g.path=rp;g.j=0;g.unstickTo=unstick?rp[0]:null;return;}gtText('路线受阻，已暂停，请选择下一站或自由漫游');g.paused=true;gd.playMotion('idle');return;}g.replans=0;g.x=nx;g.z=nz;g.yaw=lerpAng(g.yaw,Math.atan2(dx,dz),1-Math.exp(-dt*6));if(gd.motion!=='walk')gd.playMotion('walk');}}else{const s=g.list[g.i];g.yaw=lerpAng(g.yaw,g.arrivalYaw,1-Math.exp(-dt*3));g.wait-=dt;if(g.wait<=0){gtNext();return;}}}
+    function gtTick(dt){const g=GT,gd=guide();if(!g||!gd?.realistic||!gd.position()){stopGuided();return;}if(!g.paused){if(g.path){const p=g.path[g.j],dx=p[0]-g.x,dz=p[1]-g.z,d=Math.hypot(dx,dz);if(d<.035){g.j++;if(g.j>=g.path.length){g.path=null;const note=gd.tourNote(g.list[g.i].p.o.userData.uid);g.wait=Math.max(3,Math.min(180,Number(note.seconds)||6));g.arrivalYaw=Math.atan2(R.pos.x-g.x,R.pos.z-g.z);gd.playMotion('explain');const s=g.list[g.i];gd.narrate(note.text||'现在来到'+s.p.name+'，请您参观。');gtText('正在参观 · '+(note.title||s.p.name)+(note.text?' · '+note.text:''));}}else{const step=Math.min(d,dt*TOUR.speed);const nx=g.x+dx/d*step,nz=g.z+dz/d*step;if(!(g.unstickTo&&g.j===0&&p===g.unstickTo)&&!safeRoute(g.x,g.z,[[nx,nz]])){const stop=g.list[g.i],last=g.path[g.path.length-1],near=Math.hypot(last[0]-g.x,last[1]-g.z),L=(window.__tourReplans=window.__tourReplans||[]);if(g.j>=g.path.length-1&&(near<.6||d<.6)){g.j=g.path.length-1;g.path[g.j]=[g.x,g.z];L.push({station:g.i,kind:'arrive-near',dist:+near.toFixed(3)});return;}g.replans=(g.replans||0)+1;const oldC=S.collide;S.collide=true;let rp=null,f=null;try{f=nearestFree(g.x,g.z,6);rp=findPath(f?f[0]:g.x,f?f[1]:g.z,last[0],last[1]);if(rp&&f&&Math.hypot(f[0]-g.x,f[1]-g.z)>.01)rp=[[f[0],f[1]],...rp];}finally{S.collide=oldC;}const unstick=!!f&&Math.hypot(f[0]-g.x,f[1]-g.z)<.5;const ok=!!rp?.length&&(safeRoute(g.x,g.z,rp)||(unstick&&safeRoute(rp[0][0],rp[0][1],rp.slice(1))));L.push({station:g.i,kind:'replan',x:+g.x.toFixed(3),z:+g.z.toFixed(3),ok,unstick});if(g.replans<=3&&ok){g.path=rp;g.j=0;g.unstickTo=unstick?rp[0]:null;return;}gtText('路线受阻，已暂停，请选择下一站或自由漫游');g.paused=true;gd.playMotion('idle');return;}g.replans=0;g.x=nx;g.z=nz;g.yaw=lerpAng(g.yaw,Math.atan2(dx,dz),1-Math.exp(-dt*6));if(gd.motion!=='walk')gd.playMotion('walk');}}else{const s=g.list[g.i];g.yaw=lerpAng(g.yaw,g.arrivalYaw,1-Math.exp(-dt*3));g.wait-=dt;if(g.wait<=0){gtNext();return;}}}
       gd.moveGuide(g.x,g.z,g.yaw);const walking=!!g.path;
       let h,cx,cz,lookX,lookY,lookZ;
       if(walking){
@@ -15031,26 +15083,30 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       }else{
         const s=g.list[g.i],E=(s&&s.p&&s.p.c)||{x:g.x,y:1.2,z:g.z};
         if(GTF.on){
-          // 正式画面：以「讲解人所站的观展位」为基准往后退+侧移，取景展品与人物；
-          // 再用投影自检把「人物的脸」收进安全区（竖屏手机横向视野窄，必须收紧构图）。
+          // Formal shot: aim at the CONTENT FACE (poster / screen / logo panel): square-on and
+          // centred in the frame; the guide is walked to the right-hand side (sideSpot) so she
+          // never covers the artwork. Falls back to the object-centre framing when a piece has
+          // no surface of its own (e.g. a plain stand).
           document.body.classList.add('gtPresent');
           applyFormalFov();
-          const r=Math.max(.4,Number(s&&s.p&&s.p.r)||1.0);
-          const hE=Math.max(.85,Number(E.y)||1.15);
-          let ux=g.x-E.x,uz=g.z-E.z;const ul=Math.hypot(ux,uz)||1;ux/=ul;uz/=ul;
-          const qx=-uz,qz=ux;
-          let back=clamp(GTF.back0+r*GTF.backR,1.0,2.9);
-          let off=clamp(GTF.off0+r*GTF.offR,0.8,2.2);
-          let bias=GTF.bias;
-          const faceA=new T(g.x,1.6,g.z);
-          for(let it=0;it<3;it++){
+          const F=contentFace(s&&s.p&&s.p.o);
+          if(F){
+            const o=faceOut(F);let nx=o.x,nz=o.z;
+            const fovY=Math.max(.4,Be.fov*Math.PI/180);
+            const D=clamp(faceDistance(F,Be.aspect||innerWidth/innerHeight,fovY,GTF.fill),GTF.minDist,14);
+            cx=F.c.x+nx*D;cz=F.c.z+nz*D;
+            lookX=F.c.x;lookY=clamp(F.c.y,1.0,2.4);lookZ=F.c.z;
+            h=clamp(F.c.y+GTF.lookUp,1.15,2.3);
+          }else{
+            const r=Math.max(.4,Number(s&&s.p&&s.p.r)||1.0);
+            const hE=Math.max(.85,Number(E.y)||1.15);
+            let ux=g.x-E.x,uz=g.z-E.z;const ul=Math.hypot(ux,uz)||1;ux/=ul;uz/=ul;
+            const qx=-uz,qz=ux;
+            let back=clamp(GTF.back0+r*GTF.backR,1.0,2.9);
+            let off=clamp(GTF.off0+r*GTF.offR,0.8,2.2);
             cx=g.x+ux*back+qx*GTF.side*off;cz=g.z+uz*back+qz*GTF.side*off;
-            lookX=E.x+(g.x-E.x)*bias;lookZ=E.z+(g.z-E.z)*bias;
+            lookX=E.x+(g.x-E.x)*(GTF.biasFallback??GTF.bias);lookZ=E.z+(g.z-E.z)*(GTF.biasFallback??GTF.bias);
             lookY=hE+GTF.lookUp;h=clamp(lookY+GTF.eyeUp,1.25,2.3);
-            Be.position.set(cx,h,cz);Ge.target.set(lookX,lookY,lookZ);Be.lookAt(Ge.target);Be.updateMatrixWorld();
-            gtv.copy(faceA).project(Be);
-            if(Math.abs(gtv.x)<=.84&&Math.abs(gtv.y)<=.9)break;
-            if(bias<.96)bias=Math.min(.96,bias+.3); else{back*=1.22;off*=1.06;}
           }
         }else{
           document.body.classList.remove('gtPresent');applyFov();
@@ -15067,7 +15123,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         const k=1-Math.exp(-dt*4);
         R.pos.x=clamp(R.pos.x+(cx-R.pos.x)*k,wb.x0,wb.x1);
         R.pos.z=clamp(R.pos.z+(cz-R.pos.z)*k,wb.z0,wb.z1);
-      }Be.position.set(R.pos.x,h,R.pos.z);Ge.target.set(lookX,lookY,lookZ);Be.observationTarget=Ge.target.clone();Be.lookAt(Ge.target);R.yaw=Math.atan2(R.pos.x-g.x,R.pos.z-g.z);drawMap();}
+      }Be.position.set(R.pos.x,h,R.pos.z);Ge.target.set(lookX,lookY,lookZ);Be.observationTarget=Ge.target.clone();Be.lookAt(Ge.target);try{const F2=contentFace(g.list[g.i]&&g.list[g.i].p&&g.list[g.i].p.o);if(F2){Be.updateMatrixWorld();gtv.copy(F2.c).project(Be);lastFaceNdc=[+gtv.x.toFixed(2),+gtv.y.toFixed(2)];}else lastFaceNdc=null;}catch(e){}R.yaw=Math.atan2(R.pos.x-g.x,R.pos.z-g.z);drawMap();}
     function tick() {
       const now = performance.now(), rawDt = clamp((now - R.last) / 1000, 0, 1), dt = Math.min(rawDt, .05); R.last = now;
       if (!R.on) return;
@@ -15176,6 +15232,17 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       get pos() { return { x: +R.pos.x.toFixed(2), z: +R.pos.z.toFixed(2), yaw: +(R.yaw * 180 / Math.PI).toFixed(1) }; },
       get formal() { return GTF; },
       get walls() { return wallBox(); },
+      get face() {
+        const g = GT; if (!g) return null;
+        const s = g.list[g.i]; const F = contentFace(s && s.p && s.p.o); if (!F) return null;
+        const o = faceOut(F), asp = Be.aspect || innerWidth / innerHeight;
+        const D = clamp(faceDistance(F, asp, formalFovY(), GTF.fill), GTF.minDist, 14);
+        const sp = sideSpot(s);
+        return { c: [+F.c.x.toFixed(2), +F.c.y.toFixed(2), +F.c.z.toFixed(2)], size: [+F.size.x.toFixed(2), +F.size.y.toFixed(2)],
+                 n: [+o.x.toFixed(2), +o.z.toFixed(2)], D: +D.toFixed(2), person: sp && [+sp[0].toFixed(2), +sp[1].toFixed(2)],
+                 guide: (function () { const p = guide().position(); return [+p.x.toFixed(2), +p.z.toFixed(2)]; })() };
+      },
+      get faceNdc() { return lastFaceNdc; },   // ????????????????
       get tourSpeed() { return TOUR.speed; },
       set tourSpeed(v) { const n = Number(v); if (Number.isFinite(n)) TOUR.speed = Math.max(.4, Math.min(3, n)); return TOUR.speed; },
       get gt() { return GT ? { yaw: +(GT.yaw * 180 / Math.PI).toFixed(1), arrivalYaw: +(GT.arrivalYaw * 180 / Math.PI).toFixed(1), wait: +GT.wait.toFixed(1), view: GT.view, paused: GT.paused, i: GT.i } : null; },
