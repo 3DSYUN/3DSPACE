@@ -15346,6 +15346,8 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         spinOn(G.bones.bip01head,AX.y,look.yaw*.5-.28*(REDUCED?0:w.turn)*Math.sin(elapsed*1.6));
         spinOn(G.bones.bip01head,AX.x,-look.pitch*.55+.12*w.nod*Math.sin(elapsed*5));
       } else {
+      // 程序化模式：根朝向用模型自带的基准（不带动作片段的校准量）
+      G.root.rotation.y=avBaseYaw(G);
       const breath=REDUCED?0:Math.sin(t*1.65), sway=REDUCED?0:Math.sin(t*.75);
       const sw=Math.sin(phase), cw=Math.cos(phase+GAIT.armPhase), armAmp=GAIT.arm*stepScale*walk*cw;
       // 手臂绕「角色横向轴」摆动：与同侧腿天然反相，且不受 GLB 骨骼轴向影响；
@@ -15439,6 +15441,37 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       }
       return true;
     }
+    // 不同 Rocketbox 转换包的「骨骼根朝向」可能差一个常量旋转（人物来自 A 包、动作来自 B 包）。
+    // 这里自校准：采样一段中性动作，用「脚→脚趾」的平均朝向算身体正面，把偏差补到模型节点上。
+    function avBodyYaw(){
+      const rq=anchor.getWorldQuaternion(new zt()),up=new T(0,1,0).applyQuaternion(rq).normalize();
+      const af=new T(0,0,1).applyQuaternion(rq).normalize();
+      let sum=0,n=0;
+      for(const s of ['l','r']){
+        const f=GS('bip01'+s+'foot'),t=GS('bip01'+s+'toe0');if(!f||!t)continue;
+        f.updateWorldMatrix(true,false);t.updateWorldMatrix(true,false);
+        const v=t.getWorldPosition(new T()).sub(f.getWorldPosition(new T()));v.y=0;
+        if(v.lengthSq()<1e-8)continue;
+        v.normalize();
+        const rel=Math.atan2(new T().crossVectors(af,v).dot(up),af.dot(v));
+        // 左右脚各指向身体前后相同方向；这里按「两者一致」求和（不一致时取第一个）
+        if(n===0||Math.abs(Math.abs(rel)-Math.abs(sum/(n||1)))<Math.PI/2){sum+=rel;n++;}
+      }
+      return n?sum/n:0;
+    }
+    function GS(k){const G=avatar&&avatar.userData&&avatar.userData.rb;return G&&G.bones[k]}
+    function avCalibrate(G){
+      const base=Number.isFinite(G.root.userData.avBaseYaw)?G.root.userData.avBaseYaw:G.root.rotation.y;
+      G.root.userData.avBaseYaw=base;G.root.rotation.y=base;AV.yaw=0;
+      const idle=AV.sets.idle||AV.sets[Object.keys(AV.sets)[0]];
+      if(!idle)return 0;
+      avWrite(G,idle,0,null,0,0);
+      const yaw=avBodyYaw();
+      AV.yaw=(Math.abs(yaw)>0.05)?-yaw:0;
+      G.root.rotation.y=base+AV.yaw;
+      return AV.yaw;
+    }
+    function avBaseYaw(G){const v=G&&G.root&&G.root.userData&&G.root.userData.avBaseYaw;return Number.isFinite(v)?v:0}
     function avTarget(speed,speaking){
       if(speed>.07)return {name:'walk',rate:Math.max(.5,Math.min(1.9,speed/avSpeed('walk')))};
       if(MOT.mode==='wave')return {name:'wave'};
@@ -15480,9 +15513,11 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         for(const clip of gl.animations||[])avBuildSet(G,clip);
         AV.ready=Object.keys(AV.sets).length>0;
         if(!AV.ready)throw Error('没有可用动作片段');
+        AV.yaw=avCalibrate(G);      // 自校准「根朝向」差异（两条转换包约定可能不同）
         rbStatus='真实动作片段已加载（'+Object.keys(AV.sets).length+' 段 · '+AV.gender+'）';
       }catch(e){
         AV.ready=false;AV.cur='';AV.from=null;
+        try{if(avatar&&avatar.userData&&avatar.userData.rb)avatar.userData.rb.root.rotation.y=avBaseYaw(avatar.userData.rb)}catch(_){}
         rbStatus='真实动作不可用，回退程序化动作：'+(e.message||e);
         console.warn(rbStatus,e);
       }finally{AV.loading=false;if(!panel.hidden)render();}
@@ -15799,6 +15834,15 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       get clips(){return {ready:AV.ready,loading:AV.loading,gender:AV.gender,cur:AV.cur,from:AV.from&&AV.from.name,
                           names:Object.keys(AV.sets),loading2:rbStatus,time:AV.ready&&AV.sets[AV.cur]?+AV.sets[AV.cur].time.toFixed(2):null,
                           clipSpeed:AV.ready&&AV.sets[AV.cur]?AV.sets[AV.cur].speed:null,motion:CFG.motion}},
+      // 朝向自检：用左右肩连线算身体正面，与「锚点前方」比较，返回偏差角度（度）。
+      facing(){const G=avatar?.userData?.rb;if(!G)return null;const rq=anchor.getWorldQuaternion(new zt()),up=new T(0,1,0).applyQuaternion(rq);
+        const lc=G.bones.bip01lclavicle,rc=G.bones.bip01rclavicle;if(!lc||!rc)return null;
+        const L=lc.getWorldPosition(new T()),R=rc.getWorldPosition(new T());
+        const right=R.clone().sub(L).normalize(),fwd=new T().crossVectors(up,right).normalize(),af=new T(0,0,1).applyQuaternion(rq).normalize();
+        const rel=Math.atan2(new T().crossVectors(af,fwd).dot(up),af.dot(fwd));
+        const hd=G.bones.bip01head?G.bones.bip01head:null;
+        return {bodyDeg:+(rel*180/Math.PI).toFixed(1),body:[+fwd.x.toFixed(2),+fwd.z.toFixed(2)],
+                anchorYawDeg:+(anchor.rotation.y*180/Math.PI).toFixed(1)};},
       get gait(){return GAIT},
       // 自检用：把关键关节换算到角色自身坐标（+Z 前、+X 左、+Y 上），可逐相位核对步态。
       probe(){const G=avatar?.userData?.rb;if(!G||!G.root)return null;const out={};for(const k of ['bip01pelvis','bip01head','bip01lhand','bip01rhand','bip01lfoot','bip01rfoot','bip01ltoe0','bip01rtoe0']){const b=G.bones[k];if(!b)continue;const p=anchor.worldToLocal(b.getWorldPosition(new T()));out[k.replace('bip01','')]=[+p.x.toFixed(3),+p.y.toFixed(3),+p.z.toFixed(3)];}return out},
