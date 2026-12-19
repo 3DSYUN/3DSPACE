@@ -43,7 +43,8 @@ body{
   font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
 }
 main{
-  max-width:min(1800px,95vw);margin:0 auto;padding:20px max(16px,env(safe-area-inset-right)) 48px max(16px,env(safe-area-inset-left));
+  /* 后台（平台 + 企业）主框架：几乎满宽，只留小边距；门户/登录/导览页有各自的覆盖规则。 */
+  max-width:2400px;margin:0 auto;padding:20px clamp(14px,1.8vw,40px) 48px;
 }
 a{color:#3d5bd9}
 h1,h2,h3{line-height:1.25}
@@ -783,7 +784,7 @@ body.login-entry main{
 }
 body.login-entry footer{display:none}
 body.login-entry .login-card{
-  width:min(468px,100%);
+  width:min(520px,100%);
   background:rgba(255,255,255,.72);
   border:1px solid rgba(255,255,255,.78);
   border-radius:24px;
