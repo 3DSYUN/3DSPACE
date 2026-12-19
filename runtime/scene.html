@@ -14993,7 +14993,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         const lb = m.geometry.boundingBox, lc = lb.getCenter(new T()), ls = lb.getSize(new T());
         const c = lc.clone().applyMatrix4(m.matrixWorld);
         let n = new T(0, 0, 1).applyQuaternion(m.getWorldQuaternion(new zt())).normalize();
-        // ?????????? +Z ????????????????/???????? ?Z
+  // (comment trimmed)
         try {
           const ray = new rc(), org = c.clone().addScaledVector(n, .03);
           ray.set(org, n); ray.far = .28;
@@ -15008,50 +15008,78 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       return best;
     }
     // distance needed so the face covers `target` of the frame (fits both width and height).
-    function faceDistance(F, aspect, fovY, target) {
+  // (comment trimmed)
+    function faceDistance(F, aspect, fovY, safe) {
       const tanY = Math.tan(fovY / 2), tanX = tanY * Math.max(.2, aspect);
-      return Math.max((F.size.y / 2) / tanY, (F.size.x / 2) / tanX) / target;
+      const availY = (1 - safe.top) + (1 - safe.bottom);
+      const availX = 2 * (1 - safe.x);
+      return Math.max((F.size.y / 2) / (tanY * (availY / 2)), (F.size.x / 2) / (tanX * (availX / 2)));
     }
     // where the guide should stand: one side of the content face so the screen stays clear
     // (a positive offset lands on the camera's right, as asked).
     // Which side of the surface shows the artwork: pick the side the VISITOR arrives on
     // (the visitor walks the route, so that side is the authored front) instead of trusting
     // the mesh axis convention, which differs between poster types. GTF.flipFace overrides.
-    function faceFlip(s) {                     // ????????????????????
+    function faceFlip(s) {  // (comment trimmed)
       try { const n = guide().tourNote(s && s.p && s.p.o && s.p.o.userData.uid); return !!(n && n.flip); } catch (e) { return false; }
+    }
+    function faceRoom(F, o) {                  // ???????????
+      const b = wallBox(.5);
+      let d = 16;
+      if (o.x > 1e-4) d = Math.min(d, (b.x1 - F.c.x) / o.x); else if (o.x < -1e-4) d = Math.min(d, (b.x0 - F.c.x) / o.x);
+      if (o.z > 1e-4) d = Math.min(d, (b.z1 - F.c.z) / o.z); else if (o.z < -1e-4) d = Math.min(d, (b.z0 - F.c.z) / o.z);
+      return d;
     }
     function faceOut(F, flip) {
       let nx = F.n.x, nz = F.n.z;
       if (flip || GTF.flipFace) { nx = -nx; nz = -nz; }
-      return { x: nx, z: nz };
+      return { x: nx, z: nz };                 // ???????????????????????????????
     }
-    // ???????????????????????????????????????
+  // (comment trimmed)
     function faceDistOnAxis(F, o, aspect, fovY) {
-      let D = clamp(faceDistance(F, aspect, fovY, GTF.fill), GTF.minDist, 14);
-      const b = wallBox(.6);
-      let dmax = 14;
+      return clamp(faceDistance(F, aspect, fovY, GTF.safe), GTF.minDist, 16);
+    }
+  // (comment trimmed)
+    function faceSlide(F, o, D) {
+      const px = o.z, pz = -o.x;
+      const b = wallBox(.5);
+      let dmax = 16;
       if (o.x > 1e-4) dmax = Math.min(dmax, (b.x1 - F.c.x) / o.x);
       else if (o.x < -1e-4) dmax = Math.min(dmax, (b.x0 - F.c.x) / o.x);
       if (o.z > 1e-4) dmax = Math.min(dmax, (b.z1 - F.c.z) / o.z);
       else if (o.z < -1e-4) dmax = Math.min(dmax, (b.z0 - F.c.z) / o.z);
-      return Math.min(D, Math.max(.9, dmax));
+      const Dl = Math.min(D, Math.max(.9, dmax));
+      const cx = F.c.x + o.x * Dl, cz = F.c.z + o.z * Dl;
+      let lo = -1e9, hi = 1e9, bad = false;
+      const rng = (c, p, a, bb) => {
+        if (Math.abs(p) < 1e-5) { if (c < a || c > bb) bad = true; return; }
+        const t1 = (a - c) / p, t2 = (bb - c) / p;
+        lo = Math.max(lo, Math.min(t1, t2)); hi = Math.min(hi, Math.max(t1, t2));
+      };
+      rng(cx, px, b.x0, b.x1); rng(cz, pz, b.z0, b.z1);
+      const lat = (bad || lo > hi) ? 0 : clamp(0, lo, hi);
+      return { x: cx + px * lat, z: cz + pz * lat, lx: F.c.x + px * lat, lz: F.c.z + pz * lat, lat: lat, D: Dl };
     }
-    function formalFovY() {                    // ? applyFormalFov ??????????????
+    function formalFovY() {  // (comment trimmed)
       const asp = Be.aspect || innerWidth / innerHeight;
       let v = asp >= 1 ? S.fov * GTF.zoom / Math.max(1, Math.min(asp, 1.78) * .62)
                        : 2 * Math.atan(Math.tan(S.fov * GTF.zoom * Math.PI / 360) / asp) * 180 / Math.PI;
       return clamp(v, 38, 64) * Math.PI / 180;
     }
-    // ???????????????????????????????????????????
+  // (comment trimmed)
     function sideSpot(s) {
       const F = contentFace(s && s.p && s.p.o);
       if (!F) return null;
-      const o = faceOut(F, faceFlip(s)), px = o.z, pz = -o.x;              // ??????????
+      const o = faceOut(F, faceFlip(s)), px = o.z, pz = -o.x;  // (comment trimmed)
       const asp = Be.aspect || innerWidth / innerHeight;
-      const D = faceDistOnAxis(F, o, asp, formalFovY());
+      const D0 = faceDistOnAxis(F, o, asp, formalFovY());
+      const D = faceSlide(F, o, D0).D;
       const pOut = Math.min(GTF.personOut, D * .42);
       const depth = Math.max(.6, D - pOut);
-      const off = Math.max(.45, GTF.sideNdc * Math.tan(formalFovY() / 2) * asp * depth) * GTF.personSide;
+      const tanY2 = Math.tan(formalFovY() / 2), tanX2 = tanY2 * asp;
+      const halfNdc = (F.size.x / 2) / Math.max(.2, D * tanX2);
+      const target = clamp(Math.max(halfNdc + (GTF.edgeNdc || .07), GTF.sideNdc || .78), .3, .92);
+      const off = Math.max(.45, target * tanX2 * depth) * GTF.personSide;
       return [F.c.x + o.x * pOut + px * off, F.c.z + o.z * pOut + pz * off];
     }
     function wallBox(m = .35) {
@@ -15064,10 +15092,10 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     // ---------- 正式画面（到达展品后的定格构图）----------
     // 导览行进速度（m/s）：动作片段的播放速度会按「实际速度 / 片段原速」自动对齐，所以加速不会打滑。
     const TOUR = { speed: 2.0 };
-    let lastFaceNdc = null;   // ??????????????????1 ?????
+    let lastFaceNdc = null;  // (comment trimmed)
     // 到站讲解时：镜头对着展品、把人物落在画面一侧（产品 + 讲解人），并收起漫游 HUD，
     // 画面更"满"（略收视野 + 更近的距离）。可在导览条上切换「正式画面 / 普通视角」。
-    const GTF={on:true,faceCam:true,faceSign:1,zoom:.78,fill:.72,minDist:2.4,personSide:1,personOut:.85,sideNdc:.78,biasFallback:.22,flipFace:false,back0:.9,backR:.8,off0:.7,offR:.5,side:1,bias:.45,lookUp:.05,eyeUp:.18};
+    const GTF={on:true,faceCam:true,faceSign:1,zoom:.78,safe:{x:.06,top:.05,bottom:.20},teleport:true,minDist:1.6,personSide:1,personOut:.85,edgeNdc:.07,sideNdc:.78,biasFallback:.22,flipFace:false,back0:.9,backR:.8,off0:.7,offR:.5,side:1,bias:.45,lookUp:.05,eyeUp:.18};
     window.ShowroomFormalShot=GTF;
     (function(){
       const st=document.createElement('style');
@@ -15091,25 +15119,41 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     const lightingButton=document.createElement('button');lightingButton.type='button';lightingButton.textContent='\u706F\u5149 / \u683C\u6805';lightingButton.style.cssText='min-height:36px;margin:4px 0';lightingButton.onclick=()=>{const box=document.getElementById('v4GuideSettings');if(box){box.open=!box.open;box.scrollIntoView({block:'nearest'});}};bar.appendChild(lightingButton);
     const gtText=t=>bar.querySelector('#gtText').textContent=t;
     function stopGuided(){if(!GT)return;delete Be.observationTarget;GT=null;bar.hidden=true;document.body.classList.remove('gtPresent');applyFov();const gd=guide();gd?.silence();gd?.resetGuide();R.vel.set(0,0,0);R.path=null;R.keys.clear();}
-    function startGuided(){if(GT)stopGuided();const gd=guide();if(!gd?.realistic||!gd.position()){cap('请先加载并显示写实导购');return false;}if(!R.on)enter();if(!R.on)return false;stopAuto();R.path=null;R.keys.clear();R.vel.set(0,0,0);const oldC=S.collide;S.collide=true;const p=gd.position(),f=nearestFree(p.x,p.z,20);S.collide=oldC;if(!f){cap('接待台附近没有可通行位置');return false;}const list=tourOrder().filter(s=>TOUR_CODES.test(s.p.code||'')&&contentFace(s.p.o)&&!gd.tourNote(s.p.o.userData.uid).skip).sort((a,b)=>(gd.tourNote(a.p.o.userData.uid).order??500)-(gd.tourNote(b.p.o.userData.uid).order??500));if(!list.length){cap('没有可参观展品');return false;}GT={x:f[0],z:f[1],yaw:Math.atan2(gd.forward().x,gd.forward().z),list,i:-1,path:null,j:0,wait:0,paused:false,view:'first',settled:false};gd.moveGuide(GT.x,GT.z,GT.yaw);bar.hidden=false;gtNext();return true;}
+    function startGuided(){if(GT)stopGuided();const gd=guide();if(!gd?.realistic||!gd.position()){cap('请先加载并显示写实导购');return false;}if(!R.on)enter();if(!R.on)return false;stopAuto();R.path=null;R.keys.clear();R.vel.set(0,0,0);const oldC=S.collide;S.collide=true;const p=gd.position(),f=nearestFree(p.x,p.z,20);S.collide=oldC;if(!f){cap('接待台附近没有可通行位置');return false;}const list=tourOrder().filter(s=>TOUR_CODES.test(s.p.code||'')&&contentFace(s.p.o)&&!gd.tourNote(s.p.o.userData.uid).skip).sort((a,b)=>(gd.tourNote(a.p.o.userData.uid).order??500)-(gd.tourNote(b.p.o.userData.uid).order??500));if(!list.length){cap('没有可参观展品');return false;}GT={x:f[0],z:f[1],yaw:Math.atan2(gd.forward().x,gd.forward().z),list,i:-1,path:null,j:0,wait:0,paused:false,view:'first',settled:false,cut:true};gd.moveGuide(GT.x,GT.z,GT.yaw);bar.hidden=false;gtNext();return true;}
     function safeRoute(x,z,path){const old=S.collide;S.collide=true;try{for(const p of path){if(!los(x,z,p[0],p[1]))return false;[x,z]=p;}return true;}finally{S.collide=old;}}
-    function gtNext(){const g=GT;if(!g)return;const gd=guide();gd.silence();g.paused=false;g.path=null;g.wait=0;while(++g.i<g.list.length){const s=g.list[g.i];if(!TOUR_CODES.test(s.p.code||'')||!contentFace(s.p.o))continue;const oldCollision=S.collide;S.collide=true;let path;try{path=findPath(g.x,g.z,s.x,s.z);}finally{S.collide=oldCollision;}if(path?.length && safeRoute(g.x,g.z,path)){const side=sideSpot(s);if(side){let leg=side,half=[(s.x+side[0])/2,(s.z+side[1])/2];if(!safeRoute(s.x,s.z,[leg]))leg=safeRoute(s.x,s.z,[half])?half:leg;path.push(leg);}g.path=path;g.j=0;g.settled=false;gtText('跟随导购 · '+(g.i+1)+' / '+g.list.length+' · '+s.p.name);gd.playMotion('walk');return;}}stopGuided();cap('导览结束，可自由参观');}
+  // (comment trimmed)
+    function gtArriveAt(s){
+      const g=GT,gd=guide();if(!g)return;
+      const side=sideSpot(s)||[s.x,s.z];
+      g.x=side[0];g.z=side[1];
+      g.yaw=Math.atan2(R.pos.x-g.x,R.pos.z-g.z);g.arrivalYaw=g.yaw;
+      g.path=null;g.j=0;g.settled=true;g.cut=true;
+      const note=gd.tourNote(s.p.o.userData.uid);
+      g.wait=Math.max(3,Math.min(180,Number(note.seconds)||6));
+      gd.playMotion('explain');
+      gd.narrate(note.text||('\u73B0\u5728\u6765\u5230'+s.p.name+'\uFF0C\u8BF7\u60A8\u53C2\u89C2\u3002'));
+      gtText('\u6B63\u5728\u53C2\u89C2 \xB7 '+(note.title||s.p.name)+(note.text?' \xB7 '+note.text:''));
+      gtFade();
+    }
+    function gtFade(){let el=document.getElementById('gtFade');if(!el){el=document.createElement('div');el.id='gtFade';el.style.cssText='position:fixed;inset:0;z-index:70;pointer-events:none;background:#fff;opacity:.55;transition:opacity .3s';document.body.appendChild(el);}el.style.opacity='.55';requestAnimationFrame(()=>{setTimeout(()=>{el.style.opacity='0'},40);});}
+    function gtNext(){const g=GT;if(!g)return;const gd=guide();gd.silence();g.paused=false;g.path=null;g.wait=0;while(++g.i<g.list.length){const s=g.list[g.i];if(!TOUR_CODES.test(s.p.code||'')||!contentFace(s.p.o))continue;if(GTF.teleport){gtArriveAt(s);return;}const oldCollision=S.collide;S.collide=true;let path;try{path=findPath(g.x,g.z,s.x,s.z);}finally{S.collide=oldCollision;}if(path?.length && safeRoute(g.x,g.z,path)){const side=sideSpot(s);if(side){let leg=side,half=[(s.x+side[0])/2,(s.z+side[1])/2];if(!safeRoute(s.x,s.z,[leg]))leg=safeRoute(s.x,s.z,[half])?half:leg;path.push(leg);}g.path=path;g.j=0;g.settled=false;gtText('\u8DDF\u968F\u5BFC\u89C8 \xB7 '+(g.i+1)+' / '+g.list.length+' \xB7 '+s.p.name);gd.playMotion('walk');return;}}stopGuided();cap('导览结束，可自由参观');}
     bar.addEventListener('click',e=>{const a=e.target.closest('[data-gt]')?.dataset.gt;if(!GT||!a)return;if(a==='stop')stopGuided();else if(a==='next')gtNext();else if(a==='pause'){GT.paused=!GT.paused;guide().playMotion(GT.paused?'idle':GT.path?'walk':'explain');if(GT.paused)guide().silence();else if(!GT.path)guide().narrate('现在来到'+GT.list[GT.i].p.name+'，请您参观。');gtText(GT.paused?'已暂停，点击继续':'继续导览');}else if(a==='formal'){GTF.on=!GTF.on;document.body.classList.toggle('gtPresent',GTF.on&&!GT.path);gtText(GTF.on?'正式画面：镜头对展品 · 人物在画面一侧':'普通视角');GTF.on&&!GT.path?applyFormalFov():applyFov();}else {GT.view=a;for(const b of bar.querySelectorAll('[data-gt=first],[data-gt=third]')){b.setAttribute('aria-pressed',String(b.dataset.gt===a));b.style.background=b.dataset.gt===a?'#d6eafa':'#f5f8fa';}} });
     function gtTick(dt){const g=GT,gd=guide();if(!g||!gd?.realistic||!gd.position()){stopGuided();return;}if(!g.paused){if(g.path){const p=g.path[g.j],dx=p[0]-g.x,dz=p[1]-g.z,d=Math.hypot(dx,dz);if(d<.035){g.j++;if(g.j>=g.path.length){g.path=null;const note=gd.tourNote(g.list[g.i].p.o.userData.uid);g.wait=Math.max(3,Math.min(180,Number(note.seconds)||6));g.arrivalYaw=Math.atan2(R.pos.x-g.x,R.pos.z-g.z);gd.playMotion('explain');const s=g.list[g.i];gd.narrate(note.text||'现在来到'+s.p.name+'，请您参观。');gtText('正在参观 · '+(note.title||s.p.name)+(note.text?' · '+note.text:''));}}else{const step=Math.min(d,dt*TOUR.speed);const nx=g.x+dx/d*step,nz=g.z+dz/d*step;if(!(g.unstickTo&&g.j===0&&p===g.unstickTo)&&!safeRoute(g.x,g.z,[[nx,nz]])){const stop=g.list[g.i],last=g.path[g.path.length-1],near=Math.hypot(last[0]-g.x,last[1]-g.z),L=(window.__tourReplans=window.__tourReplans||[]);if(g.j>=g.path.length-1&&(near<.6||d<.6)){g.j=g.path.length-1;g.path[g.j]=[g.x,g.z];L.push({station:g.i,kind:'arrive-near',dist:+near.toFixed(3)});return;}g.replans=(g.replans||0)+1;const oldC=S.collide;S.collide=true;let rp=null,f=null;try{f=nearestFree(g.x,g.z,6);rp=findPath(f?f[0]:g.x,f?f[1]:g.z,last[0],last[1]);if(rp&&f&&Math.hypot(f[0]-g.x,f[1]-g.z)>.01)rp=[[f[0],f[1]],...rp];}finally{S.collide=oldC;}const unstick=!!f&&Math.hypot(f[0]-g.x,f[1]-g.z)<.5;const ok=!!rp?.length&&(safeRoute(g.x,g.z,rp)||(unstick&&safeRoute(rp[0][0],rp[0][1],rp.slice(1))));L.push({station:g.i,kind:'replan',x:+g.x.toFixed(3),z:+g.z.toFixed(3),ok,unstick});if(g.replans<=3&&ok){g.path=rp;g.j=0;g.unstickTo=unstick?rp[0]:null;return;}gtText('路线受阻，已暂停，请选择下一站或自由漫游');g.paused=true;gd.playMotion('idle');return;}g.replans=0;g.x=nx;g.z=nz;g.yaw=lerpAng(g.yaw,Math.atan2(dx,dz),1-Math.exp(-dt*6));if(gd.motion!=='walk')gd.playMotion('walk');}}else{const s=g.list[g.i];g.yaw=lerpAng(g.yaw,g.arrivalYaw,1-Math.exp(-dt*3));g.wait-=dt;if(g.wait<=0){gtNext();return;}}}
       gd.moveGuide(g.x,g.z,g.yaw);const walking=!!g.path;
       let h,cx,cz,lookX,lookY,lookZ;
       if(GTF.on){
-        // ????????????????????????????????????????
+  // (comment trimmed)
         document.body.classList.add('gtPresent');applyFormalFov();
         const s=g.list[g.i],E=(s&&s.p&&s.p.c)||{x:g.x,y:1.2,z:g.z};
         const F=contentFace(s&&s.p&&s.p.o);
         if(F){
-          const o=faceOut(F,faceFlip(s));let nx=o.x,nz=o.z;
-          const fovY=Math.max(.4,Be.fov*Math.PI/180);
-          const D=faceDistOnAxis(F,o,Be.aspect||innerWidth/innerHeight,fovY);
-          cx=F.c.x+nx*D;cz=F.c.z+nz*D;
-          lookX=F.c.x;lookY=clamp(F.c.y,1.0,2.4);lookZ=F.c.z;
-          h=clamp(F.c.y+GTF.lookUp,1.15,2.3);
+          const o=faceOut(F,faceFlip(s));
+          const asp=Be.aspect||innerWidth/innerHeight,fovY=Math.max(.4,Be.fov*Math.PI/180);
+          const D0=faceDistOnAxis(F,o,asp,fovY),sl=faceSlide(F,o,D0),D=sl.D;
+          cx=sl.x;cz=sl.z;lookX=sl.lx;lookZ=sl.lz;
+          const yOff=(GTF.safe.bottom-GTF.safe.top)/2;  // (comment trimmed)
+          lookY=clamp(F.c.y-yOff*D*Math.tan(fovY/2),0.8,3.2);
+          h=clamp(lookY+GTF.lookUp,1.15,2.3);
         }else{
           const r=Math.max(.4,Number(s&&s.p&&s.p.r)||1.0);
           const hE=Math.max(.85,Number(E.y)||1.15);
@@ -15142,7 +15186,8 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       {
         const wb=wallBox();
         cx=clamp(cx,wb.x0,wb.x1);cz=clamp(cz,wb.z0,wb.z1);
-        const k=1-Math.exp(-dt*4);
+        const k=GT.cut?1:1-Math.exp(-dt*4);
+        GT.cut=false;
         R.pos.x=clamp(R.pos.x+(cx-R.pos.x)*k,wb.x0,wb.x1);
         R.pos.z=clamp(R.pos.z+(cz-R.pos.z)*k,wb.z0,wb.z1);
       }Be.position.set(R.pos.x,h,R.pos.z);Ge.target.set(lookX,lookY,lookZ);Be.observationTarget=Ge.target.clone();Be.lookAt(Ge.target);try{const F2=contentFace(g.list[g.i]&&g.list[g.i].p&&g.list[g.i].p.o);if(F2){Be.updateMatrixWorld();gtv.copy(F2.c).project(Be);lastFaceNdc=[+gtv.x.toFixed(2),+gtv.y.toFixed(2)];}else lastFaceNdc=null;}catch(e){}R.yaw=Math.atan2(R.pos.x-g.x,R.pos.z-g.z);drawMap();}
@@ -15258,13 +15303,13 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         const g = GT; if (!g) return null;
         const s = g.list[g.i]; const F = contentFace(s && s.p && s.p.o); if (!F) return null;
         const o = faceOut(F), asp = Be.aspect || innerWidth / innerHeight;
-        const D = clamp(faceDistance(F, asp, formalFovY(), GTF.fill), GTF.minDist, 14);
+        const D = faceSlide(F, faceOut(F, faceFlip({ p: { o: s && s.p && s.p.o } })), faceDistOnAxis(F, faceOut(F), asp, formalFovY())).D;
         const sp = sideSpot(s);
         return { c: [+F.c.x.toFixed(2), +F.c.y.toFixed(2), +F.c.z.toFixed(2)], size: [+F.size.x.toFixed(2), +F.size.y.toFixed(2)],
                  n: [+o.x.toFixed(2), +o.z.toFixed(2)], D: +D.toFixed(2), person: sp && [+sp[0].toFixed(2), +sp[1].toFixed(2)],
                  guide: (function () { const p = guide().position(); return [+p.x.toFixed(2), +p.z.toFixed(2)]; })() };
       },
-      get faceNdc() { return lastFaceNdc; },   // ????????????????
+      get faceNdc() { return lastFaceNdc; },  // (comment trimmed)
       get tourSpeed() { return TOUR.speed; },
       set tourSpeed(v) { const n = Number(v); if (Number.isFinite(n)) TOUR.speed = Math.max(.4, Math.min(3, n)); return TOUR.speed; },
       get gt() { return GT ? { yaw: +(GT.yaw * 180 / Math.PI).toFixed(1), arrivalYaw: +(GT.arrivalYaw * 180 / Math.PI).toFixed(1), wait: +GT.wait.toFixed(1), view: GT.view, paused: GT.paused, i: GT.i } : null; },
@@ -15754,7 +15799,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     const isEdit = () => typeof gi !== "undefined" && gi === "edit" && !(typeof LOCKED !== "undefined" && LOCKED);
     const greetText = () => CFG.greet.replace(/\{name\}/g, nameOf());
     function products() {
-      const want = /^(C[1-4]|D[1-4])$/, out = [];   // ????????
+      const want = /^(C[1-4]|D[1-4])$/, out = [];  // (comment trimmed)
       for (const o of Di) { const c = o.userData.code; if (!want.test(c) || !o.parent) continue; out.push({ o, code: c, name: (typeof Cr !== "undefined" && Cr[c] && Cr[c].name) || c, uid: o.userData.uid }); }
       return out;
     }
