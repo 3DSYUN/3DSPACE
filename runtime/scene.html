@@ -14687,9 +14687,11 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       const grd = g.createRadialGradient(x, z, 0, x, z, rad); grd.addColorStop(0, "rgba(0,113,227,.35)"); grd.addColorStop(1, "rgba(0,113,227,0)");
       g.fillStyle = grd; g.beginPath(); g.moveTo(x, z); g.arc(x, z, rad, a - Math.min(f, 1.2), a + Math.min(f, 1.2)); g.closePath(); g.fill();
       g.save(); g.translate(x, z); g.rotate(a + Math.PI / 2);
-      const s = (MAP.big ? 7 : 5.5) * pr;
-      g.fillStyle = "#0071e3"; g.strokeStyle = "#fff"; g.lineWidth = 1.5 * pr;
-      g.beginPath(); g.moveTo(0, -s * 1.3); g.lineTo(s, s); g.lineTo(0, s * .45); g.lineTo(-s, s); g.closePath(); g.fill(); g.stroke();
+      const s = (MAP.big ? 7.6 : 6) * pr;
+      // 红色定位三角：加一圈淡淡红晕 + 更粗白描边，扫一眼就能找到自己
+      g.fillStyle = "rgba(255,59,48,.20)"; g.beginPath(); g.arc(0, 0, s * 1.9, 0, 7); g.fill();
+      g.fillStyle = "#ff3b30"; g.strokeStyle = "#fff"; g.lineWidth = 2 * pr;
+      g.beginPath(); g.moveTo(0, -s * 1.35); g.lineTo(s, s); g.lineTo(0, s * .45); g.lineTo(-s, s); g.closePath(); g.fill(); g.stroke();
       g.restore();
       // 指北
       g.fillStyle = "#6e6e73"; g.font = `600 ${Math.round(9 * pr)}px sans-serif`; g.fillText("N ↑", cv.width - 16 * pr, 10 * pr);
@@ -15211,21 +15213,43 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       if(Math.abs(Be.fov-v)>.05){Be.fov=v;Be.updateProjectionMatrix()}
     }
     let GT=null;
-    const bar=document.createElement('div');bar.id='guidedTourBar';bar.hidden=true;bar.style.cssText='position:fixed;z-index:80;bottom:calc(12px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(94vw,660px);background:#fffffff0;border-radius:16px;padding:10px;box-sizing:border-box;box-shadow:0 4px 24px #0003;color:#18344a;font:14px sans-serif';
-    bar.innerHTML='<div id="gtText" role="status" style="padding:5px 8px"></div><div style="display:flex;gap:6px;flex-wrap:wrap">'+[['first','第一人称'],['third','第三人称'],['formal','正式画面'],['pause','暂停/继续'],['next','下一站'],['stop','自由漫游']].map(([k,n])=>`<button type="button" data-gt="${k}" style="flex:1;min-height:44px;border:1px solid #cbd5e1;border-radius:10px;background:#f5f8fa;color:#153b55;white-space:nowrap">${n}</button>`).join('')+'</div>';document.body.appendChild(bar);
-    const lightingButton=document.createElement('button');lightingButton.type='button';lightingButton.textContent='\u706F\u5149 / \u683C\u6805';lightingButton.style.cssText='min-height:36px;margin:4px 0';lightingButton.onclick=()=>{const box=document.getElementById('v4GuideSettings');if(box){box.open=!box.open;box.scrollIntoView({block:'nearest'});}};bar.appendChild(lightingButton);
-    const modeButton=document.createElement('button');
-    modeButton.type='button';modeButton.dataset.gt='mode';
-    modeButton.style.cssText='min-height:30px;padding:1px 9px;font-size:11px;line-height:1.2;border:1px solid #cbd5e1;border-radius:999px;background:#f5f8fa;color:#153b55;white-space:nowrap';
-    bar.appendChild(modeButton);
-    function tourModeUI(){
-      const walk=GTF.teleport===false;
-      modeButton.textContent=walk?'\uD83D\uDEB6 \u884C\u8D70':'\u27A4 \u76F4\u8FBE';
-      modeButton.title=walk?'\u5F53\u524D\uFF1A\u884C\u8D70\u6A21\u5F0F\uFF08\u5E26\u4F60\u4E00\u6B65\u6B65\u8D70\u8FC7\u53BB\uFF09\u00B7 \u70B9\u51FB\u5207\u6362\u4E3A\u76F4\u8FBE\u6A21\u5F0F':'\u5F53\u524D\uFF1A\u76F4\u8FBE\u6A21\u5F0F\uFF08\u76F4\u63A5\u5230\u4F4D\uFF09\u00B7 \u70B9\u51FB\u5207\u6362\u4E3A\u884C\u8D70\u6A21\u5F0F';
-      modeButton.setAttribute('aria-label',modeButton.title);modeButton.setAttribute('aria-pressed',String(walk));
-      modeButton.style.background=walk?'#d6eafa':'#f5f8fa';
-      return walk;
+    // 纤细简约：底栏只有 4 个按钮（直达 / 暂停 / 下一站 / 行走）+ 一个「向上拉」的视角按钮。
+    const gChip='min-height:28px;padding:3px 11px;border:1px solid #e3e3e9;border-radius:999px;background:#ffffffb8;color:#1d1d1f;font:inherit;cursor:pointer;white-space:nowrap';
+    const gChipOn='min-height:28px;padding:3px 11px;border:1px solid #1d1d1f;border-radius:999px;background:#1d1d1f;color:#fff;font:inherit;cursor:pointer;white-space:nowrap';
+    const gMore=';width:26px;padding:3px 0;display:flex;align-items:center;justify-content:center;line-height:1';
+    const bar=document.createElement('div');bar.id='guidedTourBar';bar.hidden=true;
+    bar.style.cssText='position:fixed;z-index:80;bottom:calc(12px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:max-content;max-width:min(94vw,430px);background:#ffffffd9;backdrop-filter:blur(18px) saturate(1.6);-webkit-backdrop-filter:blur(18px) saturate(1.6);border:1px solid #ffffffcc;border-radius:18px;padding:6px 9px;box-sizing:border-box;box-shadow:0 8px 26px #00000024;color:#1d1d1f;font:12.5px/1.25 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif';
+    bar.innerHTML='<div id="gtText" role="status" style="padding:1px 8px 5px;text-align:center;color:#3a3a3c;font-size:12px;max-width:min(88vw,400px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div>'
+      +'<div style="display:flex;gap:6px;align-items:center;justify-content:center">'
+      +'<button type="button" data-gt="direct" style="'+gChip+'" title="直达模式：直接到下一站">直达</button>'
+      +'<button type="button" data-gt="pause" style="'+gChip+'" title="暂停 / 继续讲解">暂停</button>'
+      +'<button type="button" data-gt="next" style="'+gChip+'" title="前往下一站">下一站</button>'
+      +'<button type="button" data-gt="walk" style="'+gChip+'" title="行走模式：导购带你一步步走过去">行走</button>'
+      +'<button type="button" data-gt="more" style="'+gChip+gMore+'" aria-expanded="false" aria-label="更多视角">\u25B4</button>'
+      +'</div>'
+      +'<div id="gtSheet" hidden style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;padding:7px 2px 1px;margin-top:6px;border-top:1px solid #ececf0">'
+      +'<button type="button" data-gt="first" style="'+gChip+'" aria-pressed="true">第一人称</button>'
+      +'<button type="button" data-gt="third" style="'+gChip+'" aria-pressed="false">第三人称</button>'
+      +'<button type="button" data-gt="formal" style="'+gChip+'" aria-pressed="true">正式画面</button>'
+      +'<button type="button" data-gt="stop" style="'+gChip+'">自由漫游</button>'
+      +'</div>';
+    document.body.appendChild(bar);
+    function tourChips(){
+      const sel=k=>bar.querySelector('[data-gt='+k+']');
+      const set=(el,on)=>{if(!el)return;el.setAttribute('aria-pressed',String(!!on));el.style.cssText=(on?gChipOn:gChip)+(el.dataset.gt==='more'?gMore:'')};
+      set(sel('direct'),GTF.teleport!==false);set(sel('walk'),GTF.teleport===false);
+      set(sel('formal'),GTF.on!==false);
+      const v=(GT&&GT.view)||'first';set(sel('first'),v==='first');set(sel('third'),v==='third');
+      const p=sel('pause');if(p)p.textContent=(GT&&GT.paused)?'继续':'暂停';
     }
+    function tourModeUI(){tourChips();return GTF.teleport===false;}
+    bar.addEventListener('click',e=>{
+      const el=e.target.closest('[data-gt]');if(!el)return;const a=el.dataset.gt;
+      if(a==='more'){const sh=bar.querySelector('#gtSheet');sh.hidden=!sh.hidden;el.setAttribute('aria-expanded',String(!sh.hidden));el.textContent=sh.hidden?'\u25B4':'\u25BE';return}
+      if(a==='direct'||a==='walk'){GTF.teleport=(a==='direct');try{localStorage.setItem('showroom.tourMode',GTF.teleport?'teleport':'walk')}catch(err){}tourChips();gtText(GTF.teleport?'直达模式：直接到下一站':'行走模式：导购带你一步步走过去');}
+    });
+    // 旧按钮（暂停/下一站/正式画面/视角/自由漫游）逻辑保持不动，这里只负责按钮外观与状态同步
+    bar.addEventListener('click',()=>setTimeout(tourChips,30),true);
     try{if(localStorage.getItem('showroom.tourMode')==='walk')GTF.teleport=false;}catch(e){}
     tourModeUI();
     const gtText=t=>bar.querySelector('#gtText').textContent=t;
