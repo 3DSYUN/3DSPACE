@@ -15822,13 +15822,21 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       } catch (e) { }
       return fallback;
     }
+    // 位移与旋转都用「身体坐标」：位移 mm(左右 x / 上下 y / 前后 z)、旋转 °(上仰 x / 左右 y / 侧倾 z)
+    // 旋转始终绕胸牌自身中心（只改朝向，不改位置）
     function applyRig(badge, r, K) {
       if (!badge || !r || !r.set) return false;
+      const host = badge.parent; if (!host) return false;
       const p = r.pos || [0, 0, 0], q = r.rot || [0, 0, 0], sz = rigSize(r);
-      badge.position.set((+p[0] || 0) / 1000 * K, (+p[1] || 0) / 1000 * K, (+p[2] || 0) / 1000 * K);
+      const k = Math.abs(K) > 1e-6 ? K : 1;
+      const qh = host.getWorldQuaternion(new zt()).invert();     // 骨骼 → 世界
+      const qa = anchor.getWorldQuaternion(new zt());            // 身体朝向（+Z 为前）
+      const off = new T((+p[0] || 0) / 1000, (+p[1] || 0) / 1000, (+p[2] || 0) / 1000)
+        .applyQuaternion(qa).applyQuaternion(qh).multiplyScalar(k);
+      badge.position.copy(off);
       const e = new ar((+q[0] || 0) * Math.PI / 180, (+q[1] || 0) * Math.PI / 180, (+q[2] || 0) * Math.PI / 180, "XYZ");
-      badge.quaternion.setFromEuler(e);
-      badge.scale.set(sz[0] / 85 * K, sz[1] / 37 * K, K);
+      badge.quaternion.copy(qh.clone().multiply(qa).multiply(new zt().setFromEuler(e)));
+      badge.scale.set(sz[0] / 85 * k, sz[1] / 37 * k, k);
       badge.userData.rig = r; badge.userData.k = K;
       return true;
     }
@@ -15841,7 +15849,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     function badgeInfo() {
       const R = rigOf(CFG.gender, true), sz = rigSize(R), p = R.pos || [0, 0, 0], q = R.rot || [0, 0, 0];
       const r1 = v => Math.round((+v || 0) * 10) / 10;
-      return { text: `${sz[0]}×${sz[1]} mm ｜ 位移 ${r1(p[0])}, ${r1(p[1])}, ${r1(p[2])} mm ｜ 旋转 ${r1(q[0])}, ${r1(q[1])}, ${r1(q[2])}°` };
+      return { text: `${sz[0]}×${sz[1]} mm ｜ 位置 左右 ${r1(p[0])} / 上下 ${r1(p[1])} / 前后 ${r1(p[2])} mm ｜ 旋转 上仰 ${r1(q[0])}° / 左右 ${r1(q[1])}° / 侧倾 ${r1(q[2])}°` };
     }
     function updateBadgeInfo() { const el = panel.querySelector("#gdBadgeInfo"); if (el) el.textContent = badgeInfo().text; }
     // 挂接点只暴露「人看得懂」的部位：默认胸部；骨骼名不对外显示
@@ -15868,8 +15876,14 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       const b = badgeMesh(); if (!b) { if (!quiet) toast("胸牌还没准备好"); return false; }
       const host = b.parent, K = badgeK(b), R = rigOf(CFG.gender, true);
       R.attach = boneKeyOf(host) || R.attach;
-      R.pos = [b.position.x / K * 1000, b.position.y / K * 1000, b.position.z / K * 1000].map(v => Math.round(v * 10) / 10);
-      const e = new ar().setFromQuaternion(b.quaternion, "XYZ");
+      const qh = host.getWorldQuaternion(new zt()), qa = anchor.getWorldQuaternion(new zt());
+      // 位移：骨骼局部（米）→ 世界方向 → 身体坐标（mm）
+      const off = b.position.clone().multiplyScalar(1 / (Math.abs(K) > 1e-6 ? K : 1))
+        .applyQuaternion(qh).applyQuaternion(qa.clone().invert()).multiplyScalar(1000);
+      R.pos = [off.x, off.y, off.z].map(v => Math.round(v * 10) / 10);
+      // 旋转：胸牌世界朝向 = 身体朝向 × 用户旋转
+      const qUser = qa.clone().invert().multiply(qh).multiply(b.quaternion);
+      const e = new ar().setFromQuaternion(qUser, "XYZ");
       R.rot = [e.x, e.y, e.z].map(v => Math.round(v * 180 / Math.PI * 10) / 10);
       R.size = [Math.round(b.scale.x / K * 85), Math.round(b.scale.y / K * 37)];
       R.set = true; save();
@@ -15920,16 +15934,18 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         const dx = e.clientX - D.lastX, dy = e.clientY - D.lastY;
         D.lastX = e.clientX; D.lastY = e.clientY;
         const q = R.rot || [0, 0, 0];
-        R.rot = [Math.round((q[0] + dy * .5) * 10) / 10, Math.round((q[1] + dx * .5) * 10) / 10, q[2] || 0];
+        const rnd = v => Math.round(v * 10) / 10;
+        R.rot = [rnd(q[0] - dy * .5), rnd(q[1] + dx * .5), q[2] || 0];   // 上仰 / 左右转
       } else {
         const p = new T();
         if (!badgeRay(e.clientX, e.clientY).ray.intersectPlane(D.plane, p)) return;
         if (!D.prev) D.prev = p.clone();
         const dW = p.clone().sub(D.prev); D.prev = p.clone();
-        const inv = new Fe().copy(b.parent.matrixWorld).invert();
-        const dL = dW.clone().applyMatrix4(inv).sub(new T().applyMatrix4(inv)).multiplyScalar(1000 / K);
+        // 世界位移 → 身体坐标（左右/上下/前后 mm）
+        const dB = dW.applyQuaternion(anchor.getWorldQuaternion(new zt()).invert()).multiplyScalar(1000);
         const q = R.pos || [0, 0, 0];
-        R.pos = [Math.round((q[0] + dL.x) * 10) / 10, Math.round((q[1] + dL.y) * 10) / 10, Math.round((q[2] + dL.z) * 10) / 10];
+        const rnd = v => Math.round(v * 10) / 10;
+        R.pos = [rnd(q[0] + dB.x), rnd(q[1] + dB.y), rnd(q[2] + dB.z)];
       }
       R.set = true; applyRig(b, R, K); updateBadgeInfo();
     }, true);
@@ -16273,15 +16289,17 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         h += `<div class="gdMsg">${esc(CFG.contact)}</div><div class="gdBtns"><button type="button" data-gd="home">返回</button><button type="button" class="pri" data-gd="copy">复制联系方式</button></div>`;
       }
       if (edit) {
-        h += `<div class="gdSec">导购设置（编辑模式可见）</div><div class="gdSet"><div class="gdSec">v14.2 动作预览（原地）</div><div class="gdBtns">${[["idle","待机"],["wave","招手"],["nod","点头"],["explain","讲解"],["walk","步态预演"],["turn","转身预演"]].map(([k,n])=>`<button type="button" data-gd="motion-${k}">${n}</button>`).join("")}</div><p>${esc(rbStatus)}</p><label>职位</label><input type="text" data-gdk="badgeTitle" value="${esc(CFG.badgeTitle)}"><label>胸牌底色</label><button type="button" data-gd="badge-finish">${CFG.badgeFinish}</button>${PLATFORM ? `<div class="gdSec">基础库 · 胸牌装配（男女各一套，新建模板自动继承）</div>
+        h += `<div class="gdSec">导购设置（编辑模式可见）</div><div class="gdSet">${PLATFORM ? `<div class="gdSec">基础库 · 胸牌装配（男女各一套，新建模板自动继承）</div>
           <div class="gdBtns"><button type="button" class="${BADGE.on ? "pri" : ""}" data-gd="badge-edit">${BADGE.on ? "结束 3D 调整" : "3D 调整胸牌"}</button><button type="button" data-gd="badge-capture">取自当前姿态</button></div>
           ${BADGE.on ? `<label>挂接位置</label><select data-gdk="badge-attach">${boneOptions()}</select>
           <label>正在调：<b>${CFG.gender === "male" ? "男士" : "女士"}</b> 这一套（换性别后各调一套）</label>
           <div class="seg2"><button type="button" class="${BADGE.mode !== "rotate" ? "on" : ""}" data-gd="badge-mode-move">平移</button><button type="button" class="${BADGE.mode === "rotate" ? "on" : ""}" data-gd="badge-mode-rotate">旋转</button><button type="button" data-gd="badge-reset">重置这套</button></div>
+          <label>位置 mm（左右 / 上下 / 前后）</label>${[["badge-px", "左右", -300, 300], ["badge-py", "上下", -300, 300], ["badge-pz", "前后", -300, 300]].map(([k, n, a, b]) => `<small>${n} <output data-gdo="${k}">${(rigOf(CFG.gender, true).pos || [0, 0, 0])[{ "badge-px": 0, "badge-py": 1, "badge-pz": 2 }[k]] || 0}</output> mm</small><input type="range" data-gd="${k}" min="${a}" max="${b}" step="1" value="${(rigOf(CFG.gender, true).pos || [0, 0, 0])[{ "badge-px": 0, "badge-py": 1, "badge-pz": 2 }[k]] || 0}">`).join("")}
+          <label>旋转 °（上仰 / 左右 / 侧倾，绕胸牌中心）</label>${[["badge-rx", "上仰", -180, 180], ["badge-ry", "左右", -180, 180], ["badge-rz", "侧倾", -180, 180]].map(([k, n, a, b]) => `<small>${n} <output data-gdo="${k}">${(rigOf(CFG.gender, true).rot || [0, 0, 0])[{ "badge-rx": 0, "badge-ry": 1, "badge-rz": 2 }[k]] || 0}</output> °</small><input type="range" data-gd="${k}" min="${a}" max="${b}" step="1" value="${(rigOf(CFG.gender, true).rot || [0, 0, 0])[{ "badge-rx": 0, "badge-ry": 1, "badge-rz": 2 }[k]] || 0}">`).join("")}
           <label>尺寸 mm（宽 / 高）</label><input type="range" data-gd="badge-w" min="40" max="200" value="${rigSize(rigOf(CFG.gender, true))[0]}"><input type="range" data-gd="badge-h" min="20" max="160" value="${rigSize(rigOf(CFG.gender, true))[1]}">
           <p id="gdBadgeInfo" class="gdSec">${badgeInfo().text}</p>
           <div class="gdSec">主视图：拖动胸牌 = 平移 ｜ Shift + 拖动 = 旋转 ｜ 滚轮 = 缩放</div>
-          <label class="ck"><input type="checkbox" data-gdk="strap" ${CFG.strap ? "checked" : ""}> 胸牌挂带（实验）</label>` : `<div class="gdSec">点「3D 调整胸牌」后可在场景里直接拖动 / 旋转 / 缩放</div>`}` : `<div class="gdSec">胸牌大小与位置由平台统一设置；企业可换胸牌图片与文字</div>`}
+          <label class="ck"><input type="checkbox" data-gdk="strap" ${CFG.strap ? "checked" : ""}> 胸牌挂带（实验）</label>` : `<div class="gdSec">点「3D 调整胸牌」后可在场景里直接拖动 / 旋转 / 缩放</div>`}` : `<div class="gdSec">胸牌大小与位置由平台统一设置；企业可换胸牌图片与文字</div>`}<details><summary class="gdSec" style="cursor:pointer">动作预览 / 状态</summary><div class="gdBtns">${[["idle","待机"],["wave","招手"],["nod","点头"],["explain","讲解"],["walk","步态预演"],["turn","转身预演"]].map(([k,n])=>`<button type="button" data-gd="motion-${k}">${n}</button>`).join("")}</div><p>${esc(rbStatus)}</p></details><label>职位</label><input type="text" data-gdk="badgeTitle" value="${esc(CFG.badgeTitle)}"><label>胸牌底色</label><button type="button" data-gd="badge-finish">${CFG.badgeFinish}</button>
           <div class="seg2"><button type="button" data-gd="g-female" class="${CFG.gender === "female" ? "on" : ""}">女士</button><button type="button" data-gd="g-male" class="${CFG.gender === "male" ? "on" : ""}">男士</button></div>
           <label>动作来源（真实 mocap 片段 / 程序化）</label>
           <div class="seg2"><button type="button" data-gd="m-auto" class="${CFG.motion !== "procedural" ? "on" : ""}">真实动作片段</button><button type="button" data-gd="m-proc" class="${CFG.motion === "procedural" ? "on" : ""}">程序化</button></div>
@@ -16368,10 +16386,23 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     });
     panel.addEventListener("input", e => {
       const gdKey = e.target.dataset && e.target.dataset.gd;
-      if (gdKey === "badge-w" || gdKey === "badge-h") {
+      if (gdKey && /^badge-(w|h|px|py|pz|rx|ry|rz)$/.test(gdKey)) {
         const R = rigOf(CFG.gender, true), sz = rigSize(R);
-        R.size = gdKey === "badge-w" ? [+e.target.value, sz[1]] : [sz[0], +e.target.value];
-        R.set = true; refreshBadge(); updateBadgeInfo(); return;
+        const v = +e.target.value;
+        if (gdKey === "badge-w") R.size = [v, sz[1]];
+        else if (gdKey === "badge-h") R.size = [sz[0], v];
+        else {
+          const idx = { x: 0, y: 1, z: 2 }[gdKey.slice(-1)];
+          if (gdKey[6] === "p") { const p = R.pos || [0, 0, 0]; p[idx] = v; R.pos = p; }
+          else { const q = R.rot || [0, 0, 0]; q[idx] = v; R.rot = q; }
+        }
+        R.set = true;
+        const b = badgeMesh();
+        if (b) applyRig(b, R, badgeK(b)); else refreshBadge();
+        updateBadgeInfo();
+        const out = panel.querySelector(`[data-gdo="${gdKey}"]`);
+        if (out) out.textContent = v;
+        return;
       }
       const k = e.target.dataset && e.target.dataset.gdk; if (!k || e.target.type === "checkbox") return;
       CFG[k] = e.target.value; save(); if(k.startsWith("badge"))refreshBadge();
