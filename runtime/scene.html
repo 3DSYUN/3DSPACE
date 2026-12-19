@@ -15545,12 +15545,69 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       // 基础库规格：男女各一套「挂接点骨骼 + 相对位移(mm)/旋转(deg)/胸牌尺寸(mm)」
       rig:{},
       show: true, gender: "female", motion: "auto", name: "", voice: true, followLogo: true, logo: null,
+      // 语音音色（随发布配置走，所有访客共用）：auto / warm_f / bright_f / calm_f / steady_m / clear_m / news_m / child
+      timbre: "auto", rate: 0, pitch: 0,
       greet: "您好，欢迎来到我们的数字展厅！我是您的导购{name}。我可以带您参观，也可以为您介绍展品。",
       contact: "电话：请在设置里填写\n邮箱：请在设置里填写\n地址：请在设置里填写"
     };
     let CFG = Object.assign({}, DEF);
     try { Object.assign(CFG, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch {}
     const save = () => { try { localStorage.setItem(KEY, JSON.stringify(CFG)); } catch {} };
+    // ---------- 语音音色（本地；具体用哪个系统语音由每台设备自动挑，不进发布配置） ----------
+    const TIMBRES = {
+      auto:     { label: "跟随性别", gender: null,     pitch: 0,    rate: 1 },
+      warm_f:   { label: "温柔女声", gender: "female", pitch: 1.18, rate: 0.98 },
+      bright_f: { label: "清亮女声", gender: "female", pitch: 1.32, rate: 1.06 },
+      calm_f:   { label: "知性女声", gender: "female", pitch: 1.05, rate: 0.94 },
+      steady_m: { label: "沉稳男声", gender: "male",   pitch: 0.72, rate: 0.94 },
+      clear_m:  { label: "清朗男声", gender: "male",   pitch: 0.85, rate: 1.02 },
+      news_m:   { label: "播报男声", gender: "male",   pitch: 0.8,  rate: 1.08 },
+      child:    { label: "童声",     gender: "female", pitch: 1.55, rate: 1.04 }
+    };
+    // 具体系统语音是「本机独有」的，只存本地，绝不写进发布配置
+    const VKEY = "guide_voice_local_v1";
+    let VCFG = { voiceName: "" };
+    try { Object.assign(VCFG, JSON.parse(localStorage.getItem(VKEY) || "{}")); } catch {}
+    const saveVoice = () => { try { localStorage.setItem(VKEY, JSON.stringify(VCFG)); } catch {} };
+    const VOICE_M = /yunxi|yunjian|yunyang|yunye|yunfeng|kangkang|kang|male|\bm|\bman|男|云希|云健|云扬|云野|云枫/i;
+    const VOICE_F = /xiaoxiao|xiaoyi|xiaohan|xiaomeng|xiaomo|xiaoshuang|huihui|yaoyao|ting|lili|female|woman|女|晓晓|晓伊|晓涵|晓梦|晓墨|慧慧|瑶瑶/i;
+    let VOICE_CACHE = [];
+    function refreshVoices() {
+      try { VOICE_CACHE = (window.speechSynthesis && speechSynthesis.getVoices()) || []; } catch (e) { VOICE_CACHE = []; }
+      return VOICE_CACHE;
+    }
+    const allVoices = () => (VOICE_CACHE.length ? VOICE_CACHE : refreshVoices()) || [];
+    const isZh = v => /^(zh|cmn|yue|wuu)/i.test(v.lang || "");
+    function voiceTag(v) { return VOICE_M.test(v.name) ? "男" : VOICE_F.test(v.name) ? "女" : "?"; }
+    function effGender() { const t = TIMBRES[CFG.timbre]; return (t && t.gender) || CFG.gender; }
+    function rawVoice(key) { if (!key) return null; return allVoices().find(v => v.voiceURI === key || v.name === key) || null; }
+    function pickVoice() {
+      const hit = rawVoice(VCFG.voiceName); if (hit) return hit;
+      const zh = allVoices().filter(isZh);
+      if (!zh.length) return allVoices()[0] || null;
+      const want = effGender() === "male" ? VOICE_M : VOICE_F;
+      return zh.find(v => want.test(v.name)) || zh.find(v => /CN/i.test(v.lang)) || zh[0];
+    }
+    function voiceOptions() {
+      const zh = allVoices().filter(isZh), cur = VCFG.voiceName;
+      let h = '<option value="">自动（按音色挑本机最合适的）</option>';
+      for (const v of zh) {
+        const key = v.voiceURI || v.name;
+        h += '<option value="' + esc(key) + '"' + (cur && (cur === v.voiceURI || cur === v.name) ? " selected" : "") + '>' + esc(v.name) + '（' + voiceTag(v) + '）</option>';
+      }
+      return h;
+    }
+    function voiceHint() {
+      if (!window.speechSynthesis) return "本浏览器不支持语音合成，请改用 Chrome / Edge / Safari。";
+      const zh = allVoices().filter(isZh);
+      if (!zh.length) return "还没检测到中文语音（系统可能要加载几秒），可点「重新检测语音」；也可到系统设置里安装中文语音包。";
+      const m = zh.filter(v => voiceTag(v) === "男").length, f = zh.filter(v => voiceTag(v) === "女").length;
+      const base = "本机检测到 " + zh.length + " 个中文语音（男 " + m + " · 女 " + f + "）。";
+      if (effGender() === "male" && m === 0) return base + "这台设备没有中文男声：可先用「沉稳男声」压低音调，或到系统里装一个中文男声。";
+      return base;
+    }
+    const rateLabel = () => Number(CFG.rate) > 0 ? Number(CFG.rate).toFixed(2) + "x" : "自动";
+    const pitchLabel = () => Number(CFG.pitch) > 0 ? Number(CFG.pitch).toFixed(2) : "自动";
     const nameOf = () => CFG.name || (CFG.gender === "male" ? "小安" : "小艾");
     const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     const accentHex = () => (typeof Q !== "undefined" && Q && typeof Q.accent === "number") ? Q.accent : 0x0a84ff;
@@ -16287,7 +16344,12 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     .gdSet textarea{min-height:64px;resize:vertical}
     .gdSet .seg2{display:flex;gap:6px}.gdSet .seg2 button{flex:1}.gdSet .seg2 button.on{background:#1d1d1f;color:#fff}
     .gdSet .ck{display:flex;align-items:center;gap:8px;font-size:13px;color:#1d1d1f;margin:8px 0}
-    @media (prefers-color-scheme:dark){#gdPanel{background:rgba(44,44,46,.96);color:#f5f5f7}.gdMsg{background:#3a3a3c}.gdBtns button,.gdList button,.gdSet button,.gdHd .x{background:#3a3a3c;color:#f5f5f7}.gdSet input[type=text],.gdSet textarea{background:#1c1c1e;color:#f5f5f7;border-color:#48484a}.gdSet .ck{color:#f5f5f7}#gdFab{background:rgba(44,44,46,.92);color:#f5f5f7}}
+    .gdSet select{width:100%;box-sizing:border-box;border:1px solid #d2d2d7;border-radius:10px;padding:8px 10px;font:inherit;font-size:13px;background:#fff;color:#1d1d1f}
+    .gdChips{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 6px}
+    .gdChips button{border:0;border-radius:999px;min-height:30px;padding:4px 11px;font:inherit;font-size:12px;cursor:pointer;background:#f2f2f5;color:#1d1d1f}
+    .gdChips button.on{background:#1d1d1f;color:#fff}
+    .gdHint{font-size:12px;color:#86868b;line-height:1.55;margin:6px 0 2px}
+    @media (prefers-color-scheme:dark){#gdPanel{background:rgba(44,44,46,.96);color:#f5f5f7}.gdMsg{background:#3a3a3c}.gdBtns button,.gdList button,.gdSet button,.gdHd .x{background:#3a3a3c;color:#f5f5f7}.gdSet input[type=text],.gdSet textarea{background:#1c1c1e;color:#f5f5f7;border-color:#48484a}.gdSet .ck{color:#f5f5f7}#gdFab{background:rgba(44,44,46,.92);color:#f5f5f7}.gdSet select{background:#1c1c1e;color:#f5f5f7;border-color:#48484a}.gdChips button{background:#3a3a3c;color:#f5f5f7}.gdChips button.on{background:#f5f5f7;color:#1d1d1f}}
     @media (max-width:900px){body:not(.mobile) #gdPanel{left:16px;right:16px;width:auto}}
     `;
     const st_ = document.createElement("style"); st_.textContent = css; document.head.appendChild(st_);
@@ -16343,6 +16405,14 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
           <div class="gdSec">主视图：拖动胸牌 = 平移 ｜ Shift + 拖动 = 旋转 ｜ 滚轮 = 缩放</div>
           <label class="ck"><input type="checkbox" data-gdk="strap" ${CFG.strap ? "checked" : ""}> 胸牌挂带（实验）</label>` : `<div class="gdSec">点「3D 调整胸牌」后可在场景里直接拖动 / 旋转 / 缩放</div>`}` : `<div class="gdSec">胸牌大小与位置由平台统一设置；企业可换胸牌图片与文字</div>`}<details><summary class="gdSec" style="cursor:pointer">动作预览 / 状态</summary><div class="gdBtns">${[["idle","待机"],["wave","招手"],["nod","点头"],["explain","讲解"],["walk","步态预演"],["turn","转身预演"]].map(([k,n])=>`<button type="button" data-gd="motion-${k}">${n}</button>`).join("")}</div><p>${esc(rbStatus)}</p></details><label>职位</label><input type="text" data-gdk="badgeTitle" value="${esc(CFG.badgeTitle)}"><label>胸牌底色</label><button type="button" data-gd="badge-finish">${CFG.badgeFinish}</button>
           <div class="seg2"><button type="button" data-gd="g-female" class="${CFG.gender === "female" ? "on" : ""}">女士</button><button type="button" data-gd="g-male" class="${CFG.gender === "male" ? "on" : ""}">男士</button></div>
+          <label>语音音色（男 / 女 · 多音色）</label>
+          <div class="gdChips">${Object.keys(TIMBRES).map(k => `<button type="button" class="${(CFG.timbre || "auto") === k ? "on" : ""}" data-gd="timbre-${k}">${TIMBRES[k].label}</button>`).join("")}</div>
+          <label>系统语音（本机已安装，只影响这台设备）</label>
+          <select data-gdsel="voiceName">${voiceOptions()}</select>
+          <p class="gdHint">${voiceHint()}</p>
+          <label>语速 <output data-gdo="rate">${rateLabel()}</output></label><input type="range" data-gdk="rate" min="0.5" max="1.6" step="0.01" value="${Number(CFG.rate) > 0 ? Number(CFG.rate) : 1}">
+          <label>音调 <output data-gdo="pitch">${pitchLabel()}</output></label><input type="range" data-gdk="pitch" min="0" max="2" step="0.01" value="${Number(CFG.pitch) || 0}">
+          <div class="gdBtns"><button type="button" data-gd="voice-test">试听语音</button><button type="button" data-gd="voice-refresh">重新检测语音</button></div>
           <label>动作来源（真实 mocap 片段 / 程序化）</label>
           <div class="seg2"><button type="button" data-gd="m-auto" class="${CFG.motion !== "procedural" ? "on" : ""}">真实动作片段</button><button type="button" data-gd="m-proc" class="${CFG.motion === "procedural" ? "on" : ""}">程序化</button></div>
           <label class="ck"><input type="checkbox" data-gdk="show" ${CFG.show ? "checked" : ""}> 在展厅中显示数字人</label>
@@ -16391,7 +16461,17 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       else if (a === "copy") { const t = CFG.contact; navigator.clipboard ? navigator.clipboard.writeText(t).then(() => toast("已复制联系方式"), () => toast("复制失败，请手动选择文字")) : toast("浏览器不支持复制"); }
       else if(a.startsWith("motion-")){playMotion(a.slice(7));if(a==="motion-idle")WV.until=0;}
       else if(a==="badge-finish"){CFG.badgeFinish=CFG.badgeFinish==="white"?"silver":"white";save();refreshBadge();render();}
-      else if (a === "g-female" || a === "g-male") { const g = a === "g-male" ? "male" : "female"; if (g !== CFG.gender) { CFG.gender = g; save(); rebuild(); refreshBadge(); render(); wave(); } }
+      else if (a === "g-female" || a === "g-male") { const g = a === "g-male" ? "male" : "female"; if (g !== CFG.gender) { CFG.gender = g; CFG.timbre = "auto"; save(); rebuild(); refreshBadge(); render(); wave(); } }
+      else if (a.startsWith("timbre-")) {
+        const k = a.slice(7), t = TIMBRES[k] || TIMBRES.auto;
+        const changed = (CFG.timbre || "auto") !== k || (t.gender && CFG.gender !== t.gender);
+        CFG.timbre = k; if (t.gender) CFG.gender = t.gender; save();
+        if (changed) rebuild(); refreshBadge(); render();
+        CFG.voice = true; save();
+        speak("您好，我是" + nameOf() + "。", true);
+      }
+      else if (a === "voice-test") { CFG.voice = true; save(); speak("您好，我是" + nameOf() + "，很高兴为您介绍这件展品。", true); }
+      else if (a === "voice-refresh") { refreshVoices(); render(); toast(voiceHint()); }
       else if (a === "m-auto" || a === "m-proc") { const m = a === "m-proc" ? "procedural" : "auto"; if (m !== CFG.motion) { CFG.motion = m; save(); rebuild(); render(); } }
       else if (a === "badge-edit") badgeEditToggle();
       else if (a === "badge-capture") { if (captureBadge()) { const R = rigOf(CFG.gender, true), b = badgeMesh(); applyRig(b, R, badgeK(b)); toast("已按当前姿态记录"); render(); } }
@@ -16409,6 +16489,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     });
     panel.addEventListener("change", e => {
       if(e.target.id==='gtNoteItem'){noteUid=e.target.value;render();return;}
+      if(e.target.dataset && e.target.dataset.gdsel==='voiceName'){VCFG.voiceName=e.target.value;saveVoice();render();speak("已切换到系统语音："+((pickVoice()||{}).name||"默认")+"。",true);return;}
       if(e.target.dataset.note){const k=e.target.dataset.note;if(!noteUid)return;const v=e.target.type==='checkbox'?e.target.checked:e.target.type==='number'?Math.max(+e.target.min,Math.min(+e.target.max,Number(e.target.value)||+e.target.min)):e.target.value;CFG.tourNotes={...(CFG.tourNotes||{}),[noteUid]:{...note(noteUid),[k]:v}};save();return;}
 
       const k = e.target.dataset && e.target.dataset.gdk;
@@ -16447,6 +16528,12 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         return;
       }
       const k = e.target.dataset && e.target.dataset.gdk; if (!k || e.target.type === "checkbox") return;
+      if (k === "rate" || k === "pitch") {
+        CFG[k] = Number(e.target.value); save();
+        const out = panel.querySelector('[data-gdo="' + k + '"]');
+        if (out) out.textContent = k === "rate" ? rateLabel() : pitchLabel();
+        return;
+      }
       CFG[k] = e.target.value; save(); if(k.startsWith("badge"))refreshBadge();
       if (k === "name") { refreshBadge(); const b = panel.querySelector(".gdHd b"); b && (b.textContent = nameOf()); }
       if (k === "greet" && view === "home") { const m = panel.querySelector(".gdMsg"); m && (m.textContent = greetText()); }
@@ -16459,17 +16546,15 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
     // ---------- 语音 ----------
     let speaking = false;
-    function pickVoice() {
-      const vs_ = (window.speechSynthesis && speechSynthesis.getVoices()) || [], zh = vs_.filter(v => /^zh/i.test(v.lang));
-      const male = /yunxi|yunjian|yunyang|kangkang|male|男/i, female = /xiaoxiao|xiaoyi|huihui|yaoyao|ting|female|女/i;
-      return zh.find(v => (CFG.gender === "male" ? male : female).test(v.name)) || zh.find(v => /CN/i.test(v.lang)) || zh[0] || null;
-    }
-    function speak(t) {
-      if (!CFG.voice || !window.speechSynthesis || !t) return;
+    function speak(t, force) {
+      if ((!CFG.voice && !force) || !window.speechSynthesis || !t) return;
       try {
         speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(t), v = pickVoice();
-        v && (u.voice = v); u.lang = v ? v.lang : "zh-CN"; u.rate = 1; u.pitch = CFG.gender === "male" ? .9 : 1.08;
+        const T = TIMBRES[CFG.timbre] || TIMBRES.auto, g = effGender();
+        v && (u.voice = v); u.lang = v ? v.lang : "zh-CN";
+        u.rate = clamp(Number(CFG.rate) > 0 ? Number(CFG.rate) : (T.rate || 1), 0.4, 2);
+        u.pitch = clamp(Number(CFG.pitch) > 0 ? Number(CFG.pitch) : (T.pitch || (g === "male" ? 0.85 : 1.06)), 0.1, 2);
         u.onstart = () => speaking = true; u.onend = u.onerror = () => speaking = false;
         speechSynthesis.speak(u);
       } catch { speaking = false; }
@@ -16592,7 +16677,12 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
     // ---------- 启动 ----------
     loadCustomLogo(); rebuild(); setAccentVar(); requestAnimationFrame(frame);
-    window.speechSynthesis && speechSynthesis.addEventListener && speechSynthesis.addEventListener("voiceschanged", () => {});
+    if (window.speechSynthesis) {
+      let probe = 0;
+      (function warmVoices() { refreshVoices(); if (VOICE_CACHE.length === 0 && ++probe < 24) setTimeout(warmVoices, 150); })();
+      // 语音列表是异步加载的：加载完成后如果面板开着就刷新一下选项
+      speechSynthesis.addEventListener?.("voiceschanged", () => { refreshVoices(); panel.hidden || render(); });
+    }
     // 自检：ShowroomMotion.freeze('walk', 相位) 把动作定格到某个步态相位，便于逐帧核对姿态。
     window.ShowroomMotion={
       get mode(){return MOT.mode},get phase(){return MOT.phase},get speed(){return MOT.speed},

@@ -278,6 +278,20 @@ class PilotTest(PilotServer):
         self.assertNotIn("badge", cfg["resources"])
         self.assertTrue(cfg["guide"]["followLogo"])
 
+        # 语音音色：男声 / 多音色 随展厅配置保存，并跟着发布版交给访客
+        with w.database() as db:
+            cfg = json.loads(db.execute("select draft from halls where id=?", (hall,)).fetchone()[0])
+            rev = db.execute("select revision from hall_state where hall=?", (hall,)).fetchone()[0]
+        cfg.setdefault("guide", {}).update({"gender": "male", "timbre": "steady_m",
+                                            "rate": 1.2, "pitch": 0.8})
+        self.request(f"scene/{hall}-config", alpha, json.dumps(cfg).encode(), 200, rev=rev)
+        with w.database() as db:
+            voice = json.loads(db.execute("select draft from halls where id=?", (hall,)).fetchone()[0])["guide"]
+        self.assertEqual(voice["timbre"], "steady_m")     # 男声：沉稳男声
+        self.assertEqual(voice["gender"], "male")
+        self.assertEqual(voice["rate"], 1.2)
+        self.assertEqual(voice["pitch"], 0.8)
+
         # 发布后访客页面把 guide 一起带上（场景启动时读它）
         with w.database() as db:
             rev = db.execute("select revision from hall_state where hall=?", (hall,)).fetchone()[0]
@@ -287,6 +301,8 @@ class PilotTest(PilotServer):
         self.assertIn("guide_cfg_v1", live)
         self.assertIn("badgeTitle", live)
         self.assertIn("\\u6280\\u672f\\u987e\\u95ee", live)   # 技术顾问（JSON 转义后的存法）
+        self.assertIn("steady_m", live)                        # 沉稳男声音色随发布版下发
+        self.assertIn('"timbre"', live)
 
     def test_base_library_badge_rig_is_inherited_by_new_templates(self):
         """基础库：平台在 /scene/base-edit 调好胸牌装配，新建模板直接继承；企业不能改。"""
