@@ -1697,7 +1697,16 @@ class PackageTest(PilotServer):
                  'device=phone&pr=2&guest=1')
         for mark in marks:
             self.assertIn(mark, page)
-        self.assertIn('<iframe id="devIframe" src="/scene/7-live?device=phone&pr=2&guest=1"', page)
+        # 企业管理员预览的是当前草稿（发布后客户看到的就是它），并带草稿修订号做自动同步
+        self.assertIn('<iframe id="devIframe" src="/scene/7-preview?device=phone&pr=2&guest=1&r=', page)
+        self.assertIn('id="devStage" data-hall="7" data-rev=', page)
+        self.assertIn('id="devSync"', page)
+        self.assertIn("id=\"devReload\"", page)
+        _, appjs = self.request("app.js", alpha)          # 自动同步逻辑在 /app.js 里
+        self.assertIn("'/preview/'+hid+'-rev'", appjs)    # 轮询草稿修订号
+        self.assertIn("devSync", appjs)
+        self.assertIn("rev", json.loads(self.request("preview/7-rev", alpha)[1]))
+        self.request("preview/7-rev", self.login("bravo"), status=404)
         self.assertEqual(page.count("data-for="), 3)      # 手机 / iPad / 桌面 各一组小图标
         self.request("preview/7", "", status=403)
         self.request("preview/7", self.login("bravo"), status=403)

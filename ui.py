@@ -43,7 +43,7 @@ body{
   font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
 }
 main{
-  max-width:1100px;margin:0 auto;padding:20px max(16px,env(safe-area-inset-right)) 48px max(16px,env(safe-area-inset-left));
+  max-width:min(1800px,95vw);margin:0 auto;padding:20px max(16px,env(safe-area-inset-right)) 48px max(16px,env(safe-area-inset-left));
 }
 a{color:#3d5bd9}
 h1,h2,h3{line-height:1.25}
@@ -783,7 +783,7 @@ body.login-entry main{
 }
 body.login-entry footer{display:none}
 body.login-entry .login-card{
-  width:min(430px,100%);
+  width:min(468px,100%);
   background:rgba(255,255,255,.72);
   border:1px solid rgba(255,255,255,.78);
   border-radius:24px;
@@ -882,6 +882,12 @@ body:not(.portal) .lang-toggle{border-radius:10px}
 .dev-icon.on{background:#0c0c10;border-color:#0c0c10;color:#fff}
 .dev-icon small{display:none}
 .dev-label{font-size:12px;color:#6a6a75;margin:0 2px 0 6px}
+.dev-sync{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px;font-size:13px;color:#4a4a55}
+.dev-sync span{display:inline-flex;align-items:center;gap:7px;background:#eef2f7;border-radius:999px;padding:5px 12px;font-weight:600}
+.dev-sync span::before{content:'';width:7px;height:7px;border-radius:50%;background:#1f9d63}
+.dev-sync.busy span::before{background:#e0a300}
+.dev-sync button{background:#fff;border:1px solid #d6d6de;border-radius:10px;color:#0c0c10;padding:6px 12px;min-height:0;margin:0;cursor:pointer}
+.dev-sync em{font-style:normal;color:#8a8a95}
 .dev-stage{display:flex;justify-content:center;overflow:auto;padding:22px;border-radius:16px;background:#ececf1}
 .dev-frame{position:relative;transform-origin:top center}
 .dev-frame[data-device="phone"] .dev-screen{padding:9px;border-radius:46px;background:#111114;box-shadow:0 30px 70px -34px rgba(12,12,24,.55)}

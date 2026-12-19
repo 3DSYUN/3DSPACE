@@ -652,7 +652,8 @@ def login_page(db):
 
 def preview_page(db, user, hid):
     """手机 / iPad / 桌面三档设备预览：用 iframe 实时加载该展厅（服务端版，无需单文件包）。"""
-    row = db.execute("""select h.id,h.name,h.company,coalesce(s.live_revision,-1) as live_revision
+    row = db.execute("""select h.id,h.name,h.company,coalesce(s.revision,0) as revision,
+                               coalesce(s.live_revision,-1) as live_revision
                         from halls h left join hall_state s on s.hall=h.id where h.id=?""", (hid,)).fetchone()
     if not row:
         raise Notice(404, "展厅不存在。")
@@ -660,7 +661,15 @@ def preview_page(db, user, hid):
         raise Notice(403, "请先登录后再预览展厅。")
     if user["role"] != "platform" and row["company"] != user["company"]:
         raise Notice(403, "只能预览本企业的展厅。")
-    mode = "live" if row["live_revision"] is not None else "preview"
+    # 企业管理员看**当前草稿**（发布后客户看到的就是它）；平台可看自己模板设计厅的草稿；
+    # 会员与企业展厅（平台）一律看线上已发布版本。
+    own_draft = user["role"] == "admin" and row["company"] == user["company"]
+    template_design = user["role"] == "platform" and row["company"] == studio.COMPANY
+    if own_draft or template_design:
+        mode = "preview"
+    else:
+        mode = "live" if row["live_revision"] is not None else "preview"
+    rev = int(row["revision"])
     body = ui.page_header("手机 / iPad 预览 · " + row["name"],
                           form("logout", "", "退出") + i18n.button())
     ICON_ANDROID = ('<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 10.2h12V16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z"/>'
@@ -699,16 +708,22 @@ def preview_page(db, user, hid):
              '<button type="button" data-device="tablet">iPad</button>'
              '<button type="button" data-device="desktop">桌面</button>'
              '</div>' + subs
-             + '<div class="dev-stage" id="devStage"><div class="dev-frame" id="devFrame" '
+             + (f'<p class="dev-sync" id="devSyncRow"><span id="devSync">已同步 · V{rev}'
+                f'（{"草稿" if mode == "preview" else "线上已发布"}）</span>'
+                '<button type="button" id="devReload">立即刷新预览</button>'
+                '<em>在设计室保存的修改会自动同步到这里</em></p>')
+             + f'<div class="dev-stage" id="devStage" data-hall="{hid}" data-rev="{rev}">'
+               '<div class="dev-frame" id="devFrame" '
                'data-device="phone" data-os="ios" data-orient="portrait">'
                '<div class="dev-winbar"><i></i><i></i><i></i><span>展厅预览</span></div>'
                '<div class="dev-screen">'
-               f'<iframe id="devIframe" src="/scene/{hid}-{mode}?device=phone&pr=2&guest=1" title="展厅预览" '
-               'loading="lazy" allow="fullscreen; xr-spatial-tracking"></iframe>'
+               f'<iframe id="devIframe" src="/scene/{hid}-{mode}?device=phone&pr=2&guest=1&r={rev}" '
+               'title="展厅预览" loading="lazy" allow="fullscreen; xr-spatial-tracking"></iframe>'
                '<span class="dev-notch"></span><span class="dev-hole"></span><span class="dev-hbar"></span>'
                '</div></div></div>'
              + '<p class="dev-note" id="devNote"></p>'
-             + ui.hint("按设备逻辑分辨率与像素密度渲染：手机 / iPad 用 2× 渲染，桌面 1×；帧率与真机可能有差异。")
+             + ui.hint("按设备逻辑分辨率与像素密度渲染：手机 / iPad 用 2× 渲染，桌面 1×；帧率与真机可能有差异。"
+                       "预览的是当前草稿（含未发布的修改），发布后客户看到的就是它。")
              + '</section>')
     return body
 
@@ -1213,7 +1228,20 @@ APP_JS = ('if("serviceWorker" in navigator){addEventListener("load",()=>'
           "var k=av>0&&h>av?Math.max(.35,av/h):1;f.style.transform='scale('+k+')';"
           "if(note)note.textContent='当前：'+NAME[S.device]+(S.device==='phone'?' · '+OS[S.os]:'')+' · '+(S.orient==='landscape'?'横屏':'竖屏')+' '+w+'×'+h+'（'+(S.device==='desktop'?'1×':'2×')+' 渲染）';}"
           "function src(){var pr=S.device==='desktop'?1:2,dev=S.device==='tablet'?'tablet':(S.device==='phone'?'phone':'desktop');"
-          "return base+'?device='+dev+'&pr='+pr+'&guest=1';}"
+          "return base+'?device='+dev+'&pr='+pr+'&guest=1&r='+rev;}"
+          # 草稿一改就自动同步：轮询修订号，变了就重载 iframe（防抖 1.2s）。
+          "var st2=document.getElementById('devStage'),hid=st2?st2.getAttribute('data-hall'):'',"
+          "rev=Number(st2&&st2.getAttribute('data-rev')||0),sy=document.getElementById('devSync'),"
+          "row2=document.getElementById('devSyncRow'),tick2=0;"
+          "function poll(){if(!hid||document.hidden)return;fetch('/preview/'+hid+'-rev',{cache:'no-store'})"
+          ".then(function(r){return r.json()}).then(function(d){"
+          "if(!d||typeof d.rev!=='number'||d.rev===rev)return;rev=d.rev;"
+          "if(sy)sy.textContent='检测到新修改，正在同步…';if(row2)row2.classList.add('busy');"
+          "clearTimeout(tick2);tick2=setTimeout(function(){fr.setAttribute('src',src());"
+          "setTimeout(function(){if(sy)sy.textContent='已同步 · V'+rev;if(row2)row2.classList.remove('busy')},900)},1200)"
+          "}).catch(function(){})}"
+          "var rb=document.getElementById('devReload');if(rb)rb.onclick=function(){fr.setAttribute('src',src())};"
+          "if(hid)setInterval(poll,3000);"
           "window.__devPreview={device:function(v){if(!NAME[v]||v===S.device)return;S.orientOf[S.device]=S.orient;S.device=v;"
           "S.orient=S.orientOf[v]||'portrait';fr.setAttribute('src',src());paint();},"
           "os:function(v){if(S.os===v)return;S.os=v;paint();},"
@@ -1519,6 +1547,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, ui.page_header("门户域名", form("logout", "", "退出"))
                                   + domains_page(db, user),
                                   seo={"robots": "noindex,nofollow"})
+            revmatch = re.fullmatch(r"/preview/([1-9]\d{0,14})-rev", self.path)
+            if not post and revmatch:
+                hid = int(revmatch.group(1))
+                row = db.execute("""select h.company,coalesce(s.revision,0) as revision,
+                                           coalesce(s.live_revision,-1) as live_revision
+                                    from halls h left join hall_state s on s.hall=h.id where h.id=?""", (hid,)).fetchone()
+                if not row or not user or user["role"] not in ("platform","admin","member"):
+                    raise Notice(404, "展厅不存在。")
+                if user["role"] != "platform" and row["company"] != user["company"]:
+                    raise Notice(404, "展厅不存在。")
+                return scene.send(self, json.dumps({"rev": int(row["revision"]),
+                                                    "live": int(row["live_revision"])}).encode(),
+                                  "application/json", cache="no-store")
             match = re.fullmatch(r"/preview/([1-9]\d{0,14})", self.path)
             if not post and match:
                 return self.reply(200, preview_page(db, user, int(match.group(1))),

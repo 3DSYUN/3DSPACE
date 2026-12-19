@@ -489,12 +489,20 @@ def handle(h, db, user, post):
         raise SceneError(405, "操作方式不正确。")
     if mode != "live" and user["role"] != "admin":
         raise SceneError(403, "只有企业管理员可以访问草稿。")
+    # 平台管理员没有企业归属：线上版本（只读）允许看任意展厅，草稿仍只归企业。
+    owner = user["company"]
+    if owner is None and user["role"] == "platform" and mode == "live":
+        # 只放开企业展厅的线上版本；模板设计厅仍不可直达（沿用原规则）。
+        hall = db.execute("""select company from halls h where h.id=?
+                             and not exists(select 1 from template_designs d where d.hall=h.id)""",
+                          (hid,)).fetchone()
+        owner = hall["company"] if hall else None
     row = db.execute("""select h.id,h.name,h.draft,coalesce(s.revision,0) as revision,
              (select m.data from placements p join media m on m.id=p.asset where p.hall=h.id and p.slot='logo' and p.version='draft') logo,
              s.live_revision,s.live_config,
              (select m.data from placements p join media m on m.id=p.asset where p.hall=h.id and p.slot='logo' and p.version='live') live_logo
              from halls h left join hall_state s on s.hall=h.id
-             where h.id=? and h.company=?""", (hid,user["company"])).fetchone()
+             where h.id=? and h.company=?""", (hid,owner)).fetchone()
     if not row or (mode == "live" and row["live_revision"] is None):
         raise SceneError(404, "找不到可访问的展厅。")
     if not post:
