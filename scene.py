@@ -322,6 +322,10 @@ def static_asset(path):
 def handle(h, db, user, post):
     if not user:
         raise SceneError(401, "登录已过期，请重新登录。")
+    # 设备预览会带 ?device=&pr= 之类的参数：路由只看路径（场景自己读 location.search）。
+    path_only = h.path.split("?", 1)[0]
+    if path_only != h.path:
+        h.path = path_only
     studio=isinstance(user,dict) and user.get("studio",False)
     history=re.fullmatch(r"/scene/version-([1-9]\d{0,14})",h.path)
     if history and not post:

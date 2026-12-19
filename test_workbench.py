@@ -1685,14 +1685,25 @@ class PackageTest(PilotServer):
 
 
     def test_device_preview_page_is_tenant_scoped(self):
+        """设备预览：手机（安卓/苹果）× 横竖屏、iPad 横竖屏、桌面窗口，各自带小图标切换。"""
         alpha = self.login("alpha")
         self.assertIn("/preview/7", self.request("workbench", alpha)[1])
         _, page = self.request("preview/7", alpha)
-        self.assertIn('data-device="mobile"', page)
-        self.assertIn('<iframe src="/scene/7-live"', page)
         self.assertIn("手机 / iPad 预览", page)
+        marks = ('data-device="phone"', 'data-device="tablet"', 'data-device="desktop"',
+                 'data-os="android"', 'data-os="ios"',
+                 'data-orient="portrait"', 'data-orient="landscape"',
+                 'dev-winbar', 'dev-notch', 'dev-hole', 'dev-hbar',
+                 'device=phone&pr=2')
+        for mark in marks:
+            self.assertIn(mark, page)
+        self.assertIn('<iframe id="devIframe" src="/scene/7-live?device=phone&pr=2"', page)
+        self.assertEqual(page.count("data-for="), 3)      # 手机 / iPad / 桌面 各一组小图标
         self.request("preview/7", "", status=403)
         self.request("preview/7", self.login("bravo"), status=403)
+        # 预览 iframe 会带 ?device=&pr=：展厅路由不能被 404
+        _, scene = self.request("scene/7-live?device=phone&pr=2", alpha)
+        self.assertIn("hallState", scene)
 
 
 class SeoTest(PortalSeedMixin, PilotServer):

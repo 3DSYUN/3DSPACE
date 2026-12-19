@@ -663,14 +663,53 @@ def preview_page(db, user, hid):
     mode = "live" if row["live_revision"] is not None else "preview"
     body = ui.page_header("手机 / iPad 预览 · " + row["name"],
                           form("logout", "", "退出") + i18n.button())
+    ICON_ANDROID = ('<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 10.2h12V16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z"/>'
+                    '<path d="M8.3 6.3 6.9 4.9l.8-.8 1.6 1.6a6.2 6.2 0 0 1 5.4 0l1.6-1.6.8.8-1.4 1.4A4.7 4.7 0 0 1 17.2 9H6.8a4.7 4.7 0 0 1 1.5-2.7Z"/>'
+                    '<circle cx="9.6" cy="7.7" r=".75" fill="#fff"/><circle cx="14.4" cy="7.7" r=".75" fill="#fff"/></svg>')
+    ICON_APPLE = ('<svg viewBox="0 0 24 24" fill="currentColor"><path d="M16.4 12.7c0-2.2 1.8-3.3 1.9-3.4-1-1.5-2.6-1.7-3.2-1.7-1.4-.1-2.6.8-3.3.8'
+                  '-.7 0-1.7-.8-2.8-.8-1.4 0-2.8.8-3.5 2.1-1.5 2.6-.4 6.5 1.1 8.6.7 1 1.6 2.2 2.7 2.1 1.1 0 1.5-.7 2.8-.7 1.3 0 1.6.7 2.7.7'
+                  '1.2 0 1.9-1 2.6-2.1.8-1.2 1.2-2.4 1.2-2.4-.1 0-2.2-.9-2.2-3.2Zm-2.2-6.1c.6-.7 1-1.7.9-2.7-.9 0-1.9.6-2.5 1.3-.6.6-1 1.6-.9 2.6 1 .1 1.9-.5 2.5-1.2Z"/></svg>')
+    ICON_PORTRAIT = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">'
+                     '<rect x="7" y="3" width="10" height="18" rx="2.6"/><path d="M10.6 18.2h2.8"/></svg>')
+    ICON_LANDSCAPE = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">'
+                      '<rect x="3" y="7" width="18" height="10" rx="2.6"/><path d="M18.2 10.6v2.8"/></svg>')
+
+    def icon(attr, value, svg, label, title):
+        return (f'<button type="button" class="dev-icon" data-{attr}="{value}" title="{escape(title)}" '
+                f'aria-label="{escape(title)}">{svg}<small>{escape(label)}</small></button>')
+
+    subs = (
+        '<div class="dev-sub" data-for="phone">'
+        + icon("os", "android", ICON_ANDROID, "安卓", "安卓手机")
+        + icon("os", "ios", ICON_APPLE, "苹果", "苹果手机")
+        + '<span class="dev-sep"></span>'
+        + icon("orient", "portrait", ICON_PORTRAIT, "竖屏", "竖屏")
+        + icon("orient", "landscape", ICON_LANDSCAPE, "横屏", "横屏")
+        + '</div>'
+        '<div class="dev-sub" data-for="tablet" hidden>'
+        + icon("orient", "portrait", ICON_PORTRAIT, "竖屏", "竖屏")
+        + icon("orient", "landscape", ICON_LANDSCAPE, "横屏", "横屏")
+        + '</div>'
+        '<div class="dev-sub" data-for="desktop" hidden>'
+        + icon("orient", "landscape", ICON_LANDSCAPE, "横屏", "横屏窗口")
+        + icon("orient", "portrait", ICON_PORTRAIT, "竖屏", "竖向窗口")
+        + '</div>')
     body += ('<section><div class="dev-chips">'
-             '<button type="button" data-device="mobile" class="on">手机</button>'
+             '<button type="button" data-device="phone" class="on">手机</button>'
              '<button type="button" data-device="tablet">iPad</button>'
              '<button type="button" data-device="desktop">桌面</button>'
-             '</div><div class="dev-frame" id="devFrame" data-device="mobile">'
-             f'<iframe src="/scene/{hid}-{mode}" title="展厅预览" loading="lazy" '
-             'allow="fullscreen; xr-spatial-tracking"></iframe></div>'
-             + ui.hint("这是本机按设备逻辑分辨率渲染的预览；帧率与真机可能有差异。") + '</section>')
+             '</div>' + subs
+             + '<div class="dev-stage" id="devStage"><div class="dev-frame" id="devFrame" '
+               'data-device="phone" data-os="ios" data-orient="portrait">'
+               '<div class="dev-winbar"><i></i><i></i><i></i><span>展厅预览</span></div>'
+               '<div class="dev-screen">'
+               f'<iframe id="devIframe" src="/scene/{hid}-{mode}?device=phone&pr=2" title="展厅预览" '
+               'loading="lazy" allow="fullscreen; xr-spatial-tracking"></iframe>'
+               '<span class="dev-notch"></span><span class="dev-hole"></span><span class="dev-hbar"></span>'
+               '</div></div></div>'
+             + '<p class="dev-note" id="devNote"></p>'
+             + ui.hint("按设备逻辑分辨率与像素密度渲染：手机 / iPad 用 2× 渲染，桌面 1×；帧率与真机可能有差异。")
+             + '</section>')
     return body
 
 
@@ -1119,8 +1158,32 @@ APP_JS = ('if("serviceWorker" in navigator){addEventListener("load",()=>'
           "document.addEventListener('click',function(e){"
           "var b=e.target.closest&&e.target.closest('[data-device]');if(!b)return;"
           "document.querySelectorAll('[data-device]').forEach(function(x){x.classList.toggle('on',x===b)});"
-          "var f=document.getElementById('devFrame');"
-          "if(f)f.setAttribute('data-device',b.getAttribute('data-device'));});"
+          "var pv=window.__devPreview;if(pv)pv.device(b.getAttribute('data-device'));});"
+          # 设备预览：手机（安卓/苹果）× 横竖屏、iPad 横竖屏、桌面窗口，各自带小图标切换。
+          "(function(){var f=document.getElementById('devFrame'),fr=document.getElementById('devIframe'),"
+          "st=document.getElementById('devStage'),note=document.getElementById('devNote');"
+          "if(!f||!fr)return;var S={device:'phone',os:'ios',orient:'portrait',"
+          "orientOf:{phone:'portrait',tablet:'portrait',desktop:'landscape'}},base=fr.getAttribute('src').split('?')[0];"
+          "var NAME={phone:'手机',tablet:'iPad',desktop:'桌面'},OS={ios:'苹果',android:'安卓'};"
+          "function paint(){f.setAttribute('data-device',S.device);f.setAttribute('data-os',S.os);"
+          "f.setAttribute('data-orient',S.orient);"
+          "document.querySelectorAll('[data-device]').forEach(function(b){b.classList.toggle('on',b.getAttribute('data-device')===S.device)});"
+          "document.querySelectorAll('.dev-sub').forEach(function(d){d.hidden=d.getAttribute('data-for')!==S.device});"
+          "document.querySelectorAll('[data-os]').forEach(function(b){b.classList.toggle('on',b.getAttribute('data-os')===S.os)});"
+          "document.querySelectorAll('.dev-sub [data-orient]').forEach(function(b){b.classList.toggle('on',b.getAttribute('data-orient')===S.orient)});"
+          "var sc=document.querySelector('.dev-screen'),w=sc?sc.offsetWidth:0,h=sc?sc.offsetHeight:0,av=st?st.clientHeight-44:0;"
+          "var k=av>0&&h>av?Math.max(.35,av/h):1;f.style.transform='scale('+k+')';"
+          "if(note)note.textContent='当前：'+NAME[S.device]+(S.device==='phone'?' · '+OS[S.os]:'')+' · '+(S.orient==='landscape'?'横屏':'竖屏')+' '+w+'×'+h+'（'+(S.device==='desktop'?'1×':'2×')+' 渲染）';}"
+          "function src(){var pr=S.device==='desktop'?1:2,dev=S.device==='tablet'?'tablet':(S.device==='phone'?'phone':'desktop');"
+          "return base+'?device='+dev+'&pr='+pr;}"
+          "window.__devPreview={device:function(v){if(!NAME[v]||v===S.device)return;S.orientOf[S.device]=S.orient;S.device=v;"
+          "S.orient=S.orientOf[v]||'portrait';fr.setAttribute('src',src());paint();},"
+          "os:function(v){if(S.os===v)return;S.os=v;paint();},"
+          "orient:function(v){if(S.orient===v)return;S.orient=v;S.orientOf[S.device]=v;paint();}};"
+          "document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-os],[data-orient]');if(!b)return;"
+          "if(b.hasAttribute('data-os'))window.__devPreview.os(b.getAttribute('data-os'));"
+          "else window.__devPreview.orient(b.getAttribute('data-orient'));});"
+          "window.addEventListener('resize',paint);paint();})();"
           # 筛选器自动提交：下拉一改就筛选，关键词输入停顿 400ms 后也自动筛选。
           "document.querySelectorAll('form[data-autofilter]').forEach(function(f){"
           "var t=null;function fire(){if(t){clearTimeout(t);t=null;}f.submit();}"
