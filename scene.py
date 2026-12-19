@@ -54,9 +54,10 @@ V3_ENUMS = {"quality":("clean","real","auto"),"floor":(
     "wall":("theme","paint_white","paint_warm","paint_gray","paint_deep","paint_black",
     "art_clay","art_green","art_blue","microcement","wood_oak","wood_walnut","wood_gray",
     "stone_white","stone_gray","terrazzo_wall","metal_brush","metal_black",
-    "fabric_gray","fabric_blue","brick_white","gloss_panel")}
+    "fabric_gray","fabric_blue","brick_white","gloss_panel"),
+    "glass":("default","clear","ultra","frosted","gray","bronze","blue","reeded","mirror")}
 V3_RANGES = {"reflect":(0,2),"gloss":(.02,1),"metal":(0,2),"wallOpacity":(.1,.8),"tileU":(.1,10),"tileV":(.1,10),
-    "tileRotation":(-180,180),"grilleGlow":(0,2),"wallTile":(.1,10),"wallGloss":(0,1)}
+    "tileRotation":(-180,180),"grilleGlow":(0,2),"wallTile":(.1,10),"wallGloss":(0,1),"glassOpacity":(0,1)}
 V3_LIGHTS = {"level":(0,2),"cct":(2700,6500),"spacing":(2,6)}
 
 
@@ -64,7 +65,7 @@ def check_v3(v3):
     """Lighting/realism settings are tenant-editable content, so keep them strictly typed."""
     def num(v,lo,hi):
         return type(v) in (int,float) and lo<=v<=hi
-    if not isinstance(v3,dict) or set(v3)-set(V3_ENUMS)-set(V3_RANGES)-{"lights","wallFade","grilleVisible","planar","dynamicShadows","materialOverrides","floorTint","wallTint"}:
+    if not isinstance(v3,dict) or set(v3)-set(V3_ENUMS)-set(V3_RANGES)-{"lights","wallFade","grilleVisible","planar","dynamicShadows","materialOverrides","floorTint","wallTint","glassTint"}:
         raise ValueError()
     import re
     overrides=v3.get("materialOverrides",{})
@@ -72,7 +73,7 @@ def check_v3(v3):
         raise ValueError("Invalid material overrides")
     for k in ("planar","dynamicShadows"):
         if k in v3 and type(v3[k]) is not bool: raise ValueError()
-    for key in ("floorTint", "wallTint"):
+    for key in ("floorTint", "wallTint", "glassTint"):
         if key in v3 and (type(v3[key]) is not int or not 0 <= v3[key] <= 0xFFFFFF):
             raise ValueError("Invalid tint")
     if "grilleVisible" in v3 and type(v3["grilleVisible"]) is not bool:

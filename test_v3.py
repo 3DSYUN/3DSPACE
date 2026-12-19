@@ -119,14 +119,17 @@ class V3Test(PilotServer):
         page = self.request(f"scene/{self.design}-edit", self.root)[1]
         for mark in ("ShowroomSurfacePanel", "sfSw", "data-sf", "sftint",
                      "floorSample", "floorPreset", "wallSample", "wallPreset", "applyWall",
-                     "\u5730\u9762", "\u5899\u9762", "A1:", "A2:"):
+                     "glasses", "glassPreset", "applyGlass",
+                     "\u5730\u9762", "\u5899\u9762", "\u73bb\u7483", "A1:", "A2:", "C3:"):
             self.assertIn(mark, page)
         scene.check_v3({"floor": "polish_tile", "floorTint": 0xffffff, "tileU": .5, "tileV": 3,
                         "tileRotation": 90, "wall": "metal_brush", "wallTint": 0xb9bdc2,
-                        "wallTile": 2, "wallGloss": .4})
+                        "wallTile": 2, "wallGloss": .4,
+                        "glass": "reeded", "glassTint": 0xdce6ea, "glassOpacity": .5})
         for bad in ({"floor": "wood"}, {"floorTint": -1}, {"floorTint": 1.5}, {"floorTint": "x"},
                     {"floorTint": 0x1000000}, {"tileU": 0}, {"tileRotation": 999},
-                    {"wall": "wood2"}, {"wallTint": 1.5}, {"wallTile": 0}, {"wallGloss": 2}):
+                    {"wall": "wood2"}, {"wallTint": 1.5}, {"wallTile": 0}, {"wallGloss": 2},
+                    {"glass": "crystal"}, {"glassTint": -2}, {"glassOpacity": 2}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 scene.check_v3(bad)
 
@@ -170,6 +173,28 @@ class V3Test(PilotServer):
         self.assertEqual(got["wallTint"], 0x8fa39b)
         # 基础库默认不受影响
         self.assertEqual(self.state(self.root, "scene/base-edit")["config"]["v3"]["wall"], "wood_oak")
+
+    def test_showcase_glass_material(self):
+        """C3 玻璃展柜：玻璃材质 / 颜色 / 透明度按展厅保存。"""
+        page = self.request(f"scene/{self.design}-edit", self.root)[1]
+        for key, name in (("clear", "\u900f\u660e\u73bb\u7483"), ("ultra", "\u8d85\u767d\u73bb\u7483"),
+                          ("frosted", "\u78e8\u7802\u73bb\u7483"), ("gray", "\u7070\u73bb"),
+                          ("bronze", "\u8336\u73bb"), ("blue", "\u84dd\u73bb"),
+                          ("reeded", "\u957f\u8679\u73bb\u7483"), ("mirror", "\u955c\u9762\u73bb\u7483")):
+            self.assertIn(f'{key}:{{n:"{name}"', page)     # V3_GLASS 预设表
+        cfg = self.state(self.root, f"scene/{self.design}-edit")["config"]
+        cfg["v3"].update({"glass": "frosted", "glassTint": 0xe6edf1, "glassOpacity": 0.55})
+        self.save(self.root, self.design, cfg, 0)
+        out = self.state(self.root, f"scene/{self.design}-preview")["config"]["v3"]
+        self.assertEqual(out["glass"], "frosted")
+        self.assertEqual(out["glassTint"], 0xe6edf1)
+        self.assertEqual(out["glassOpacity"], 0.55)
+        # 回到原样：清掉三项
+        cfg2 = self.state(self.root, f"scene/{self.design}-edit")["config"]
+        cfg2["v3"].update({"glass": "default", "glassTint": 0, "glassOpacity": 0})
+        self.save(self.root, self.design, cfg2, 1)
+        got = self.state(self.root, f"scene/{self.design}-preview")["config"]["v3"]
+        self.assertEqual((got["glass"], got["glassTint"], got["glassOpacity"]), ("default", 0, 0))
 
     def test_runtime_bundles_v3_module(self):
         page = self.request(f"scene/{self.design}-edit", self.root)[1]

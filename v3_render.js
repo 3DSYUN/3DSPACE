@@ -378,6 +378,61 @@ function v3ApplyWall(){
     }
   }catch(e){}
 }
+
+// 玻璃展柜（C3）用的玻璃预设：透明/超白/磨砂/灰玻/茶玻/蓝玻/长虹/镜面。
+const V3_GLASS={
+  "default":{n:"原样（默认）",tint:0,opacity:0,rough:0,metal:0,pat:"none"},
+  clear:{n:"透明玻璃",tint:0xeaf5ff,opacity:.18,rough:.04,metal:0,pat:"none"},
+  ultra:{n:"超白玻璃",tint:0xf4fbff,opacity:.1,rough:.02,metal:0,pat:"none"},
+  frosted:{n:"磨砂玻璃",tint:0xe6edf1,opacity:.46,rough:.6,metal:0,pat:"frost"},
+  gray:{n:"灰玻",tint:0x8a939b,opacity:.42,rough:.05,metal:0,pat:"none"},
+  bronze:{n:"茶玻",tint:0x8a6a4a,opacity:.42,rough:.05,metal:0,pat:"none"},
+  blue:{n:"蓝玻",tint:0x5c86b0,opacity:.38,rough:.05,metal:0,pat:"none"},
+  reeded:{n:"长虹玻璃",tint:0xdce6ea,opacity:.5,rough:.32,metal:0,pat:"reeded"},
+  mirror:{n:"镜面玻璃",tint:0xe6ecef,opacity:.92,rough:.03,metal:.85,pat:"none"}
+};
+function v3GlassTexture(kind,size){
+  const key="g"+kind+size;if(v3R.tex[key])return v3R.tex[key];
+  const P=V3_GLASS[kind]||V3_GLASS.frosted,rnd=ya(kind.length*61+size);
+  const tex=pi(size,size,(c,w,h)=>{
+    const px=size/512,S=size;
+    c.fillStyle="#ffffff";c.fillRect(0,0,w,h);
+    if(P.pat==="frost"){
+      for(let k=0;k<S*6;k++){c.fillStyle=rnd()>.5?"rgba(200,208,214,.5)":"rgba(255,255,255,.5)";
+        c.fillRect(rnd()*w,rnd()*h,px*(1+rnd()*3),px*(1+rnd()*3))}
+      c.globalAlpha=.2;c.filter="blur("+(size/90)+"px)";
+      for(let k=0;k<24;k++){const x=rnd()*w,y=rnd()*h,r=S*(.06+rnd()*.16);
+        c.fillStyle="rgba(180,190,198,.6)";c.beginPath();c.arc(x,y,r,0,7);c.fill()}
+      c.filter="none";c.globalAlpha=1;
+    }else if(P.pat==="reeded"){
+      c.strokeStyle="rgba(176,186,194,.55)";c.lineWidth=px*3;
+      for(let x=0;x<w;x+=px*14){c.beginPath();c.moveTo(x,0);c.lineTo(x,h);c.stroke()}
+      c.strokeStyle="rgba(255,255,255,.5)";c.lineWidth=px*5;
+      for(let x=px*7;x<w;x+=px*14){c.beginPath();c.moveTo(x,0);c.lineTo(x,h);c.stroke()}
+    }
+  },true);
+  return v3R.tex[key]=tex;
+}
+const v3GlassOrig={done:false};
+function v3ApplyGlass(){
+  try{
+    if(typeof V==="undefined"||!V.glass)return;
+    const g=V.glass,s=v3State,P=V3_GLASS[s.glass]||V3_GLASS["default"];
+    if(!v3GlassOrig.done){v3GlassOrig.done=true;
+      v3GlassOrig.color=g.color.getHex();v3GlassOrig.opacity=g.opacity;
+      v3GlassOrig.rough=g.roughness;v3GlassOrig.metal=g.metalness;v3GlassOrig.map=g.map||null}
+    const size={desktop:512,tablet:256,mobile:128}[v3Tier()]||256;
+    if(P.pat==="none"||s.glass==="default"||!s.glass){g.map=null}
+    else g.map=v3GlassTexture(s.glass,size);
+    if(g.map){g.map.wrapS=g.map.wrapT=Zn;g.map.repeat.set(1,1);g.map.needsUpdate=true}
+    const op=s.glassOpacity>0?s.glassOpacity:(P.opacity||v3GlassOrig.opacity);
+    g.color.setHex(s.glassTint||P.tint||v3GlassOrig.color);
+    g.opacity=Math.max(.03,Math.min(.98,op));
+    g.roughness=(s.glass==="default"||!s.glass)?v3GlassOrig.rough:(P.rough||.04);
+    g.metalness=(s.glass==="default"||!s.glass)?v3GlassOrig.metal:(P.metal||0);
+    g.needsUpdate=true;
+  }catch(e){}
+}
 function v3Bounds(){
   const b=typeof v2Plan!=="undefined"&&v2Plan?v2Plan.bounds:{x0:-qe,x1:qe,z0:-Ye,z1:Ye};
   return b;
@@ -474,7 +529,7 @@ function v3RestoreMaterial(mesh){
 }
 function v3Reflective(m){
   return m&&m.isMeshStandardMaterial&&!m.transparent&&m!==v3R.floorMat&&(!/^v3_/.test(m.name)||/^v3_preset_/.test(m.name))&&
-    (m.metalness>=.5||m===V.gloss||m===V.gloss2||m===V.bezel||/^mat_(white_gloss|graphite|black|marble)$/.test(m.name));
+    (m.metalness>=.5||m===V.gloss||m===V.gloss2||m===V.bezel||m===V.glass||/^mat_(white_gloss|graphite|black|marble)$/.test(m.name));
 }
 function v3ApplyMaterials(on){
   if(on){
@@ -495,6 +550,7 @@ function v3Effective(){
 }
 function v3ApplyRealism(capture=true){
   v3ApplyWall();
+  v3ApplyGlass();
   const real=v3Effective()==="real";
   v4Shadows(real&&v3State.dynamicShadows);
   if(real){
@@ -783,6 +839,9 @@ if(typeof window!=="undefined")window.ShowroomV3={
   view(q){v3LocalQuality=q;return v3ApplyRealism()},
   floors:()=>Object.entries(V3_FLOORS).map(([k,v])=>({key:k,name:v.n,tint:v.tint,m:v.m,pattern:v.pat!=='none'})),
   walls:()=>Object.entries(V3_WALLS).map(([k,v])=>({key:k,name:v.n,tint:v.tint,m:v.m,pattern:v.pat!=='none'})),
+  glasses:()=>Object.entries(V3_GLASS).map(([k,v])=>({key:k,name:v.n,tint:v.tint,opacity:v.opacity})),
+  glassPreset:kind=>{const v=V3_GLASS[kind];return v?{key:kind,name:v.n,tint:v.tint,opacity:v.opacity,rough:v.rough,metal:v.metal}:null},
+  applyGlass:v3ApplyGlass,
   wallSample:(kind,px)=>{try{const t=v3WallTexture(V3_WALLS[kind]?kind:'paint_white',px||72);return t.image&&t.image.toDataURL?t.image.toDataURL('image/png'):null}catch(e){return null}},
   wallPreset:kind=>{const v=V3_WALLS[kind];return v?{key:kind,name:v.n,tint:v.tint,m:v.m,rough:v.rough,metal:v.metal}:null},
   applyWall:v3ApplyWall,
@@ -790,5 +849,5 @@ if(typeof window!=="undefined")window.ShowroomV3={
   floorPreset:kind=>{const v=V3_FLOORS[kind];return v?{key:kind,name:v.n,tint:v.tint,m:v.m,reflect:v.reflect,gloss:v.gloss}:null},
   materialPresets:()=>Object.keys(V3_MATERIAL_PRESETS),
   applyMaterial:v3SetMaterialPreset,restoreMaterial:v3RestoreMaterial,
-  refresh(){v4RestoreSavedMaterials();v3RoomLights();v3ApplyWall();if(v3R.on)v3Refresh()}
+  refresh(){v4RestoreSavedMaterials();v3RoomLights();v3ApplyWall();v3ApplyGlass();if(v3R.on)v3Refresh()}
 };
