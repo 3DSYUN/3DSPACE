@@ -849,16 +849,18 @@ def guide_defaults(cfg):
         "badgeY": num("badgeY", 0, -50, 50),
         "badgeZ": num("badgeZ", 0, -20, 50),
         "followLogo": g.get("followLogo") is not False,
+        "strap": bool(g.get("strap")),
     }
 
 
 def guide_manage(db, user, path, data):
     """企业管理员：数字人导购（姓名 / 性别 / 胸牌 / 胸牌图片）。挂带颜色跟随展厅主点缀色。"""
-    if not user or user["role"] != "admin":
-        raise Notice(403, "仅企业管理员可配置数字人导购。")
+    if not user or user["role"] not in ("admin", "platform"):
+        raise Notice(403, "仅企业管理员或平台管理员可配置数字人导购。")
     hid = number(data, "hall")
+    company = user["company"] if user["company"] else studio.COMPANY
     row = db.execute("select id,name,draft from halls where id=? and company=?",
-                     (hid, user["company"])).fetchone()
+                     (hid, company)).fetchone()
     if not row:
         raise Notice(404, "展厅不存在。")
     try:
@@ -868,8 +870,11 @@ def guide_manage(db, user, path, data):
     if not isinstance(cfg, dict):
         raise Notice(400, "展厅草稿无法读取。")
     base = guide_defaults(cfg)
+    platform = user["role"] == "platform"          # 平台超管才能调大小与位置
 
     def sized(key, low, high, label):
+        if not platform:
+            return base[key]                        # 企业管理员：保持平台设定的尺寸/位置
         raw = (data.get(key) or "").strip()
         if not re.fullmatch(r"-?\d{1,4}", raw) or not low <= int(raw) <= high:
             raise Notice(400, f"{label}需为 {low}–{high} 的整数（毫米）。")
@@ -886,6 +891,7 @@ def guide_manage(db, user, path, data):
         "badgeY": sized("badgeY", -50, 50, "胸牌上下"),
         "badgeZ": sized("badgeZ", -20, 50, "胸牌前后"),
         "followLogo": bool(data.get("followLogo")),
+        "strap": (bool(data.get("strap")) if platform else base["strap"]),
         "show": True,
         "logo": None,
     }
@@ -895,7 +901,7 @@ def guide_manage(db, user, path, data):
         resources.pop("badge", None)
     elif re.fullmatch(r"[1-9]\d{0,14}", badge):
         media = db.execute("select id,kind from media where id=? and company=?",
-                           (int(badge), user["company"])).fetchone()
+                           (int(badge), company)).fetchone()
         if not media or media["kind"] != "image":
             raise Notice(400, "胸牌图片需为本企业素材库里的图片。")
         resources["badge"] = int(badge)
@@ -913,11 +919,13 @@ def guide_manage(db, user, path, data):
 
 def guide_page(db, user):
     """企业管理员：数字人导购设置（每个展厅一张卡）。"""
+    company = user["company"] if user["company"] else studio.COMPANY
     halls = db.execute("""select h.id,h.name,h.draft,s.live_revision from halls h
         left join hall_state s on s.hall=h.id where h.company=? order by h.id desc""",
-        (user["company"],)).fetchall()
+        (company,)).fetchall()
     if not halls:
         return ui.section("数字人导购", ui.hint("还没有展厅：先在「可用模板」里创建草稿，再回来配置导购。"))
+    platform = user["role"] == "platform"
     cards = []
     for h in halls:
         try:
@@ -939,12 +947,17 @@ def guide_page(db, user):
         finish_options = "".join(f'<option value="{v}"{" selected" if g["badgeFinish"] == v else ""}>{t}</option>'
                                  for v, t in (("white", "白色"), ("silver", "银灰")))
         finish = f'<label>胸牌底色<select name="badgeFinish" required>{finish_options}</select></label>'
-        rows = "".join(
-            f'<label>{label}<input name="{key}" type="number" min="{lo}" max="{hi}" value="{g[key]}" required></label>'
-            for key, label, lo, hi in (
-                ("badgeWidth", "胸牌宽度 mm", 40, 140), ("badgeHeight", "胸牌高度 mm", 20, 80),
-                ("badgeX", "胸牌左右 mm", -50, 50), ("badgeY", "胸牌上下 mm", -50, 50),
-                ("badgeZ", "胸牌前后 mm", -20, 50)))
+        if platform:
+            rows = "".join(
+                f'<label>{label}<input name="{key}" type="number" min="{lo}" max="{hi}" value="{g[key]}" required></label>'
+                for key, label, lo, hi in (
+                    ("badgeWidth", "胸牌宽度 mm", 40, 140), ("badgeHeight", "胸牌高度 mm", 20, 80),
+                    ("badgeX", "胸牌左右 mm", -50, 50), ("badgeY", "胸牌上下 mm", -50, 50),
+                    ("badgeZ", "胸牌前后 mm", -20, 50)))
+            rows += (f'<label class="ck"><input type="checkbox" name="strap" value="1"'
+                     f'{" checked" if g["strap"] else ""}> 胸牌挂带（实验）</label>')
+        else:
+            rows = ('<p class="muted">胸牌的大小与位置由平台统一设置；企业管理员只能更换胸牌图片与文字。</p>')
         checked = ' checked' if g["followLogo"] else ''
         fields = (
             f'<input type="hidden" name="hall" value="{h["id"]}">'
@@ -962,10 +975,10 @@ def guide_page(db, user):
         mark = "已发布" if h["live_revision"] is not None else "未发布"
         cards.append(ui.card(f'<b>{escape(h["name"])}</b> <small>{mark} · 挂带颜色自动跟随该展厅主点缀色</small>'
                              + form("guide", fields, "保存数字人导购设置")))
-    return ui.section("数字人导购（胸牌 · 挂带 · 形象）",
-                      ui.hint("胸牌挂在脖子上，挂带颜色自动跟随该展厅的「主点缀色（企业主色）」；"
-                              "胸牌画面默认用企业 Logo，也可以给这个展厅单独上传一张图片。"
-                              "保存后进入展厅刷新即可看到；发布后访客看到的也是这套设置。")
+    tip = ("胸牌画面默认用企业 Logo，也可以给这个展厅单独上传一张图片。"
+           + ("大小与位置也由你设置。" if platform else "大小与位置由平台统一设置，企业只能改图片与文字。"))
+    return ui.section("数字人导购（胸牌）",
+                      ui.hint(tip + "保存后进入展厅刷新即可看到；发布后访客看到的也是这套设置。")
                       + ui.grid(cards, 1)
                       + '<script src="/guide.js" defer></script>')
 
@@ -1329,8 +1342,8 @@ class Handler(BaseHTTPRequestHandler):
             if not post and self.path == "/guide.js":
                 return scene.send(self, (ROOT / "guide.js").read_bytes(), "text/javascript")
             if not post and self.path == "/guide":
-                if not user or user["role"] != "admin":
-                    raise Notice(403, "仅企业管理员可配置数字人导购。")
+                if not user or user["role"] not in ("admin", "platform"):
+                    raise Notice(403, "仅企业管理员或平台管理员可配置数字人导购。")
                 return self.reply(200, ui.page_header("数字人导购", form("logout", "", "退出"))
                                   + guide_page(db, user),
                                   seo={"robots": "noindex,nofollow"})
