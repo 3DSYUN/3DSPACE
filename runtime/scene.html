@@ -15672,14 +15672,14 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       typeof mi === "function" && setTimeout(() => { try { mi(); } catch {} }, 60);
     }
     // 胸牌挂带：两条带子 + 夹子，颜色跟随企业主色（userData.accent ⇒ 主题色变化时自动更新）
-    function lanyardGroup(points) {
+    function lanyardGroup(points, ring) {
       const bg = (w, h, d) => (typeof ct === "function" ? ct(w, h, d, Math.min(w, h, d) * .35) : new _t(w, h, d));
       const mat = new Hn({ color: accentHex(), roughness: .45, metalness: .05 });
       const grp = new Xe(); grp.name = "guide_lanyard";
       const hx = .085 / 2, hy = .037 / 2;
       // Strap: thin, and it hugs the chest (z stays just behind the badge plane) so it reads
       // as lying on the body, then it bends back around the neck base.
-      const seg = (a, b, w = .009, t = .0022) => {
+      const seg = (a, b, w = .012, t = .0026) => {
         const d = new T().subVectors(b, a), L = Math.max(.004, d.length());
         const m = new We(bg(w, L, t), mat);
         m.position.copy(a).addScaledVector(d, .5);
@@ -15687,6 +15687,13 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         m.userData.accent = true; m.castShadow = false; m.receiveShadow = false;
         return m;
       };
+      // 脖子一圈：绕脖子的环（真的挂在脖子上），前低后高
+      if (ring) {
+        const N = 24, R = ring.radius;
+        const at = a => new T(ring.x + Math.sin(a) * R, ring.y - Math.cos(a) * .012 + Math.sin(a * 2) * .0015,
+                              ring.z + Math.cos(a) * R);
+        for (let i = 0; i < N; i++) grp.add(seg(at(i / N * Math.PI * 2), at((i + 1) / N * Math.PI * 2), .012, .0026));
+      }
       // 默认曲线（程序化人物：坐标即躯干本地坐标）；写实模型由 chestBadge 量体后传入实测路径
       const fallback = k => [
         new T(k * hx * .46, hy * .86, .0015),
@@ -15704,7 +15711,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       return grp;
     }
     // 把胸牌 + 挂带挂到胸前（跟骨骼/躯干一起动）；用「身体自己」的朝向算，不受人物当前位置影响
-    function chestBadge(parent, model, gender) {
+    function chestBadge(parent, model, gender, bones) {
       model.updateMatrixWorld(true);
       // Body facing comes from the anchor (+Z is where the guide looks). The GLB root usually
       // carries an axis-conversion rotation, so it must not be used as the body basis.
@@ -15735,22 +15742,33 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       const up = new T(0, 1, 0), hx = .085 / 2, hy = .037 / 2;
       // 挂带点要换算到「胸牌自己的坐标」：位置减去胸牌原点、按胸牌朝向转、再除以单位补偿 K
       const wpLocal = wp.clone().applyMatrix4(inv), bqInv = bq.clone().invert();
-      const localAt = (dx, dy, dz) => {
-        const world = chest.clone().addScaledVector(right, dx).addScaledVector(up, dy)
-                           .addScaledVector(fwd, zOut + dz);
-        const v = world.applyMatrix4(inv).sub(wpLocal);
-        return v.applyQuaternion(bqInv).multiplyScalar(1 / K);
-      };
-      const strapPaths = [-1, 1].map(k => [
-        localAt(k * hx * .46, hy * .86, .001),
-        localAt(k * hx * .62, hy + .050, .000),
-        localAt(k * hx * .72, hy + .100, -.004),
-        localAt(k * .052, hy + .145, -.010),
-        localAt(k * .038, hy + .178, -.020),
-        localAt(k * .030, hy + .202, -.034)
-      ]);
+      const toLocalVec = world => world.clone().applyMatrix4(inv).sub(wpLocal)
+                                      .applyQuaternion(bqInv).multiplyScalar(1 / K);
 
-      const lanyard = lanyardGroup(strapPaths);
+      // 脖根：用头骨与脊柱骨插值（写实骨骼齐全时很准），否则按身高估一个
+      let neckW = null;
+      try {
+        const B = n => bones && bones["bip01" + n];
+        const headB = B("head") || B("neck") || B("neck1");
+        neckW = swp.clone().lerp(headB.getWorldPosition(new T()), .40);
+      } catch (e) { neckW = null; }
+      if (!neckW) neckW = swp.clone().addScaledVector(new T(0, 1, 0), .18);
+      const neckL = toLocalVec(neckW);
+      const neckR = gender === "female" ? .067 : .078;
+      const ringPoint = a => new T(neckL.x + Math.sin(a) * neckR, neckL.y - Math.cos(a) * .012,
+                                   neckL.z + Math.cos(a) * neckR);
+
+      // 两条带子：从颈环左右前方垂到胸牌上沿
+      const strapPaths = [-1, 1].map(k => {
+        const start = ringPoint(k * .70);
+        const corner = new T(k * hx * .46, hy * .88, .0012);
+        const mid1 = start.clone().lerp(corner, .40), mid2 = start.clone().lerp(corner, .74);
+        mid1.y -= .008; mid2.y -= .003;
+        return [start, mid1, mid2, corner];
+      });
+      const ringSpec = { x: neckL.x, y: neckL.y, z: neckL.z, radius: neckR };
+
+      const lanyard = lanyardGroup(strapPaths, ringSpec);
       lanyard.userData.k = K;
       for (const o of [badge, lanyard]) {
         o.position.copy(wp.clone().applyMatrix4(inv));
@@ -15762,7 +15780,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     }
     function refreshBadge() { if(!avatar)return;const b=avatar.userData.parts.badge;if(!b)return;b.material.map?.dispose();b.material.map=badgeTexture();b.material.needsUpdate=true;adjustBadge(b); }
     function adjustBadge(b){const v=(k,d,l,h)=>Math.max(l,Math.min(h,Number.isFinite(+CFG[k])?+CFG[k]:d));if(!b.userData.base)b.userData.base=b.position.clone();b.position.copy(b.userData.base);const off=new T(v('badgeX',0,-50,50)/1000,v('badgeY',0,-50,50)/1000,v('badgeZ',0,-20,50)/1000).applyQuaternion(b.quaternion);b.position.add(off);const K=Math.abs(b.userData.k)>1e-6?b.userData.k:1;b.scale.set(v('badgeWidth',85,40,140)/85*K,v('badgeHeight',37,20,80)/37*K,K);const L=avatar&&avatar.userData.parts&&avatar.userData.parts.lanyard;if(L){L.position.copy(b.position);L.quaternion.copy(b.quaternion);const LK=Math.abs(L.userData.k)>1e-6?L.userData.k:1;L.scale.setScalar(LK);}}
-    async function loadReal(gen,g){const ctrl=new AbortController();rbAbort=ctrl;try{rbStatus='加载写实模型';rbMark(gen,'start',{gender:g});const emb=window.__ROCKETBOX?.[g];let buf;if(emb){const bytes=Uint8Array.from(atob(emb),x=>x.charCodeAt(0));buf=bytes.buffer;}else{const r=await fetch(new URL('../assets/rocketbox/web/business-'+g+'-01.glb',location.href),{signal:ctrl.signal});if(!r.ok)throw Error('HTTP '+r.status);buf=await r.arrayBuffer();rbMark(gen,"download",{bytes:buf.byteLength});}if(gen!==rbGeneration||ctrl.signal.aborted){rbMark(gen,"stale-before-parse");return;}const loader=await window.ShowroomCreateAvatarLoader();if(gen!==rbGeneration||ctrl.signal.aborted){rbMark(gen,"stale-before-parse");return;}const gl=await new Promise((ok,no)=>loader.parse(buf,'',ok,no));rbMark(gen,"parsed");if(gen!==rbGeneration||ctrl.signal.aborted){releaseAvatarTree(gl.scene);rbMark(gen,"stale-parsed-released");return;}const model=gl.scene,root=new Xe(),bones={},morph=[];root.name='guide_avatar';root.add(model);model.traverse(o=>{o.userData.guide=true;if(o.isBone)bones[o.name.replace(/[ _]/g,'').toLowerCase()]=o;if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false;if(o.morphTargetDictionary)morph.push(o);}});const B=n=>bones['bip01'+n.toLowerCase()];const head=B('Head'),spine=B('Spine2');if(!head||!spine)throw Error('Bip01 skeleton missing');const bd=chestBadge(spine,model,g);root.userData.parts={head,badge:bd.badge,lanyard:bd.lanyard};const rest={};for(const k in bones)rest[k]=bones[k].quaternion.clone();root.userData.rb={bones,rest,morph,root:model,blinkNext:0,blinkStart:-100};for(const mesh of morph)mesh.morphTargetInfluences?.fill(0);if(avatar){anchor.remove(avatar);releaseAvatarTree(avatar);}avatar=root;anchor.add(root);refreshBadge();rbStatus='写实模型已加载';rbMark(gen,'mounted');AV.ready=false;AV.sets={};AV.cur='';AV.from=null;AV.fade=1;avLoad(root.userData.rb,CFG.gender,gen);if(!panel.hidden)render();}catch(e){if(ctrl.signal.aborted||gen!==rbGeneration){rbMark(gen,"cancelled");return;}if(gen===rbGeneration){rbStatus='写实模型加载失败: '+e.message;console.warn(rbStatus);if(!panel.hidden)render();}}finally{if(rbAbort===ctrl)rbAbort=null;}}
+    async function loadReal(gen,g){const ctrl=new AbortController();rbAbort=ctrl;try{rbStatus='加载写实模型';rbMark(gen,'start',{gender:g});const emb=window.__ROCKETBOX?.[g];let buf;if(emb){const bytes=Uint8Array.from(atob(emb),x=>x.charCodeAt(0));buf=bytes.buffer;}else{const r=await fetch(new URL('../assets/rocketbox/web/business-'+g+'-01.glb',location.href),{signal:ctrl.signal});if(!r.ok)throw Error('HTTP '+r.status);buf=await r.arrayBuffer();rbMark(gen,"download",{bytes:buf.byteLength});}if(gen!==rbGeneration||ctrl.signal.aborted){rbMark(gen,"stale-before-parse");return;}const loader=await window.ShowroomCreateAvatarLoader();if(gen!==rbGeneration||ctrl.signal.aborted){rbMark(gen,"stale-before-parse");return;}const gl=await new Promise((ok,no)=>loader.parse(buf,'',ok,no));rbMark(gen,"parsed");if(gen!==rbGeneration||ctrl.signal.aborted){releaseAvatarTree(gl.scene);rbMark(gen,"stale-parsed-released");return;}const model=gl.scene,root=new Xe(),bones={},morph=[];root.name='guide_avatar';root.add(model);model.traverse(o=>{o.userData.guide=true;if(o.isBone)bones[o.name.replace(/[ _]/g,'').toLowerCase()]=o;if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false;if(o.morphTargetDictionary)morph.push(o);}});const B=n=>bones['bip01'+n.toLowerCase()];const head=B('Head'),spine=B('Spine2');if(!head||!spine)throw Error('Bip01 skeleton missing');const bd=chestBadge(spine,model,g,bones);root.userData.parts={head,badge:bd.badge,lanyard:bd.lanyard};const rest={};for(const k in bones)rest[k]=bones[k].quaternion.clone();root.userData.rb={bones,rest,morph,root:model,blinkNext:0,blinkStart:-100};for(const mesh of morph)mesh.morphTargetInfluences?.fill(0);if(avatar){anchor.remove(avatar);releaseAvatarTree(avatar);}avatar=root;anchor.add(root);refreshBadge();rbStatus='写实模型已加载';rbMark(gen,'mounted');AV.ready=false;AV.sets={};AV.cur='';AV.from=null;AV.fade=1;avLoad(root.userData.rb,CFG.gender,gen);if(!panel.hidden)render();}catch(e){if(ctrl.signal.aborted||gen!==rbGeneration){rbMark(gen,"cancelled");return;}if(gen===rbGeneration){rbStatus='写实模型加载失败: '+e.message;console.warn(rbStatus);if(!panel.hidden)render();}}finally{if(rbAbort===ctrl)rbAbort=null;}}
     // v14.7 motion controller: time-based blending, independent of render FPS.
     // 走路由「实际位移速度」驱动相位：步频/步幅与身体移动一致，脚底才不会打滑。
     const MOT={mode:'idle',start:0,duration:0,weights:{},last:0,phase:0,speed:0,px:0,pz:0,frozen:null,blinkAt:2.8,blinkStart:-1,jaw:0};
