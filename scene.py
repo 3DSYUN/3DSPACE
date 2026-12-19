@@ -226,31 +226,25 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
                 "el));var ar=document.createElement('span');ar.className='vtArrow';\n  ar.textContent='\\u25B8';head.appendChild(ar);\n  head.addEventListener('"
                 "click',function(){var k=kidsOf(g);if(!k)return;var was=k.hidden;closeGroups();\n    if(was){g.classList.add('open');k.hidden=false}arm()});g."
                 "appendChild(head)}\nfunction newGroup(label){var g=document.createElement('div');g.className='vtGroup';makeParent(g,label);\n  var kids=docume"
-                "nt.createElement('div');kids.className='vtKids';kids.hidden=true;g.appendChild(kids);\n  tools.appendChild(g);return kids}\nfunction addExtras"
-                "(kids,extras){(extras||[]).forEach(function(it){if(!it)return;\n  var b=document.createElement('button');b.type='button';b.className='vtChip'"
-                ";b.textContent=it.text;b._live=it;\n  b.addEventListener('click',function(){try{it.run()}catch(e){}setTimeout(sync,80);arm()});kids.appendChi"
-                'ld(b)})}\n// Proxy group: mirrors the hidden studio controls of the same name.\nfunction group(sel,label,extras){var src=[].slice.call(documen'
-                't.querySelectorAll(sel));if(!src.length&&!extras)return;\n  var kids=newGroup(label);\n  src.forEach(function(s){var b=document.createElement('
-                "'button');b.type='button';b.className='vtChip';\n    b.textContent=(s.textContent||s.getAttribute('aria-label')||'').trim();b._src=s;\n    b.a"
-                "ddEventListener('click',function(){try{s.click()}catch(e){}setTimeout(sync,80);arm()});kids.appendChild(b)});\n  addExtras(kids,extras)}\n// R"
-                "ealism quality (the platform admin's visitor default): this screen only, never saved.\nfunction v3Api(){return window.ShowroomV3&&window.Show"
-                'roomV3.state&&window.ShowroomV3.view?window.ShowroomV3:null}\nfunction v3StateNow(){var a=v3Api();if(!a)return null;try{return a.state()}catc'
-                'h(e){return null}}\nfunction v3Now(){var st=v3StateNow();return st?(st.local||st.quality):null}\nfunction qualityGroup(label,items,extras){var'
-                " a=v3Api();if(!a)return;var kids=newGroup(label);\n  items.forEach(function(it){var b=document.createElement('button');b.type='button';b.clas"
-                "sName='vtChip';\n    b.textContent=it[0];b.dataset.v3v=it[1];\n    b.addEventListener('click',function(){try{a.view(it[1])}catch(e){}setTimeou"
-                't(sync,80);arm()});kids.appendChild(b)});\n  addExtras(kids,extras)}\n// 实景: real quality plus the real-time mirrored floor, so the room shows'
-                " up in it.\nfunction liveChip(){var a=v3Api();if(!a||!a.set)return null;return {\n  text:'\\u5b9e\\u666f',\n  on:function(st){return !!(st.planar"
-                "&&st.reflect>=1.5&&(st.local||st.quality)==='real')},\n  run:function(){a.set({planar:true,reflect:2,gloss:.05});a.view('real')}}}\nfunction s"
-                "ync(){var st=v3StateNow();[].slice.call(tools.querySelectorAll('.vtChip')).forEach(function(b){\n  if(b._live){b.classList.toggle('on',!!(st&"
-                "&b._live.on(st)));return}\n  if(b.dataset.v3v){b.classList.toggle('on',v3Now()===b.dataset.v3v);return}\n  b.classList.toggle('on',!!(b._src&&"
-                "b._src.classList&&b._src.classList.contains('on')))})}\nfunction build(){group('#themes .theme','\\u98ce\\u683c');\n  qualityGroup('\\u753b\\u8d28"
-                "',[['\\u6e05\\u723d','clean'],['\\u771f\\u5b9e','real'],['\\u81ea\\u52a8','auto']],[liveChip()]);\n  group('#style [data-lp]','\\u706f\\u5149');\n  bu"
-                "ilt=true;sync();var f=tools.querySelector('.vtGroup .vtParent');if(f)f.click()}\nbtn.addEventListener('click',function(){untuck();var open=to"
-                "ols.hidden;if(open&&!built)build();\n  tools.hidden=!open;btn.classList.toggle('open',open);btn.setAttribute('aria-expanded',String(open));\n "
-                " if(open){last=0;sync();arm()}else{arm()}});\n['pointerdown','pointermove','keydown'].forEach(function(ev){\n  tools.addEventListener(ev,funct"
-                "ion(){arm()},true)});\nbtn.addEventListener('pointerenter',function(){untuck();arm()});\nwindow.__visTools={get open(){return !tools.hidden},g"
-                "et tucked(){return btn.classList.contains('tucked')},\n  hide:hide,tuck:tuck,arm:arm,brand:brandMobile,build:build,sync:sync};\nbrandMobile();"
-                'arm();\nsetTimeout(brandMobile,1200);setTimeout(brandMobile,3000);})();' + "</" + "script>")
+                "nt.createElement('div');kids.className='vtKids';kids.hidden=true;g.appendChild(kids);\n  tools.appendChild(g);return kids}\n// Proxy group: mi"
+                'rrors the hidden studio controls of the same name.\nfunction group(sel,label){var src=[].slice.call(document.querySelectorAll(sel));if(!src.l'
+                "ength)return;\n  var kids=newGroup(label);\n  src.forEach(function(s){var b=document.createElement('button');b.type='button';b.className='vtCh"
+                "ip';\n    b.textContent=(s.textContent||s.getAttribute('aria-label')||'').trim();b._src=s;\n    b.addEventListener('click',function(){try{s.cl"
+                "ick()}catch(e){}setTimeout(sync,80);arm()});kids.appendChild(b)})}\n// Realism quality (the platform admin's visitor default): this screen on"
+                'ly, never saved.\nfunction v3Api(){return window.ShowroomV3&&window.ShowroomV3.state&&window.ShowroomV3.view?window.ShowroomV3:null}\nfunction'
+                ' v3StateNow(){var a=v3Api();if(!a)return null;try{return a.state()}catch(e){return null}}\nfunction v3Now(){var st=v3StateNow();return st?(st'
+                '.local||st.quality):null}\nfunction qualityGroup(label,items){var a=v3Api();if(!a)return;var kids=newGroup(label);\n  items.forEach(function(i'
+                "t){var b=document.createElement('button');b.type='button';b.className='vtChip';\n    b.textContent=it[0];b.dataset.v3v=it[1];\n    b.addEventL"
+                "istener('click',function(){try{a.view(it[1])}catch(e){}setTimeout(sync,80);arm()});kids.appendChild(b)})}\nfunction sync(){var st=v3StateNow("
+                ");[].slice.call(tools.querySelectorAll('.vtChip')).forEach(function(b){\n  if(b.dataset.v3v){b.classList.toggle('on',v3Now()===b.dataset.v3v)"
+                ";return}\n  b.classList.toggle('on',!!(b._src&&b._src.classList&&b._src.classList.contains('on')))})}\nfunction build(){group('#themes .theme'"
+                ",'\\u98ce\\u683c');\n  qualityGroup('\\u753b\\u8d28',[['\\u6e05\\u723d','clean'],['\\u771f\\u5b9e','real'],['\\u81ea\\u52a8','auto']]);\n  group('#style"
+                " [data-lp]','\\u706f\\u5149');\n  built=true;sync();var f=tools.querySelector('.vtGroup .vtParent');if(f)f.click()}\nbtn.addEventListener('click"
+                "',function(){untuck();var open=tools.hidden;if(open&&!built)build();\n  tools.hidden=!open;btn.classList.toggle('open',open);btn.setAttribute"
+                "('aria-expanded',String(open));\n  if(open){last=0;sync();arm()}else{arm()}});\n['pointerdown','pointermove','keydown'].forEach(function(ev){\n"
+                "  tools.addEventListener(ev,function(){arm()},true)});\nbtn.addEventListener('pointerenter',function(){untuck();arm()});\nwindow.__visTools={g"
+                "et open(){return !tools.hidden},get tucked(){return btn.classList.contains('tucked')},\n  hide:hide,tuck:tuck,arm:arm,brand:brandMobile,build"
+                ':build,sync:sync};\nbrandMobile();arm();\nsetTimeout(brandMobile,1200);setTimeout(brandMobile,3000);})();' + "</" + "script>")
 
     bar += '<script src="/lang.js"></script>'
     data = (before + bar + f'<script type="application/json" id="hallState">{payload}</script>'
