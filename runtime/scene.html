@@ -15598,6 +15598,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       // 胸牌
       const bY = F ? 1.28 : 1.33, badge = mesh(new Mn(.085, .037), new Hn({ map: badgeTexture(), roughness: .4 }), F ? .085 : .1, bY, zAt(bY) + .006, "guide_badge");
       badge.castShadow = false; torso.add(badge);
+      const lan = lanyardGroup(); lan.position.copy(badge.position); lan.quaternion.copy(badge.quaternion); torso.add(lan);
       // 女：丝巾
       if (F && typeof ei !== "undefined") { const sc = mesh(new ei(.05, .014, 10, 28).rotateX(Math.PI / 2), P.accent, 0, 1.43, .012, "scarf"); sc.userData.accent = true; sc.scale.set(1, 1, .8); torso.add(sc); const knot = mesh(sphereGeo(.02, 14), P.accent, .02, 1.4, .06, "scarf_knot"); knot.userData.accent = true; torso.add(knot); }
       // 手臂
@@ -15635,7 +15636,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         const br = mesh(box(.03, .005, .006, .002), P.hair, s * hr_ * .37, hy + .042, hr_ * .915, "brow"); br.rotation.z = s * -.08; br.castShadow = false; head.add(br);
       }
       const mouth = mesh(box(F ? .028 : .032, .006, .006, .002), P.mouth, 0, hy - .045, hr_ * .91, "mouth"); mouth.castShadow = false; head.add(mouth);
-      root.userData.parts = { body, torso, head, arms, eyes, mouth, badge, P, F, H, headTop: (neckY + .07 + hy * 2) * H };
+      root.userData.parts = { body, torso, head, arms, eyes, mouth, badge, lanyard: lan, P, F, H, headTop: (neckY + .07 + hy * 2) * H };
       root.traverse(o => { o.userData.guide = true; });
       return root;
     }
@@ -15668,9 +15669,70 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       loadReal(generation,CFG.gender);
       typeof mi === "function" && setTimeout(() => { try { mi(); } catch {} }, 60);
     }
+    // 胸牌挂带：两条带子 + 夹子，颜色跟随企业主色（userData.accent ⇒ 主题色变化时自动更新）
+    function lanyardGroup() {
+      const bg = (w, h, d) => (typeof ct === "function" ? ct(w, h, d, Math.min(w, h, d) * .35) : new _t(w, h, d));
+      const mat = new Hn({ color: accentHex(), roughness: .45, metalness: .05 });
+      const grp = new Xe(); grp.name = "guide_lanyard";
+      const hx = .085 / 2, hy = .037 / 2;
+      const seg = (a, b, w = .007, t = .003) => {
+        const d = new T().subVectors(b, a), L = Math.max(.004, d.length());
+        const m = new We(bg(w, L, t), mat);
+        m.position.copy(a).addScaledVector(d, .5);
+        m.quaternion.setFromUnitVectors(new T(0, 1, 0), d.clone().normalize());
+        m.userData.accent = true; m.castShadow = false; m.receiveShadow = false;
+        return m;
+      };
+      for (const k of [-1, 1]) {
+        const top = new T(k * hx * .40, hy * .90, -.0015);
+        const mid = new T(k * hx * .66, hy + .066, -.026);
+        const neck = new T(k * .042, hy + .138, -.072);
+        grp.add(seg(top, mid, .006, .0025)); grp.add(seg(mid, neck, .006, .0025));
+      }
+      const clip = new We(bg(.024, .006, .0045), mat);
+      clip.position.set(0, hy * 1.04, .001); clip.userData.accent = true; clip.castShadow = false;
+      grp.add(clip);
+      return grp;
+    }
+    // 把胸牌 + 挂带挂到胸前（跟骨骼/躯干一起动）；用「身体自己」的朝向算，不受人物当前位置影响
+    function chestBadge(parent, model, gender) {
+      model.updateMatrixWorld(true);
+      // Body facing comes from the anchor (+Z is where the guide looks). The GLB root usually
+      // carries an axis-conversion rotation, so it must not be used as the body basis.
+      const mq = anchor.getWorldQuaternion(new zt());
+      const sq = parent.getWorldQuaternion(new zt());
+      const swp = parent.getWorldPosition(new T());
+      const fwd = new T(0, 0, 1).applyQuaternion(mq);
+      const right = new T(1, 0, 0).applyQuaternion(mq);
+      const side = gender === "female" ? .085 : .1;
+      const chest = swp.clone().addScaledVector(right, -side).addScaledVector(new T(0, 1, 0), .012);
+      let zOut = .13;
+      try {
+        const ray = new rc(); ray.set(chest.clone().addScaledVector(fwd, .55), fwd.clone().negate()); ray.far = .85;
+        const hit = ray.intersectObject(model, true)[0];
+        if (hit) zOut = clamp(.55 - hit.distance + .006, .06, .3);
+      } catch (e) { }
+      const badge = new We(new Mn(.085, .037), new Hn({ map: badgeTexture(), roughness: .45, polygonOffset: true, polygonOffsetFactor: -2 }));
+      badge.name = "guide_badge"; badge.castShadow = false;
+      const lanyard = lanyardGroup();
+      const inv = new Fe().copy(parent.matrixWorld).invert();
+      const bq = sq.clone().invert().multiply(mq);          // 胸牌世界朝向 = 身体朝向（正对前方、不歪）
+      const wp = chest.clone().addScaledVector(fwd, zOut);
+      // 模型可能以 cm 为单位（骨骼世界缩放 0.01）：把胸牌/挂带的几何放大回去，否则只有零点几毫米
+      const ws = parent.getWorldScale(new T()).x || 1;
+      const K = Math.abs(ws) > 1e-6 ? 1 / Math.abs(ws) : 1;
+      badge.userData.k = K; lanyard.userData.k = K;
+      for (const o of [badge, lanyard]) {
+        o.position.copy(wp.clone().applyMatrix4(inv));
+        o.quaternion.copy(bq);
+        o.scale.setScalar(K);
+      }
+      parent.add(badge); parent.add(lanyard);
+      return { badge, lanyard };
+    }
     function refreshBadge() { if(!avatar)return;const b=avatar.userData.parts.badge;if(!b)return;b.material.map?.dispose();b.material.map=badgeTexture();b.material.needsUpdate=true;adjustBadge(b); }
-    function adjustBadge(b){const v=(k,d,l,h)=>Math.max(l,Math.min(h,Number.isFinite(+CFG[k])?+CFG[k]:d));if(!b.userData.base)b.userData.base=b.position.clone();b.position.copy(b.userData.base);const off=new T(v('badgeX',0,-50,50)/1000,v('badgeY',0,-50,50)/1000,v('badgeZ',0,-20,50)/1000).applyQuaternion(b.quaternion);b.position.add(off);b.scale.set(v('badgeWidth',85,40,140)/85,v('badgeHeight',37,20,80)/37,1);}
-    async function loadReal(gen,g){const ctrl=new AbortController();rbAbort=ctrl;try{rbStatus='加载写实模型';rbMark(gen,'start',{gender:g});const emb=window.__ROCKETBOX?.[g];let buf;if(emb){const bytes=Uint8Array.from(atob(emb),x=>x.charCodeAt(0));buf=bytes.buffer;}else{const r=await fetch(new URL('../assets/rocketbox/web/business-'+g+'-01.glb',location.href),{signal:ctrl.signal});if(!r.ok)throw Error('HTTP '+r.status);buf=await r.arrayBuffer();rbMark(gen,"download",{bytes:buf.byteLength});}if(gen!==rbGeneration||ctrl.signal.aborted){rbMark(gen,"stale-before-parse");return;}const loader=await window.ShowroomCreateAvatarLoader();if(gen!==rbGeneration||ctrl.signal.aborted){rbMark(gen,"stale-before-parse");return;}const gl=await new Promise((ok,no)=>loader.parse(buf,'',ok,no));rbMark(gen,"parsed");if(gen!==rbGeneration||ctrl.signal.aborted){releaseAvatarTree(gl.scene);rbMark(gen,"stale-parsed-released");return;}const model=gl.scene,root=new Xe(),bones={},morph=[];root.name='guide_avatar';root.add(model);model.traverse(o=>{o.userData.guide=true;if(o.isBone)bones[o.name.replace(/[ _]/g,'').toLowerCase()]=o;if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false;if(o.morphTargetDictionary)morph.push(o);}});const B=n=>bones['bip01'+n.toLowerCase()];const head=B('Head'),spine=B('Spine2');if(!head||!spine)throw Error('Bip01 skeleton missing');model.updateMatrixWorld(true);const wp=spine.getWorldPosition(new T()),x=g==='female'?.085:.1;const ray=new rc();ray.set(new T(x,wp.y+.012,2),new T(0,0,-1));const hit=ray.intersectObject(model,true)[0];const badge=new We(new Mn(.085,.037),new Hn({map:badgeTexture(),roughness:.45,polygonOffset:true,polygonOffsetFactor:-2}));spine.add(badge);badge.position.copy(spine.worldToLocal(new T(x,wp.y+.012,(hit?hit.point.z:.13)+.006)));badge.quaternion.copy(spine.getWorldQuaternion(new zt()).invert());root.userData.parts={head,badge};const rest={};for(const k in bones)rest[k]=bones[k].quaternion.clone();root.userData.rb={bones,rest,morph,root:model,blinkNext:0,blinkStart:-100};for(const mesh of morph)mesh.morphTargetInfluences?.fill(0);if(avatar){anchor.remove(avatar);releaseAvatarTree(avatar);}avatar=root;anchor.add(root);refreshBadge();rbStatus='写实模型已加载';rbMark(gen,'mounted');AV.ready=false;AV.sets={};AV.cur='';AV.from=null;AV.fade=1;avLoad(root.userData.rb,CFG.gender,gen);if(!panel.hidden)render();}catch(e){if(ctrl.signal.aborted||gen!==rbGeneration){rbMark(gen,"cancelled");return;}if(gen===rbGeneration){rbStatus='写实模型加载失败: '+e.message;console.warn(rbStatus);if(!panel.hidden)render();}}finally{if(rbAbort===ctrl)rbAbort=null;}}
+    function adjustBadge(b){const v=(k,d,l,h)=>Math.max(l,Math.min(h,Number.isFinite(+CFG[k])?+CFG[k]:d));if(!b.userData.base)b.userData.base=b.position.clone();b.position.copy(b.userData.base);const off=new T(v('badgeX',0,-50,50)/1000,v('badgeY',0,-50,50)/1000,v('badgeZ',0,-20,50)/1000).applyQuaternion(b.quaternion);b.position.add(off);const K=Math.abs(b.userData.k)>1e-6?b.userData.k:1;b.scale.set(v('badgeWidth',85,40,140)/85*K,v('badgeHeight',37,20,80)/37*K,K);const L=avatar&&avatar.userData.parts&&avatar.userData.parts.lanyard;if(L){L.position.copy(b.position);L.quaternion.copy(b.quaternion);const LK=Math.abs(L.userData.k)>1e-6?L.userData.k:1;L.scale.setScalar(LK);}}
+    async function loadReal(gen,g){const ctrl=new AbortController();rbAbort=ctrl;try{rbStatus='加载写实模型';rbMark(gen,'start',{gender:g});const emb=window.__ROCKETBOX?.[g];let buf;if(emb){const bytes=Uint8Array.from(atob(emb),x=>x.charCodeAt(0));buf=bytes.buffer;}else{const r=await fetch(new URL('../assets/rocketbox/web/business-'+g+'-01.glb',location.href),{signal:ctrl.signal});if(!r.ok)throw Error('HTTP '+r.status);buf=await r.arrayBuffer();rbMark(gen,"download",{bytes:buf.byteLength});}if(gen!==rbGeneration||ctrl.signal.aborted){rbMark(gen,"stale-before-parse");return;}const loader=await window.ShowroomCreateAvatarLoader();if(gen!==rbGeneration||ctrl.signal.aborted){rbMark(gen,"stale-before-parse");return;}const gl=await new Promise((ok,no)=>loader.parse(buf,'',ok,no));rbMark(gen,"parsed");if(gen!==rbGeneration||ctrl.signal.aborted){releaseAvatarTree(gl.scene);rbMark(gen,"stale-parsed-released");return;}const model=gl.scene,root=new Xe(),bones={},morph=[];root.name='guide_avatar';root.add(model);model.traverse(o=>{o.userData.guide=true;if(o.isBone)bones[o.name.replace(/[ _]/g,'').toLowerCase()]=o;if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false;if(o.morphTargetDictionary)morph.push(o);}});const B=n=>bones['bip01'+n.toLowerCase()];const head=B('Head'),spine=B('Spine2');if(!head||!spine)throw Error('Bip01 skeleton missing');const bd=chestBadge(spine,model,g);root.userData.parts={head,badge:bd.badge,lanyard:bd.lanyard};const rest={};for(const k in bones)rest[k]=bones[k].quaternion.clone();root.userData.rb={bones,rest,morph,root:model,blinkNext:0,blinkStart:-100};for(const mesh of morph)mesh.morphTargetInfluences?.fill(0);if(avatar){anchor.remove(avatar);releaseAvatarTree(avatar);}avatar=root;anchor.add(root);refreshBadge();rbStatus='写实模型已加载';rbMark(gen,'mounted');AV.ready=false;AV.sets={};AV.cur='';AV.from=null;AV.fade=1;avLoad(root.userData.rb,CFG.gender,gen);if(!panel.hidden)render();}catch(e){if(ctrl.signal.aborted||gen!==rbGeneration){rbMark(gen,"cancelled");return;}if(gen===rbGeneration){rbStatus='写实模型加载失败: '+e.message;console.warn(rbStatus);if(!panel.hidden)render();}}finally{if(rbAbort===ctrl)rbAbort=null;}}
     // v14.7 motion controller: time-based blending, independent of render FPS.
     // 走路由「实际位移速度」驱动相位：步频/步幅与身体移动一致，脚底才不会打滑。
     const MOT={mode:'idle',start:0,duration:0,weights:{},last:0,phase:0,speed:0,px:0,pz:0,frozen:null,blinkAt:2.8,blinkStart:-1,jaw:0};
@@ -16250,6 +16312,20 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       },
       presentEnd() { try { if (avatar) avatar.scale.setScalar(1); place(); } catch (e) { } return true; },
       get scale() { return avatar ? +avatar.scale.x.toFixed(3) : 1; },
+      badgeDebug() { const p = avatar && avatar.userData.parts; if (!p || !p.badge) return null;
+        const bw = p.badge.getWorldPosition(new T()), aw = anchor.getWorldPosition(new T());
+        const fwd = new T(0, 0, 1).applyQuaternion(anchor.getWorldQuaternion(new zt()));
+        const rel = bw.clone().sub(aw);
+        const sc = p.badge.getWorldScale(new T());
+        const nrm = new T(0, 0, 1).applyQuaternion(p.badge.getWorldQuaternion(new zt()));
+        const cw = new T(); try { cw.copy(Be.position); } catch (e) { }
+        return { rel: [+rel.x.toFixed(3), +rel.y.toFixed(3), +rel.z.toFixed(3)], front: +rel.dot(fwd).toFixed(3),
+                 worldScale: [+sc.x.toFixed(4), +sc.y.toFixed(4), +sc.z.toFixed(4)],
+                 sizeM: [+(0.085 * sc.x).toFixed(3), +(0.037 * sc.y).toFixed(3)],
+                 normal: [+nrm.x.toFixed(2), +nrm.y.toFixed(2), +nrm.z.toFixed(2)],
+                 toCam: +bw.distanceTo(cw).toFixed(2),
+                 visible: !!p.badge.visible, lanyard: !!(p.lanyard && p.lanyard.visible),
+                 lanyardColor: (p.lanyard && p.lanyard.children[0]) ? ('#' + p.lanyard.children[0].material.color.getHexString()) : null }; },
       playMotion, get motion(){return MOT.mode;}, get realistic(){return !!avatar?.userData.rb;}, get status(){return rbStatus;}, setGender(g) { apply({ gender: g }); }, get config() { return Object.assign({}, CFG); }, apply
     };
   })();
