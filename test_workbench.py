@@ -1652,6 +1652,17 @@ class TtsTest(PilotServer):
         self.request("tts", data=b"not json", status=400, headers={"Content-Type": "application/json"})
 
 
+    def test_breaker_cools_down_after_repeated_failures(self):
+        tts._BREAK[0], tts._BREAK[1] = 0.0, 0
+        self.addCleanup(lambda: (tts._BREAK.__setitem__(0, 0.0), tts._BREAK.__setitem__(1, 0)))
+        self.assertFalse(tts.breaker_open())
+        for _ in range(3):
+            tts.note_failure()
+        self.assertTrue(tts.breaker_open())        # 连续失败就熔断，请求直接回退本机语音
+        tts.note_success()
+        self.assertEqual(tts._BREAK[1], 0)
+
+
 class PackageTest(PilotServer):
     """高级会员增值服务：把已发布展厅打包成离线本机展示包。"""
 

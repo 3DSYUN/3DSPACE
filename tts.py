@@ -11,7 +11,7 @@ import asyncio
 import hashlib
 import json
 import re
-import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -33,6 +33,21 @@ GAUGE = 50               # 语速 / 音调 / 音量的最大增幅（% 或 Hz）
 RATE_LIMIT = 90          # 每 IP 每分钟最多合成次数（匿名防滥用）
 
 _BUCKET = {}             # ip -> [window_start, count]
+_GATE = threading.Lock()
+_LAST = [0.0]
+MIN_GAP = 1.8            # 两次外呼之间至少留这么久
+_BREAK = [0.0, 0]        # [冷却到何时, 连续失败次数]
+COOLDOWN = 90            # 连续失败 3 次就熔断这么久，之后自动试恢复
+
+
+def _pause():
+    """edge-tts 短时间内连发会被服务判为「空音频」，所以两次外呼之间强制留间隔。
+    （文案合成一次就进缓存，线上很难触发；触发时前端也会自动回退本机语音。）"""
+    with _GATE:
+        wait = _LAST[0] + MIN_GAP - time.time()
+        if wait > 0:
+            time.sleep(wait)
+        _LAST[0] = time.time()
 
 
 def catalog(enabled=True):
@@ -90,11 +105,29 @@ def throttled(ip):
     return slot[1] > RATE_LIMIT
 
 
+def breaker_open():
+    """熔断中 = 在线语音暂时不可用（连不上被限流），请求直接回退本机语音。"""
+    return time.time() < _BREAK[0]
+
+
+def note_success():
+    _BREAK[1] = 0
+
+
+def note_failure():
+    _BREAK[1] += 1
+    if _BREAK[1] >= 3:
+        _BREAK[0] = time.time() + COOLDOWN
+        _BREAK[1] = 0
+
+
 def synthesize(text, voice=DEFAULT_VOICE, rate=0, pitch=0, volume=0, cache_dir=None, cache_bytes=200 << 20):
     """返回 (mp3 字节, "audio/mpeg")。未启用 / 不可用时抛 RuntimeError。"""
     ok, why = available()
     if not ok:
         raise RuntimeError(why)
+    if breaker_open():
+        raise RuntimeError("在线语音暂时不可用（自动冷却中），已回退本机语音。")
     text = clean_text(text)
     if not text:
         raise ValueError("要合成的文本为空。")
@@ -104,34 +137,49 @@ def synthesize(text, voice=DEFAULT_VOICE, rate=0, pitch=0, volume=0, cache_dir=N
 
     digest = _key(text, voice, rate, pitch, volume)
     folder = Path(cache_dir) if cache_dir else None
-    target = folder / (digest + ".mp3") if folder else Path(tempfile.gettempdir()) / ("showroom-tts-" + digest + ".mp3")
+    target = folder / (digest + ".mp3") if folder else None
     if folder:
         folder.mkdir(parents=True, exist_ok=True)
         if target.is_file():
             try:
                 if target.stat().st_size > 0:
+                    note_success()
                     return target.read_bytes(), "audio/mpeg"
             except OSError:
                 pass
 
     import edge_tts
-    speech = edge_tts.Communicate(text=text, voice=voice, rate=_signed(rate, "%"),
-                                  volume=_signed(volume, "%"), pitch=_signed(pitch, "Hz"))
-    try:
-        asyncio.run(speech.save(str(target)))
-        data = target.read_bytes()
-    except Exception as exc:
+
+    async def collect(speech):
+        # 用 stream() 直接收音频块：比 save() 稳（save 偶发「服务返回空音频」）。
+        buf = bytearray()
+        async for chunk in speech.stream():
+            if chunk["type"] == "audio":
+                buf += chunk["data"]
+        return bytes(buf)
+
+    last = None
+    for attempt in range(3):
+        _pause()
+        speech = edge_tts.Communicate(text=text, voice=voice, rate=_signed(rate, "%"),
+                                      volume=_signed(volume, "%"), pitch=_signed(pitch, "Hz"))
         try:
-            target.unlink()
-        except OSError:
-            pass
-        raise RuntimeError(f"在线语音合成失败：{exc}") from None
-    if not folder:                       # 无缓存目录（自检/单次调用）：合成完就删掉
-        try:
-            target.unlink()
-        except OSError:
-            pass
-    elif cache_bytes:
+            data = asyncio.run(collect(speech))
+            if data:
+                if target:
+                    try:
+                        target.write_bytes(data)
+                    except OSError:
+                        pass
+                note_success()
+                break
+            last = RuntimeError("服务返回了空音频")
+        except Exception as exc:
+            last = exc
+    else:
+        note_failure()
+        raise RuntimeError(f"在线语音合成失败：{last}") from None
+    if folder and cache_bytes:
         prune(folder, cache_bytes)
     return data, "audio/mpeg"
 
