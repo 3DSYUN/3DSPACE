@@ -393,7 +393,7 @@ function v3Panel(){
     #v3panel .seg button{flex:1;padding:4px;border:1px solid #9fb6c6;border-radius:6px;background:#f3f8fb;color:#16324a}
     #v3panel .seg button.on{background:#155679;color:#fff}@media(max-width:700px){#v3panel{top:auto;bottom:calc(150px + env(safe-area-inset-bottom,0px));max-height:55vh}}#v3panel small{color:#5a6d7b}@media(prefers-color-scheme:dark){#v3panel{background:#18232c;color:#e4eef5;border-color:#33485a}#v3panel .seg button{background:#22313d;color:#e4eef5}}</style>
     <header style="display:flex;justify-content:space-between;align-items:center"><strong>光影与画质</strong><button type="button" data-x>关闭</button></header>
-    <h3>画质（访客默认）</h3><div class="seg" data-q><button type="button" data-v="clean">清爽</button><button type="button" data-v="real">真实</button><button type="button" data-v="auto">自动</button></div>
+    <h3>画质（访客默认）</h3><div class="seg" data-q><button type="button" data-v="clean">清爽</button><button type="button" data-v="real">真实</button><button type="button" data-v="auto">自动</button></div><div class="seg" data-live><button type="button" data-live>实景</button></div><small>实景 = 真实画质 + 实时地面倒影：地面会映出展具与画面（更吃性能，手机也能用）。</small>
     <small>自动：电脑与平板用真实画质，手机用清爽；帧率低于 24 时自动降级。</small>
     <h3>墙体显示</h3><label>最近墙体自动透明<input type="checkbox" data-wallfade></label><label>墙体不透明度<input type="range" data-k="wallOpacity" min=".1" max=".8" step=".05"><output></output></label>
     <h3>真实画质</h3><small data-note hidden>编辑时已切到真实画质预览；访客默认仍按上方设置。</small>
@@ -432,6 +432,7 @@ function v3Panel(){
     p.querySelectorAll("[data-q] button").forEach(b=>b.classList.toggle("on",b.dataset.v===v3State.quality));
     p.querySelectorAll("[data-k]").forEach(e=>{e.value=v3State[e.dataset.k];const o=e.parentElement.querySelector("output");if(o)o.textContent=(+e.value).toFixed(2)});
     p.querySelectorAll("[data-l]").forEach(e=>{const v=v3State.lights[e.dataset.l];if(e.type==="checkbox")e.checked=v;else{e.value=v;e.parentElement.querySelector("output").textContent=e.dataset.l==="cct"?v:(+v).toFixed(2)}});
+    p.querySelector("[data-live] button").classList.toggle("on",!!(v3State.planar&&v3State.quality==="real"));
   };
   const change=patch=>{
     v3Saved=v3Merge(v3State,patch);v3State=v3Clone(v3Saved);
@@ -452,19 +453,25 @@ function v3Panel(){
   p.querySelector("[data-x]").onclick=()=>p.hidden=true;
   p.querySelector("[data-probe]").onclick=()=>{v3Capture()};
   p.querySelectorAll("[data-q] button").forEach(b=>b.onclick=()=>{change({quality:b.dataset.v});v3WatchFps()});
+  p.querySelector("[data-live] button").onclick=()=>{change(V3_LIVE_PRESET());v4Sync()};
   p.querySelectorAll("[data-k]").forEach(e=>e.oninput=()=>change({[e.dataset.k]:e.tagName==="SELECT"?e.value:+e.value}));
   p.querySelectorAll("[data-l]").forEach(e=>e.oninput=()=>change({lights:{[e.dataset.l]:e.type==="checkbox"?e.checked:+e.value}}));
   p.addEventListener("keydown",e=>e.stopPropagation());
 }
 
+// How much of the mirrored render is mixed into the floor. The low end keeps the default
+// look unchanged (.8 reflect = .22), the high end gives the polished 实景 floor (.6).
+function v4MirrorStrength(){return Math.min(.6,v3State.reflect*.3)*(1-v3State.gloss)}
 // One mirrored-camera render pass, shared by all coplanar floors.
 const v4Planar={matrix:null,rt:null,uniforms:null,last:0,frames:0,failed:false,cost:0};
 function v4PlanarFrame(now=performance.now()){
   const m=v4Planar,u=m.uniforms;
   if(!u)return;
   u.v4MirrorWeight.value=0;
-  if(!v3R.on||!v3State.planar||v3Tier()==='mobile'||m.failed||!At.isPerspectiveCamera)return;
-  if(now-m.last<Math.max(90,m.cost*4)&&m.rt){u.v4MirrorWeight.value=Math.min(.5,v3State.reflect*.28)*(1-v3State.gloss);return;}
+  if(!v3R.on||!v3State.planar||m.failed||!At.isPerspectiveCamera)return;
+  // Phones render the mirror too (explicit opt-in), just less often than a desktop.
+  const gap=v3Tier()==='desktop'?Math.max(90,m.cost*4):Math.max(150,m.cost*5);
+  if(now-m.last<gap&&m.rt){u.v4MirrorWeight.value=v4MirrorStrength();return;}
   m.last=now;const floors=v3FloorMeshes();if(!floors.length)return;
   const old=Ve.getRenderTarget(),hidden=floors.map(f=>[f,f.visible]),oldShadow=Ve.shadowMap.autoUpdate,oldClip=Ve.clippingPlanes;
   const cam=At.clone(),pos=At.getWorldPosition(new T()),dir=At.getWorldDirection(new T());
@@ -477,7 +484,7 @@ function v4PlanarFrame(now=performance.now()){
     // Clip below-floor objects using the native world-space plane.
     Ve.clippingPlanes=[...oldClip,new An(new T(0,1,0),-planeY-.005)];
     Ve.setRenderTarget(m.rt);Ve.clear();const started=performance.now();Ve.render(st,cam);m.cost=performance.now()-started;m.frames++;
-    u.v4Mirror.value=m.rt.texture;u.v4MirrorWeight.value=Math.min(.5,v3State.reflect*.28)*(1-v3State.gloss);
+    u.v4Mirror.value=m.rt.texture;u.v4MirrorWeight.value=v4MirrorStrength();
   }catch(e){m.failed=true;console.warn('Planar reflection disabled',e)}finally{Ve.clippingPlanes=oldClip;Ve.shadowMap.autoUpdate=oldShadow;Ve.setRenderTarget(old);for(const [f,v] of hidden)f.visible=v}
 }
 function v4Shadows(on){
@@ -504,6 +511,8 @@ function v4MaterialPanel(p){
   p.querySelector('[data-mesh-refresh]').onclick=refresh;p.querySelector('[data-material-apply]').onclick=()=>v4SaveMeshPreset(meshes[Number(select.value)],preset.value);p.querySelector('[data-material-reset]').onclick=()=>v4SaveMeshPreset(meshes[Number(select.value)],null);refresh();
 }
 // V4 guide controls: visitor adjustments are local; only edit mode exports settings.
+// 实景：真实画质 + 实时地面倒影，地面映出展具与画面。
+function V3_LIVE_PRESET(){return {quality:'real',planar:true,reflect:2,gloss:.05}}
 function v4GuideMerge(state,patch){
   const next=v3Merge(state,patch);
   if(!v3Validate(next))throw new RangeError('Invalid guide settings');

@@ -223,24 +223,30 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
                 "Name='vtArrow';\n  ar.textContent='\\u25B8';head.appendChild(ar);\n  head.addEventListener('click',function(){var k=kidsOf(g);if(!k)return;var "
                 "was=k.hidden;closeGroups();\n    if(was){g.classList.add('open');k.hidden=false}arm()});g.appendChild(head)}\nfunction newGroup(label){var g=d"
                 "ocument.createElement('div');g.className='vtGroup';makeParent(g,label);\n  var kids=document.createElement('div');kids.className='vtKids';kid"
-                's.hidden=true;g.appendChild(kids);\n  tools.appendChild(g);return kids}\n// Proxy group: mirrors the hidden studio controls of the same name.\n'
-                'function group(sel,label){var src=[].slice.call(document.querySelectorAll(sel));if(!src.length)return;\n  var kids=newGroup(label);\n  src.for'
-                "Each(function(s){var b=document.createElement('button');b.type='button';b.className='vtChip';\n    b.textContent=(s.textContent||s.getAttribu"
-                "te('aria-label')||'').trim();b._src=s;\n    b.addEventListener('click',function(){try{s.click()}catch(e){}setTimeout(sync,80);arm()});kids.ap"
-                "pendChild(b)})}\n// Realism quality (the platform admin's visitor default): this screen only, never saved.\nfunction v3Api(){return window.Sho"
-                'wroomV3&&window.ShowroomV3.state&&window.ShowroomV3.view?window.ShowroomV3:null}\nfunction v3Now(){var a=v3Api();if(!a)return null;try{var st'
-                '=a.state();return st.local||st.quality}catch(e){return null}}\nfunction qualityGroup(label,items){var a=v3Api();if(!a)return;var kids=newGrou'
-                "p(label);\n  items.forEach(function(it){var b=document.createElement('button');b.type='button';b.className='vtChip';\n    b.textContent=it[0];"
-                "b.dataset.v3v=it[1];\n    b.addEventListener('click',function(){try{a.view(it[1])}catch(e){}setTimeout(sync,80);arm()});kids.appendChild(b)})"
-                "}\nfunction sync(){[].slice.call(tools.querySelectorAll('.vtChip')).forEach(function(b){\n  if(b.dataset.v3v){b.classList.toggle('on',v3Now()="
-                "==b.dataset.v3v);return}\n  b.classList.toggle('on',!!(b._src&&b._src.classList&&b._src.classList.contains('on')))})}\nfunction build(){group("
-                "'#themes .theme','\\u98ce\\u683c');\n  qualityGroup('\\u753b\\u8d28',[['\\u6e05\\u723d','clean'],['\\u771f\\u5b9e','real'],['\\u81ea\\u52a8','auto']]);"
-                "\n  group('#style [data-lp]','\\u706f\\u5149');group('#views [data-q]','\\u6027\\u80fd');\n  built=true;sync();var f=tools.querySelector('.vtGroup"
-                " .vtParent');if(f)f.click()}\nbtn.addEventListener('click',function(){untuck();var open=tools.hidden;if(open&&!built)build();\n  tools.hidden="
-                "!open;btn.classList.toggle('open',open);btn.setAttribute('aria-expanded',String(open));\n  if(open){last=0;sync();arm()}else{arm()}});\n['poin"
-                "terdown','pointermove','keydown'].forEach(function(ev){\n  tools.addEventListener(ev,function(){arm()},true)});\nbtn.addEventListener('pointer"
-                "enter',function(){untuck();arm()});\nwindow.__visTools={get open(){return !tools.hidden},get tucked(){return btn.classList.contains('tucked')"
-                '},\n  hide:hide,tuck:tuck,arm:arm,build:build,sync:sync};\narm();})();' + "</" + "script>")
+                's.hidden=true;g.appendChild(kids);\n  tools.appendChild(g);return kids}\n// Proxy group: mirrors the hidden studio controls of the same name. '
+                '`extras` are chips\n// with their own behaviour (not backed by a studio control).\nfunction group(sel,label,extras){var src=[].slice.call(docu'
+                'ment.querySelectorAll(sel));if(!src.length&&!extras)return;\n  var kids=newGroup(label);\n  src.forEach(function(s){var b=document.createEleme'
+                "nt('button');b.type='button';b.className='vtChip';\n    b.textContent=(s.textContent||s.getAttribute('aria-label')||'').trim();b._src=s;\n    "
+                "b.addEventListener('click',function(){try{s.click()}catch(e){}setTimeout(sync,80);arm()});kids.appendChild(b)});\n  (extras||[]).forEach(func"
+                "tion(it){if(!it)return;var b=document.createElement('button');b.type='button';\n    b.className='vtChip';b.textContent=it.text;b._live=it;\n  "
+                "  b.addEventListener('click',function(){try{it.run()}catch(e){}setTimeout(sync,80);arm()});kids.appendChild(b)})}\n// Realism quality (the pl"
+                "atform admin's visitor default): this screen only, never saved.\nfunction v3Api(){return window.ShowroomV3&&window.ShowroomV3.state&&window.S"
+                'howroomV3.view?window.ShowroomV3:null}\nfunction v3StateNow(){var a=v3Api();if(!a)return null;try{return a.state()}catch(e){return null}}\nfun'
+                'ction v3Now(){var st=v3StateNow();return st?(st.local||st.quality):null}\nfunction qualityGroup(label,items){var a=v3Api();if(!a)return;var k'
+                "ids=newGroup(label);\n  items.forEach(function(it){var b=document.createElement('button');b.type='button';b.className='vtChip';\n    b.textCon"
+                "tent=it[0];b.dataset.v3v=it[1];\n    b.addEventListener('click',function(){try{a.view(it[1])}catch(e){}setTimeout(sync,80);arm()});kids.appen"
+                'dChild(b)})}\n// 实景: real quality plus the real-time mirrored floor, so the room shows up in it.\nfunction liveChip(){var a=v3Api();if(!a||!a.'
+                "set)return null;return {\n  text:'\\u5b9e\\u666f',\n  on:function(st){return !!(st.planar&&st.reflect>=1.5&&(st.local||st.quality)==='real')},\n "
+                " run:function(){a.set({planar:true,reflect:2,gloss:.05});a.view('real')}}}\nfunction sync(){var st=v3StateNow();[].slice.call(tools.querySele"
+                "ctorAll('.vtChip')).forEach(function(b){\n  if(b._live){b.classList.toggle('on',!!(st&&b._live.on(st)));return}\n  if(b.dataset.v3v){b.classLi"
+                "st.toggle('on',v3Now()===b.dataset.v3v);return}\n  b.classList.toggle('on',!!(b._src&&b._src.classList&&b._src.classList.contains('on')))})}\n"
+                "function build(){group('#themes .theme','\\u98ce\\u683c');\n  qualityGroup('\\u753b\\u8d28',[['\\u6e05\\u723d','clean'],['\\u771f\\u5b9e','real'],['\\"
+                "u81ea\\u52a8','auto']]);\n  group('#style [data-lp]','\\u706f\\u5149');group('#views [data-q]','\\u6027\\u80fd',[liveChip()]);\n  built=true;sync()"
+                ";var f=tools.querySelector('.vtGroup .vtParent');if(f)f.click()}\nbtn.addEventListener('click',function(){untuck();var open=tools.hidden;if(o"
+                "pen&&!built)build();\n  tools.hidden=!open;btn.classList.toggle('open',open);btn.setAttribute('aria-expanded',String(open));\n  if(open){last="
+                "0;sync();arm()}else{arm()}});\n['pointerdown','pointermove','keydown'].forEach(function(ev){\n  tools.addEventListener(ev,function(){arm()},tr"
+                "ue)});\nbtn.addEventListener('pointerenter',function(){untuck();arm()});\nwindow.__visTools={get open(){return !tools.hidden},get tucked(){ret"
+                "urn btn.classList.contains('tucked')},\n  hide:hide,tuck:tuck,arm:arm,build:build,sync:sync};\narm();})();" + "</" + "script>")
 
     bar += '<script src="/lang.js"></script>'
     data = (before + bar + f'<script type="application/json" id="hallState">{payload}</script>'
