@@ -288,6 +288,51 @@ class PilotTest(PilotServer):
         self.assertIn("badgeTitle", live)
         self.assertIn("\\u6280\\u672f\\u987e\\u95ee", live)   # 技术顾问（JSON 转义后的存法）
 
+    def test_base_library_badge_rig_is_inherited_by_new_templates(self):
+        """基础库：平台在 /scene/base-edit 调好胸牌装配，新建模板直接继承；企业不能改。"""
+        import bases
+        root = self.login("platform")
+        # 基础库已由 initialize 从 standard.json 播种
+        with w.database() as db:
+            self.assertIsNotNone(bases.text(db))
+        # 基础库页面：平台可开，企业被拒
+        _, page = self.request("base", root)
+        self.assertIn("基础库", page)
+        self.assertIn("/scene/base-edit", page)
+        self.request("company", root, {"name": "alpha", "login": "alpha", "password": self.password}, 303)
+        alpha = self.login("alpha")
+        self.request("base", alpha, status=403)
+        self.request("scene/base-edit", alpha, status=403)
+        # 平台在基础库里改胸牌装配（男女各一套）
+        with w.database() as db:
+            rev = bases.revision(db)
+        payload = {"version": 7, "layout": [],
+                   "guide": {"badgeTitle": "产品顾问", "strap": False,
+                             "rig": {"female": {"attach": "bip01spine2", "pos": [1, 2, 3], "rot": [4, 5, 6],
+                                                "size": [90, 40], "set": True},
+                                     "male": {"attach": "bip01spine3", "pos": [7, 8, 9], "rot": [10, 11, 12],
+                                              "size": [95, 42], "set": True}}}}
+        self.request("scene/base-config", root, json.dumps(payload).encode(), 200, rev=rev)
+        with w.database() as db:
+            saved = json.loads(bases.text(db))
+        self.assertEqual(saved["guide"]["rig"]["female"]["attach"], "bip01spine2")
+        self.assertEqual(saved["guide"]["rig"]["male"]["size"], [95, 42])
+        # 新建模板 → 继承基础库（含胸牌装配）
+        self.request("template", root, {"name": "Industrial", "description": "Factory",
+                                        "source": "standard"}, 303)
+        with w.database() as db:
+            cfg = json.loads(db.execute("select config from templates order by id desc limit 1").fetchone()[0])
+        self.assertEqual(cfg["guide"]["rig"]["female"]["pos"], [1, 2, 3])
+        self.assertEqual(cfg["guide"]["rig"]["male"]["attach"], "bip01spine3")
+        # 企业新建展厅同样继承
+        self.publish_template(root)
+        self.request("grant", root, {"company": 1, "template": 1, "mode": "allow"}, 303)
+        self.request("assign-plan", root, {"company": 1, "code": "trial"}, 303)
+        self.request("hall", alpha, {"name": "Alpha Hall", "template": 1}, 303)
+        with w.database() as db:
+            draft = json.loads(db.execute("select draft from halls where company=1").fetchone()[0])
+        self.assertEqual(draft["guide"]["rig"]["female"]["size"], [90, 40])
+
     def test_failed_creation_and_session_boundary(self):
         root = self.login("platform")
         data = {"name":"Trial","login":"platform","password":self.password}

@@ -1,0 +1,57 @@
+"""平台基础库（Platform base library）。
+
+新建模板/展厅从这里继承，包含空间、灯光、素材引用，以及**数字人胸牌的装配规格**
+（挂接点骨骼 + 相对该骨骼的位移/旋转/尺寸，男女各一套）。
+
+存储为单行（key='standard'）的完整展厅配置 JSON（与 standard.json 同格式，version 7）。
+"""
+
+import json
+import time
+
+KEY = "standard"
+NAME = "标准配置"
+
+
+def migrate(db):
+    db.execute("""create table if not exists bases(
+        key text primary key,
+        name text not null,
+        config text not null,
+        revision integer not null default 0,
+        updated real not null default 0)""")
+
+
+def seed(db, standard_text):
+    """首次运行时用 standard.json 播种基础库（已存在则不动）。"""
+    if db.execute("select 1 from bases where key=?", (KEY,)).fetchone():
+        return False
+    db.execute("insert into bases(key,name,config,revision,updated) values(?,?,?,?,?)",
+               (KEY, NAME, standard_text, 0, time.time()))
+    return True
+
+
+def row(db):
+    return db.execute("select key,name,config,revision,updated from bases where key=?", (KEY,)).fetchone()
+
+
+def text(db):
+    r = row(db)
+    return r["config"] if r else None
+
+
+def config(db):
+    raw = text(db)
+    return json.loads(raw) if raw else None
+
+
+def revision(db):
+    r = row(db)
+    return int(r["revision"]) if r else 0
+
+
+def save(db, config_text):
+    """保存基础配置（编辑器自动保存/发布都走这里），返回新修订号。"""
+    db.execute("update bases set config=?, revision=revision+1, updated=? where key=?",
+               (config_text, time.time(), KEY))
+    return revision(db)

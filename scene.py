@@ -2,6 +2,7 @@
 import base64
 import gzip
 import hashlib
+import bases
 import functools
 import html
 import io
@@ -119,7 +120,7 @@ def runtime():
     return before, script, end, bridge
 
 
-def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None):
+def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None, boot=None):
     """Build the read-only hall document (bytes) plus its CSP.
 
     `nav` overrides the top-left link: portal pages return to the portal, the
@@ -135,6 +136,7 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None)
     nonce = secrets.token_urlsafe(24)
     before, script, end, bridge = runtime()
     payload = json.dumps(state, ensure_ascii=True).replace("<", "\\u003c")
+    bootmode = ',"mode":"edit"' if boot == "edit" else ""
     if nav is None:
         nav = '<a href="/portal">返回门户</a>' if portal else '<a href="/workbench">工作台</a>'
     nav += i18n.button(None)
@@ -159,7 +161,7 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None)
     bar += '<output id="saveStatus" aria-live="polite">正在载入展厅…</output></nav>'
     bar += '<script src="/lang.js"></script>'
     data = (before + bar + f'<script type="application/json" id="hallState">{payload}</script>'
-            + f'<script nonce="{nonce}" id="__main">window.__PRESET={{locked:{str(mode!="edit").lower()}}};\n'
+            + f'<script nonce="{nonce}" id="__main">window.__PRESET={{locked:{str(mode!="edit").lower()}{bootmode}}};\n'
             + 'const v2Local={data:new Map(),getItem(k){return this.data.get(k)??null},setItem(k,v){this.data.set(k,v)}};\n'
             + 'const startRoam=JSON.parse(document.getElementById("hallState").textContent).config.roam;if(startRoam)v2Local.setItem("roam_settings",JSON.stringify(startRoam));\n'
             + 'const startGuide=JSON.parse(document.getElementById("hallState").textContent).config.guide;if(startGuide)v2Local.setItem("guide_cfg_v1",JSON.stringify(startGuide));\n'
@@ -172,8 +174,8 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None)
     return data, csp
 
 
-def scene_page(h, row, mode, assets=(), *, studio=False, portal=False, nav=None):
-    data, csp = scene_html(h, row, mode, assets, studio=studio, portal=portal, nav=nav)
+def scene_page(h, row, mode, assets=(), *, studio=False, portal=False, nav=None, boot=None):
+    data, csp = scene_html(h, row, mode, assets, studio=studio, portal=portal, nav=nav, boot=boot)
     send(h, data, "text/html; charset=utf-8", csp)
 
 
@@ -348,6 +350,38 @@ def handle(h, db, user, post):
         policy = "default-src 'none'; script-src 'self' 'unsafe-eval'" if h.path.endswith("/scene-worker.js") else None
         # Runtime files only change with a new program version; revalidate by ETag after a week.
         return send(h, raw, mime, policy, cache="private, max-age=604800", etag=etag, packed=packed or False)
+    base = re.fullmatch(r"/scene/base-(edit|preview|config|publish)", h.path)
+    if base:
+        if not user or user["role"] != "platform":
+            raise SceneError(403, "仅平台管理员可编辑「基础库」。")
+        mode = base[1]
+        if post != (mode in ("config", "publish")):
+            raise SceneError(405, "操作方式不正确。")
+        cfg_text = bases.text(db)
+        if not cfg_text:
+            raise SceneError(404, "基础库尚未初始化。")
+        row = {"id": "base", "name": "基础库 · 数字人装配", "draft": cfg_text,
+               "revision": bases.revision(db), "logo": None,
+               "live_revision": None, "live_config": None, "live_logo": None}
+        if not post:
+            assets = library.catalog(db, user["company"] or 0)     # 平台素材属于设计室公司 0
+            return scene_page(h, row, "edit", assets, studio=True, boot="edit")
+        size = h.headers.get("Content-Length", "")
+        if not re.fullmatch(r"[0-9]{1,8}", size) or int(size) > MAX_UPLOAD:
+            raise SceneError(413, "基础库配置过大。")
+        if h.headers.get("If-Match", "") != str(row["revision"]):
+            raise SceneError(409, "基础库已被其他人修改，请刷新后重试。")
+        if mode == "publish":
+            send(h, json.dumps({"rev": row["revision"]}).encode(), "application/json")
+            return
+        cfg, refs = checked_config(h.read_body(int(size)))
+        if refs:
+            raise SceneError(400, "基础库请使用平台素材库里的素材，不要引用编号。")
+        rev = bases.save(db, json.dumps(cfg, ensure_ascii=False))
+        releases.audit(db, None, user["login"], "保存基础库", "数字人装配")
+        db.commit()                                  # 与 /scene/<id>-config 一样显式提交
+        send(h, json.dumps({"rev": rev}).encode(), "application/json")
+        return
     match = re.fullmatch(r"/scene/([1-9]\d{0,14})-(edit|preview|live|logo|config|publish)", h.path)
     if not match:
         raise SceneError(404, "找不到展厅。")

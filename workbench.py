@@ -20,6 +20,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 from urllib.request import urlopen
+import bases
 import scene
 import library
 import license
@@ -107,6 +108,8 @@ def initialize():
         releases.migrate(db)
         studio.migrate(db)
         plans.migrate(db)
+        bases.migrate(db)
+        bases.seed(db, (ROOT / "standard.json").read_text("utf-8"))
         license.migrate(db)
         package.migrate(db)
         portal.migrate(db)
@@ -697,7 +700,8 @@ def home(db, user):
             ("模板", f"{len(templates)} 个 · 已发布 {len(published)}"),
             ("素材占用", f"{used_total/library.MIB:.2f} MiB"),
             ("授权", {"valid": "有效", "expired": "已过期", "invalid": "无效", "none": "未安装"}[state["state"]]),
-        ]) + ui.actions(ui.btn("平台模板素材库", "/library"),
+        ]) + ui.actions(ui.btn("基础库（数字人装配）", "/base"),
+                        ui.btn("平台模板素材库", "/library", ghost=True),
                         ui.btn("行业门户配置", "/portal-admin", ghost=True),
                         ui.btn("预览门户", "/portal", ghost=True)), cls="lead")
 
@@ -851,6 +855,49 @@ def guide_defaults(cfg):
         "followLogo": g.get("followLogo") is not False,
         "strap": bool(g.get("strap")),
     }
+
+
+def base_page(db):
+    """平台：基础库（新建模板/展厅从这里继承，含数字人胸牌装配）。"""
+    base = bases.row(db)
+    cfg = bases.config(db) or {}
+    guide = cfg.get("guide") or {}
+    rig = guide.get("rig") or {}
+
+    def spec(gender, title):
+        r = rig.get(gender) or {}
+        sz = r.get("size") if isinstance(r.get("size"), list) and len(r.get("size")) == 2 else \
+            [guide.get("badgeWidth", 85), guide.get("badgeHeight", 37)]
+        pos = r.get("pos") if isinstance(r.get("pos"), list) else [0, 0, 0]
+        rot = r.get("rot") if isinstance(r.get("rot"), list) else [0, 0, 0]
+        state = "已设置（模板继承这一套）" if r.get("set") else "未单独设置：车间默认为「贴合身体」的自动位置"
+        return (f'<p><b>{title}</b> · {state}<br>'
+                f'挂接点 {escape(str(r.get("attach") or "bip01spine2"))}'
+                f' · 尺寸 {sz[0]}×{sz[1]} mm'
+                f' · 位移 {pos[0]}, {pos[1]}, {pos[2]} mm'
+                f' · 旋转 {rot[0]}, {rot[1]}, {rot[2]}°</p>')
+
+    body = ui.section("数字人 · 胸牌装配",
+                      ui.hint("这是平台级装配规格：新建模板与新展厅直接继承；模板与企业都不能改这里。"
+                              "在 3D 里可以点选胸牌，直接拖动、Shift 拖动旋转、滚轮缩放。")
+                      + spec("female", "女士 · 小艾") + spec("male", "男士 · 小安")
+                      + ui.actions(ui.btn("进入 3D 调整（基础库）", "/scene/base-edit"),
+                                   ui.btn("工作台", "/workbench", ghost=True)))
+    body += ui.section("基础库内容",
+                       ui.pills([
+                           ("布局部件", f"{len(cfg.get('layout') or [])} 件"),
+                           ("三维展品", f"{len(cfg.get('exhibits') or [])} 件"),
+                           ("素材引用", f"{len(cfg.get('resources') or {})} 个"),
+                           ("材质覆盖", f"{len(cfg.get('materialOverrides') or [])} 处"),
+                           ("修订", f"V{base['revision'] if base else 0}"),
+                       ])
+                       + ui.hint("基础库里的一切都会被子模板/子展厅继承："
+                                 "空间与造型墙、展具与展台、材质与贴图、灯光氛围，以及数字人胸牌装配。"
+                                 "要新增基础物件，直接在这里「进入 3D 调整」里布置即可（后续会再拆出更细的「基础物件库」）。"))
+    body += ui.section("继承与权限",
+                       "<p>模板 / 展厅：<b>只继承、不能覆盖</b>（要改就改这里，全平台一致）。</p>"
+                       "<p>企业管理员：只能更换胸牌图片、职位文字、姓名与「是否跟随展厅 Logo」。</p>")
+    return body
 
 
 def guide_manage(db, user, path, data):
@@ -1018,7 +1065,7 @@ def create_record(db, user, action, data):
         releases.audit(db,user["company"],user["login"],"添加会员",data["login"])
     elif action == "template":
         if data.get("source") == "standard":
-            cfg = (ROOT / "standard.json").read_text("utf-8")
+            cfg = bases.text(db) or (ROOT / "standard.json").read_text("utf-8")
         elif data.get("source") == "custom":
             cfg = data.get("config", "")
         else:
@@ -1338,6 +1385,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise Notice(403, "仅企业管理员可查看门户流量。")
                 return self.reply(200, ui.page_header("门户流量", form("logout", "", "退出"))
                                   + stats_page(db, user),
+                                  seo={"robots": "noindex,nofollow"})
+            if not post and self.path == "/base":
+                if not user or user["role"] != "platform":
+                    raise Notice(403, "仅平台管理员可打开基础库。")
+                return self.reply(200, ui.page_header("基础库", form("logout", "", "退出"))
+                                  + base_page(db),
                                   seo={"robots": "noindex,nofollow"})
             if not post and self.path == "/guide.js":
                 return scene.send(self, (ROOT / "guide.js").read_bytes(), "text/javascript")

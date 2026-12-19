@@ -13768,7 +13768,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         return{instance:t.userData.uid,type:n.kind,file:n.file,fit:n.fit,rotY:n.rotY,height:n.height,scale:kc(t).scale.x}
       }),screens:WM().filter(t=>t.userData.video).map(t=>({instance:qm(t).userData.uid,video:t.userData.videoName,fit:t.userData.fit})),clones:Di.filter(t=>t.userData.clone).map(t=>({code:t.userData.code,instance:t.userData.uid,y:+t.position.y.toFixed(3)})),posters:Di.filter(t=>t.userData.poster).map(t=>({instance:t.userData.uid,format:t.userData.poster.fmt,w:t.userData.poster.w,h:t.userData.poster.h})),materialOverrides:i,cameraShots:Un.map(t=>({name:t.n,pos:t.p,target:t.t,fov:t.f})),
       // 数字人导购（胸牌 / 形象）：写进草稿与发布版；胸牌图片走 resources.badge
-      guide:(function(){try{const c=window.ShowroomGuide&&window.ShowroomGuide.config;if(!c)return undefined;return {name:c.name||'',gender:c.gender,badgeTitle:c.badgeTitle||'',badgeFinish:c.badgeFinish,badgeWidth:c.badgeWidth,badgeHeight:c.badgeHeight,badgeX:c.badgeX,badgeY:c.badgeY,badgeZ:c.badgeZ,followLogo:!!c.followLogo,show:!!c.show,logo:null};}catch(e){return undefined}})()
+      guide:(function(){try{const c=window.ShowroomGuide&&window.ShowroomGuide.config;if(!c)return undefined;return {name:c.name||'',gender:c.gender,badgeTitle:c.badgeTitle||'',badgeFinish:c.badgeFinish,badgeWidth:c.badgeWidth,badgeHeight:c.badgeHeight,badgeX:c.badgeX,badgeY:c.badgeY,badgeZ:c.badgeZ,followLogo:!!c.followLogo,show:!!c.show,logo:null,strap:!!c.strap,rig:c.rig||{}};}catch(e){return undefined}})()
     };
     return e
   }
@@ -14076,6 +14076,8 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
   });
   if(DEV!=="desktop")buildMobileUI();
   if(window.__PRESET&&!EMBED)applyPreset(window.__PRESET.cfg,window.__PRESET.images);
+  // 基础库等页面开局即编辑模式
+  if(window.__PRESET&&window.__PRESET.mode==="edit")setTimeout(()=>{try{typeof Jm==="function"&&Jm("edit")}catch(e){}},260);
   if(LOCKED){
     document.body.classList.add("locked"),Jm("view");
     let a=W("panelSub");a&&(a.textContent="\u70B9\u51FB\u90E8\u4EF6\u5FEB\u901F\u8FDB\u5165 \u00B7 \u53CC\u51FB\u73AF\u7ED5\u67E5\u770B")
@@ -15498,6 +15500,8 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     const DEF = {
       tourNotes: {},
  badgeTitle:"产品顾问",badgeWidth:85,badgeHeight:37,badgeX:0,badgeY:0,badgeZ:0,badgeFinish:"white",strap:false,
+      // 基础库规格：男女各一套「挂接点骨骼 + 相对位移(mm)/旋转(deg)/胸牌尺寸(mm)」
+      rig:{},
       show: true, gender: "female", motion: "auto", name: "", voice: true, followLogo: true, logo: null,
       greet: "您好，欢迎来到我们的数字展厅！我是您的导购{name}。我可以带您参观，也可以为您介绍展品。",
       contact: "电话：请在设置里填写\n邮箱：请在设置里填写\n地址：请在设置里填写"
@@ -15716,6 +15720,19 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     // 把胸牌 + 挂带挂到胸前（跟骨骼/躯干一起动）；用「身体自己」的朝向算，不受人物当前位置影响
     function chestBadge(parent, model, gender, bones) {
       model.updateMatrixWorld(true);
+      // 基础库规格优先：挂到指定骨骼 + 应用位移/旋转/尺寸（企业侧只继承，不可改）
+      const RIG = rigOf(gender, false);
+      if (RIG && RIG.set) {
+        const host = rigHost(bones, parent, RIG);
+        const ws = Math.abs(host.getWorldScale(new T()).x) || 1;
+        const K = 1 / ws;
+        const badge = new We(new Mn(.085, .037), new Hn({ map: badgeTexture(), roughness: .45,
+                                                          polygonOffset: true, polygonOffsetFactor: -2 }));
+        badge.name = "guide_badge"; badge.castShadow = false;
+        host.add(badge);
+        applyRig(badge, RIG, K);
+        return { badge, lanyard: null, rig: RIG, host, k: K };
+      }
       // Body facing comes from the anchor (+Z is where the guide looks). The GLB root usually
       // carries an axis-conversion rotation, so it must not be used as the body basis.
       const mq = anchor.getWorldQuaternion(new zt());
@@ -15782,8 +15799,140 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       parent.add(badge); if (lanyard) parent.add(lanyard);
       return { badge, lanyard };
     }
+    // ---- 基础库规格（胸牌挂接点 + 变换，男女各一套） ----
+    const boneKey = raw => String(raw || "").toLowerCase().replace(/[ _]/g, "");
+    function rigOf(gender, create) {
+      const g = gender || CFG.gender;
+      CFG.rig = CFG.rig || {};
+      if (!CFG.rig[g] && create) {
+        CFG.rig[g] = { attach: "bip01spine2", pos: [0, 0, 0], rot: [0, 0, 0],
+                       size: [CFG.badgeWidth || 85, CFG.badgeHeight || 37], set: false };
+      }
+      return CFG.rig[g] || null;
+    }
+    function rigSize(r) {
+      const s2 = (r && Array.isArray(r.size) && r.size.length === 2) ? r.size : [CFG.badgeWidth, CFG.badgeHeight];
+      return [Math.max(20, +s2[0] || 85), Math.max(10, +s2[1] || 37)];
+    }
+    function rigHost(bones, fallback, r) {
+      try {
+        const k = r && r.attach ? String(r.attach) : "";
+        if (bones && k && bones[k]) return bones[k];
+        if (bones && r && r.attach && bones[boneKey(r.attach)]) return bones[boneKey(r.attach)];
+      } catch (e) { }
+      return fallback;
+    }
+    function applyRig(badge, r, K) {
+      if (!badge || !r || !r.set) return false;
+      const p = r.pos || [0, 0, 0], q = r.rot || [0, 0, 0], sz = rigSize(r);
+      badge.position.set((+p[0] || 0) / 1000 * K, (+p[1] || 0) / 1000 * K, (+p[2] || 0) / 1000 * K);
+      const e = new ar((+q[0] || 0) * Math.PI / 180, (+q[1] || 0) * Math.PI / 180, (+q[2] || 0) * Math.PI / 180, "XYZ");
+      badge.quaternion.setFromEuler(e);
+      badge.scale.set(sz[0] / 85 * K, sz[1] / 37 * K, K);
+      badge.userData.rig = r; badge.userData.k = K;
+      return true;
+    }
+    // ---- 胸牌 3D 调整（编辑模式 + 平台/基础库）：点选胸牌直接拖/转/缩放 ----
+    const BADGE = { on: false, mode: "move", drag: null };
+    const bonesOf = () => { try { return (avatar && avatar.userData.rb && avatar.userData.rb.bones) || null; } catch (e) { return null; } };
+    const boneKeyOf = obj => { const bs = bonesOf(); if (!bs) return null; for (const k in bs) if (bs[k] === obj) return k; return null; };
+    const badgeMesh = () => (avatar && avatar.userData.parts && avatar.userData.parts.badge) || null;
+    const badgeK = b => (b && b.userData && Math.abs(b.userData.k) > 1e-6) ? Math.abs(b.userData.k) : 1;
+    function badgeInfo() {
+      const R = rigOf(CFG.gender, true), sz = rigSize(R), p = R.pos || [0, 0, 0], q = R.rot || [0, 0, 0];
+      const r1 = v => Math.round((+v || 0) * 10) / 10;
+      return { text: `${sz[0]}×${sz[1]} mm ｜ 位移 ${r1(p[0])}, ${r1(p[1])}, ${r1(p[2])} mm ｜ 旋转 ${r1(q[0])}, ${r1(q[1])}, ${r1(q[2])}°` };
+    }
+    function updateBadgeInfo() { const el = panel.querySelector("#gdBadgeInfo"); if (el) el.textContent = badgeInfo().text; }
+    function boneOptions() {
+      const bs = bonesOf(); if (!bs) return '<option value="">（写实模型加载后可选）</option>';
+      const cur = (rigOf(CFG.gender, false) || {}).attach || "";
+      const keys = Object.keys(bs).sort();
+      return keys.map(k => `<option value="${k}"${k === cur ? " selected" : ""}>${k.replace(/^bip01/, "")}</option>`).join("");
+    }
+    function captureBadge(quiet) {
+      const b = badgeMesh(); if (!b) { if (!quiet) toast("胸牌还没准备好"); return false; }
+      const host = b.parent, K = badgeK(b), R = rigOf(CFG.gender, true);
+      R.attach = boneKeyOf(host) || R.attach;
+      R.pos = [b.position.x / K * 1000, b.position.y / K * 1000, b.position.z / K * 1000].map(v => Math.round(v * 10) / 10);
+      const e = new ar().setFromQuaternion(b.quaternion, "XYZ");
+      R.rot = [e.x, e.y, e.z].map(v => Math.round(v * 180 / Math.PI * 10) / 10);
+      R.size = [Math.round(b.scale.x / K * 85), Math.round(b.scale.y / K * 37)];
+      R.set = true; save();
+      return true;
+    }
+    function badgeRay(cx, cy) {
+      const r = jn.getBoundingClientRect(), ndc = new $();
+      ndc.set((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1);
+      const ray = new rc(); ray.setFromCamera(ndc, Be); return ray;
+    }
+    function badgeHit(cx, cy) {
+      const b = badgeMesh(); if (!b) return null;
+      try { return badgeRay(cx, cy).intersectObject(b, false)[0] || null; } catch (e) { return null; }
+    }
+    function badgeEditToggle(on) {
+      BADGE.on = on === undefined ? !BADGE.on : !!on;
+      if (BADGE.on) {
+        if (!captureBadge(true)) { BADGE.on = false; toast("胸牌还没准备好"); }
+        else { const R = rigOf(CFG.gender, true); const b = badgeMesh(); applyRig(b, R, badgeK(b)); }
+      }
+      render();
+    }
+    addEventListener("pointerdown", e => {
+      if (!BADGE.on || e.target !== jn) return;
+      const hit = badgeHit(e.clientX, e.clientY); if (!hit) return;
+      e.stopImmediatePropagation(); e.preventDefault();
+      try { jn.setPointerCapture(e.pointerId); } catch (er) { }
+      const b = badgeMesh();
+      const nrm = new T(0, 0, 1).applyQuaternion(Be.quaternion);
+      BADGE.drag = { id: e.pointerId, mode: e.shiftKey ? "rotate" : (BADGE.mode === "rotate" ? "rotate" : "move"),
+                     plane: new An().setFromNormalAndCoplanarPoint(nrm, b.getWorldPosition(new T())),
+                     lastX: e.clientX, lastY: e.clientY, prev: null };
+    }, true);
+    addEventListener("pointermove", e => {
+      const D = BADGE.drag; if (!D || e.pointerId !== D.id) return;
+      const b = badgeMesh(); if (!b) return;
+      e.stopImmediatePropagation(); e.preventDefault();
+      const R = rigOf(CFG.gender, true), K = badgeK(b);
+      if (D.mode === "rotate") {
+        const dx = e.clientX - D.lastX, dy = e.clientY - D.lastY;
+        D.lastX = e.clientX; D.lastY = e.clientY;
+        const q = R.rot || [0, 0, 0];
+        R.rot = [Math.round((q[0] + dy * .5) * 10) / 10, Math.round((q[1] + dx * .5) * 10) / 10, q[2] || 0];
+      } else {
+        const p = new T();
+        if (!badgeRay(e.clientX, e.clientY).ray.intersectPlane(D.plane, p)) return;
+        if (!D.prev) D.prev = p.clone();
+        const dW = p.clone().sub(D.prev); D.prev = p.clone();
+        const inv = new Fe().copy(b.parent.matrixWorld).invert();
+        const dL = dW.clone().applyMatrix4(inv).sub(new T().applyMatrix4(inv)).multiplyScalar(1000 / K);
+        const q = R.pos || [0, 0, 0];
+        R.pos = [Math.round((q[0] + dL.x) * 10) / 10, Math.round((q[1] + dL.y) * 10) / 10, Math.round((q[2] + dL.z) * 10) / 10];
+      }
+      R.set = true; applyRig(b, R, K); updateBadgeInfo();
+    }, true);
+    const badgeDragEnd = e => {
+      const D = BADGE.drag; if (!D || (e.pointerId !== undefined && e.pointerId !== D.id)) return;
+      BADGE.drag = null; save(); render();
+    };
+    addEventListener("pointerup", badgeDragEnd, true);
+    addEventListener("pointercancel", badgeDragEnd, true);
+    addEventListener("wheel", e => {
+      if (!BADGE.on || e.target !== jn) return;
+      if (!badgeHit(e.clientX, e.clientY)) return;
+      e.stopImmediatePropagation(); e.preventDefault();
+      const b = badgeMesh(), R = rigOf(CFG.gender, true), K = badgeK(b), sz = rigSize(R);
+      const f = e.deltaY < 0 ? 1.05 : 1 / 1.05;
+      R.size = [Math.round(Math.max(40, Math.min(200, sz[0] * f))), Math.round(Math.max(20, Math.min(160, sz[1] * f)))];
+      R.set = true; refreshBadge(); updateBadgeInfo();
+    }, { capture: true, passive: false });
+
     function refreshBadge() { if(!avatar)return;const b=avatar.userData.parts.badge;if(!b)return;b.material.map?.dispose();b.material.map=badgeTexture();b.material.needsUpdate=true;adjustBadge(b); }
-    function adjustBadge(b){const v=(k,d,l,h)=>Math.max(l,Math.min(h,Number.isFinite(+CFG[k])?+CFG[k]:d));if(!b.userData.base)b.userData.base=b.position.clone();b.position.copy(b.userData.base);const off=new T(v('badgeX',0,-50,50)/1000,v('badgeY',0,-50,50)/1000,v('badgeZ',0,-20,50)/1000).applyQuaternion(b.quaternion);b.position.add(off);const K=Math.abs(b.userData.k)>1e-6?b.userData.k:1;b.scale.set(v('badgeWidth',85,40,140)/85*K,v('badgeHeight',37,20,80)/37*K,K);const L=avatar&&avatar.userData.parts&&avatar.userData.parts.lanyard;if(L){L.position.copy(b.position);L.quaternion.copy(b.quaternion);const LK=Math.abs(L.userData.k)>1e-6?L.userData.k:1;L.scale.setScalar(LK);}}
+    function adjustBadge(b){
+      const R=rigOf(CFG.gender,false);
+      if(R&&R.set&&b.userData&&b.userData.rig===R){applyRig(b,R,Math.abs(b.userData.k)>1e-6?b.userData.k:1);
+        const L0=avatar&&avatar.userData.parts&&avatar.userData.parts.lanyard;if(L0){L0.position.copy(b.position);L0.quaternion.copy(b.quaternion);}return;}
+      const v=(k,d,l,h)=>Math.max(l,Math.min(h,Number.isFinite(+CFG[k])?+CFG[k]:d));if(!b.userData.base)b.userData.base=b.position.clone();b.position.copy(b.userData.base);const off=new T(v('badgeX',0,-50,50)/1000,v('badgeY',0,-50,50)/1000,v('badgeZ',0,-20,50)/1000).applyQuaternion(b.quaternion);b.position.add(off);const K=Math.abs(b.userData.k)>1e-6?b.userData.k:1;b.scale.set(v('badgeWidth',85,40,140)/85*K,v('badgeHeight',37,20,80)/37*K,K);const L=avatar&&avatar.userData.parts&&avatar.userData.parts.lanyard;if(L){L.position.copy(b.position);L.quaternion.copy(b.quaternion);const LK=Math.abs(L.userData.k)>1e-6?L.userData.k:1;L.scale.setScalar(LK);}}
     async function loadReal(gen,g){const ctrl=new AbortController();rbAbort=ctrl;try{rbStatus='加载写实模型';rbMark(gen,'start',{gender:g});const emb=window.__ROCKETBOX?.[g];let buf;if(emb){const bytes=Uint8Array.from(atob(emb),x=>x.charCodeAt(0));buf=bytes.buffer;}else{const r=await fetch(new URL('../assets/rocketbox/web/business-'+g+'-01.glb',location.href),{signal:ctrl.signal});if(!r.ok)throw Error('HTTP '+r.status);buf=await r.arrayBuffer();rbMark(gen,"download",{bytes:buf.byteLength});}if(gen!==rbGeneration||ctrl.signal.aborted){rbMark(gen,"stale-before-parse");return;}const loader=await window.ShowroomCreateAvatarLoader();if(gen!==rbGeneration||ctrl.signal.aborted){rbMark(gen,"stale-before-parse");return;}const gl=await new Promise((ok,no)=>loader.parse(buf,'',ok,no));rbMark(gen,"parsed");if(gen!==rbGeneration||ctrl.signal.aborted){releaseAvatarTree(gl.scene);rbMark(gen,"stale-parsed-released");return;}const model=gl.scene,root=new Xe(),bones={},morph=[];root.name='guide_avatar';root.add(model);model.traverse(o=>{o.userData.guide=true;if(o.isBone)bones[o.name.replace(/[ _]/g,'').toLowerCase()]=o;if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false;if(o.morphTargetDictionary)morph.push(o);}});const B=n=>bones['bip01'+n.toLowerCase()];const head=B('Head'),spine=B('Spine2');if(!head||!spine)throw Error('Bip01 skeleton missing');const bd=chestBadge(spine,model,g,bones);root.userData.parts={head,badge:bd.badge,lanyard:bd.lanyard};const rest={};for(const k in bones)rest[k]=bones[k].quaternion.clone();root.userData.rb={bones,rest,morph,root:model,blinkNext:0,blinkStart:-100};for(const mesh of morph)mesh.morphTargetInfluences?.fill(0);if(avatar){anchor.remove(avatar);releaseAvatarTree(avatar);}avatar=root;anchor.add(root);refreshBadge();rbStatus='写实模型已加载';rbMark(gen,'mounted');AV.ready=false;AV.sets={};AV.cur='';AV.from=null;AV.fade=1;avLoad(root.userData.rb,CFG.gender,gen);if(!panel.hidden)render();}catch(e){if(ctrl.signal.aborted||gen!==rbGeneration){rbMark(gen,"cancelled");return;}if(gen===rbGeneration){rbStatus='写实模型加载失败: '+e.message;console.warn(rbStatus);if(!panel.hidden)render();}}finally{if(rbAbort===ctrl)rbAbort=null;}}
     // v14.7 motion controller: time-based blending, independent of render FPS.
     // 走路由「实际位移速度」驱动相位：步频/步幅与身体移动一致，脚底才不会打滑。
@@ -16102,7 +16251,15 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         h += `<div class="gdMsg">${esc(CFG.contact)}</div><div class="gdBtns"><button type="button" data-gd="home">返回</button><button type="button" class="pri" data-gd="copy">复制联系方式</button></div>`;
       }
       if (edit) {
-        h += `<div class="gdSec">导购设置（编辑模式可见）</div><div class="gdSet"><div class="gdSec">v14.2 动作预览（原地）</div><div class="gdBtns">${[["idle","待机"],["wave","招手"],["nod","点头"],["explain","讲解"],["walk","步态预演"],["turn","转身预演"]].map(([k,n])=>`<button type="button" data-gd="motion-${k}">${n}</button>`).join("")}</div><p>${esc(rbStatus)}</p><label>职位</label><input type="text" data-gdk="badgeTitle" value="${esc(CFG.badgeTitle)}"><label>胸牌底色</label><button type="button" data-gd="badge-finish">${CFG.badgeFinish}</button>${PLATFORM ? [["badgeWidth","宽度",40,140],["badgeHeight","高度",20,80],["badgeX","左右",-50,50],["badgeY","上下",-50,50],["badgeZ","前后",-20,50]].map(([k,n,a,b])=>`<label>${n} mm</label><input type="range" data-gdk="${k}" min="${a}" max="${b}" value="${CFG[k]}">`).join("") + `<label class="ck"><input type="checkbox" data-gdk="strap" ${CFG.strap ? "checked" : ""}> 胸牌挂带（实验）</label>` : `<div class="gdSec">胸牌大小与位置由平台统一设置；企业可换胸牌图片与文字</div>`}
+        h += `<div class="gdSec">导购设置（编辑模式可见）</div><div class="gdSet"><div class="gdSec">v14.2 动作预览（原地）</div><div class="gdBtns">${[["idle","待机"],["wave","招手"],["nod","点头"],["explain","讲解"],["walk","步态预演"],["turn","转身预演"]].map(([k,n])=>`<button type="button" data-gd="motion-${k}">${n}</button>`).join("")}</div><p>${esc(rbStatus)}</p><label>职位</label><input type="text" data-gdk="badgeTitle" value="${esc(CFG.badgeTitle)}"><label>胸牌底色</label><button type="button" data-gd="badge-finish">${CFG.badgeFinish}</button>${PLATFORM ? `<div class="gdSec">基础库 · 胸牌装配（男女各一套，新建模板自动继承）</div>
+          <div class="gdBtns"><button type="button" class="${BADGE.on ? "pri" : ""}" data-gd="badge-edit">${BADGE.on ? "结束 3D 调整" : "3D 调整胸牌"}</button><button type="button" data-gd="badge-capture">取自当前姿态</button></div>
+          ${BADGE.on ? `<label>挂接点（骨骼）</label><select data-gdk="badge-attach">${boneOptions()}</select>
+          <label>正在调：<b>${CFG.gender === "male" ? "男士" : "女士"}</b> 这一套（换性别后各调一套）</label>
+          <div class="seg2"><button type="button" class="${BADGE.mode !== "rotate" ? "on" : ""}" data-gd="badge-mode-move">平移</button><button type="button" class="${BADGE.mode === "rotate" ? "on" : ""}" data-gd="badge-mode-rotate">旋转</button><button type="button" data-gd="badge-reset">重置这套</button></div>
+          <label>尺寸 mm（宽 / 高）</label><input type="range" data-gd="badge-w" min="40" max="200" value="${rigSize(rigOf(CFG.gender, true))[0]}"><input type="range" data-gd="badge-h" min="20" max="160" value="${rigSize(rigOf(CFG.gender, true))[1]}">
+          <p id="gdBadgeInfo" class="gdSec">${badgeInfo().text}</p>
+          <div class="gdSec">主视图：拖动胸牌 = 平移 ｜ Shift + 拖动 = 旋转 ｜ 滚轮 = 缩放</div>
+          <label class="ck"><input type="checkbox" data-gdk="strap" ${CFG.strap ? "checked" : ""}> 胸牌挂带（实验）</label>` : `<div class="gdSec">点「3D 调整胸牌」后可在场景里直接拖动 / 旋转 / 缩放</div>`}` : `<div class="gdSec">胸牌大小与位置由平台统一设置；企业可换胸牌图片与文字</div>`}
           <div class="seg2"><button type="button" data-gd="g-female" class="${CFG.gender === "female" ? "on" : ""}">女士</button><button type="button" data-gd="g-male" class="${CFG.gender === "male" ? "on" : ""}">男士</button></div>
           <label>动作来源（真实 mocap 片段 / 程序化）</label>
           <div class="seg2"><button type="button" data-gd="m-auto" class="${CFG.motion !== "procedural" ? "on" : ""}">真实动作片段</button><button type="button" data-gd="m-proc" class="${CFG.motion === "procedural" ? "on" : ""}">程序化</button></div>
@@ -16154,6 +16311,10 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       else if(a==="badge-finish"){CFG.badgeFinish=CFG.badgeFinish==="white"?"silver":"white";save();refreshBadge();render();}
       else if (a === "g-female" || a === "g-male") { const g = a === "g-male" ? "male" : "female"; if (g !== CFG.gender) { CFG.gender = g; save(); rebuild(); refreshBadge(); render(); wave(); } }
       else if (a === "m-auto" || a === "m-proc") { const m = a === "m-proc" ? "procedural" : "auto"; if (m !== CFG.motion) { CFG.motion = m; save(); rebuild(); render(); } }
+      else if (a === "badge-edit") badgeEditToggle();
+      else if (a === "badge-capture") { if (captureBadge()) { const R = rigOf(CFG.gender, true), b = badgeMesh(); applyRig(b, R, badgeK(b)); toast("已按当前姿态记录"); render(); } }
+      else if (a === "badge-mode-move" || a === "badge-mode-rotate") { BADGE.mode = a === "badge-mode-rotate" ? "rotate" : "move"; render(); }
+      else if (a === "badge-reset") { const R = rigOf(CFG.gender, true); R.pos = [0, 0, 0]; R.rot = [0, 0, 0]; R.size = [CFG.badgeWidth || 85, CFG.badgeHeight || 37]; R.set = true; save(); rebuild(); refreshBadge(); render(); }
       else if (a === "logo") panel.querySelector("#gdLogoFile").click();
       else if (a === "reset") { CFG = Object.assign({}, DEF, { show: CFG.show }); save(); loadCustomLogo(); rebuild(); render(); }
     });
@@ -16162,6 +16323,9 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       if(e.target.dataset.note){const k=e.target.dataset.note;if(!noteUid)return;const v=e.target.type==='checkbox'?e.target.checked:e.target.type==='number'?Math.max(+e.target.min,Math.min(+e.target.max,Number(e.target.value)||+e.target.min)):e.target.value;CFG.tourNotes={...(CFG.tourNotes||{}),[noteUid]:{...note(noteUid),[k]:v}};save();return;}
 
       const k = e.target.dataset && e.target.dataset.gdk;
+      if (k === "badge-attach") {
+        const R = rigOf(CFG.gender, true); R.attach = e.target.value; R.set = true; save(); rebuild(); refreshBadge(); render(); return;
+      }
       if (e.target.id === "gdLogoFile") {
         const f = e.target.files[0]; if (!f) return;
         const im = new Image(); im.onload = () => {
@@ -16174,6 +16338,12 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       if (e.target.type === "checkbox") { CFG[k] = e.target.checked; save(); if (k === "show") anchor.visible = CFG.show; if (k === "followLogo") refreshBadge(); render(); }
     });
     panel.addEventListener("input", e => {
+      const gdKey = e.target.dataset && e.target.dataset.gd;
+      if (gdKey === "badge-w" || gdKey === "badge-h") {
+        const R = rigOf(CFG.gender, true), sz = rigSize(R);
+        R.size = gdKey === "badge-w" ? [+e.target.value, sz[1]] : [sz[0], +e.target.value];
+        R.set = true; refreshBadge(); updateBadgeInfo(); return;
+      }
       const k = e.target.dataset && e.target.dataset.gdk; if (!k || e.target.type === "checkbox") return;
       CFG[k] = e.target.value; save(); if(k.startsWith("badge"))refreshBadge();
       if (k === "name") { refreshBadge(); const b = panel.querySelector(".gdHd b"); b && (b.textContent = nameOf()); }
@@ -16371,7 +16541,12 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         const sc = p.badge.getWorldScale(new T());
         const nrm = new T(0, 0, 1).applyQuaternion(p.badge.getWorldQuaternion(new zt()));
         const cw = new T(); try { cw.copy(Be.position); } catch (e) { }
-        return { rel: [+rel.x.toFixed(3), +rel.y.toFixed(3), +rel.z.toFixed(3)], front: +rel.dot(fwd).toFixed(3),
+        let screen = null;
+        try {
+          const sp = bw.clone().project(Be), r = jn.getBoundingClientRect();
+          screen = [Math.round(r.left + (sp.x + 1) / 2 * r.width), Math.round(r.top + (1 - sp.y) / 2 * r.height)];
+        } catch (e) { }
+        return { screen, rel: [+rel.x.toFixed(3), +rel.y.toFixed(3), +rel.z.toFixed(3)], front: +rel.dot(fwd).toFixed(3),
                  worldScale: [+sc.x.toFixed(4), +sc.y.toFixed(4), +sc.z.toFixed(4)],
                  sizeM: [+(0.085 * sc.x).toFixed(3), +(0.037 * sc.y).toFixed(3)],
                  normal: [+nrm.x.toFixed(2), +nrm.y.toFixed(2), +nrm.z.toFixed(2)],
