@@ -15157,7 +15157,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     let lastFaceNdc = null;  // (comment trimmed)
     // 到站讲解时：镜头对着展品、把人物落在画面一侧（产品 + 讲解人），并收起漫游 HUD，
     // 画面更"满"（略收视野 + 更近的距离）。可在导览条上切换「正式画面 / 普通视角」。
-    const GTF={on:true,faceCam:true,faceSign:1,zoom:.78,safe:{x:.06,top:.05,bottom:.20},teleport:true,minDist:1.4,maxDist:6,fovMin:34,fovMax:78,personSide:1,personOut:.3,personOutPortrait:.5,artFill:.82,artFillPortrait:1,assist:true,assistFrac:.155,assistFracPortrait:.125,assistNdc:.63,assistFeetY:-.92,assistNdcPortrait:.62,assistFeetYPortrait:-.86,edgeNdc:.07,sideNdc:.78,sideNdcPortrait:.95,biasFallback:.22,flipFace:false,back0:.9,backR:.8,off0:.7,offR:.5,side:1,bias:.45,lookUp:.05,eyeUp:.18};
+    const GTF={on:true,faceCam:true,faceSign:1,zoom:.78,safe:{x:.06,top:.05,bottom:.20},teleport:true,minDist:1.4,maxDist:6,fovMin:34,fovMax:78,personSide:1,personOut:.3,personOutPortrait:.5,artFill:.82,artFillPortrait:1,assist:true,assistFrac:.19,assistFracPortrait:.115,assistNdc:.63,assistFeetY:-.985,assistNdcPortrait:.62,assistFeetYPortrait:-.90,thirdDist:2.05,thirdLookY:1.42,thirdEye:1.46,thirdFov:50,thirdFovPortrait:62,edgeNdc:.07,sideNdc:.78,sideNdcPortrait:.95,biasFallback:.22,flipFace:false,back0:.9,backR:.8,off0:.7,offR:.5,side:1,bias:.45,lookUp:.05,eyeUp:.18};
     window.ShowroomFormalShot=GTF;
     (function(){
       const st=document.createElement('style');
@@ -15179,6 +15179,20 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     const bar=document.createElement('div');bar.id='guidedTourBar';bar.hidden=true;bar.style.cssText='position:fixed;z-index:80;bottom:calc(12px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(94vw,660px);background:#fffffff0;border-radius:16px;padding:10px;box-sizing:border-box;box-shadow:0 4px 24px #0003;color:#18344a;font:14px sans-serif';
     bar.innerHTML='<div id="gtText" role="status" style="padding:5px 8px"></div><div style="display:flex;gap:6px;flex-wrap:wrap">'+[['first','第一人称'],['third','第三人称'],['formal','正式画面'],['pause','暂停/继续'],['next','下一站'],['stop','自由漫游']].map(([k,n])=>`<button type="button" data-gt="${k}" style="flex:1;min-height:44px;border:1px solid #cbd5e1;border-radius:10px;background:#f5f8fa;color:#153b55;white-space:nowrap">${n}</button>`).join('')+'</div>';document.body.appendChild(bar);
     const lightingButton=document.createElement('button');lightingButton.type='button';lightingButton.textContent='\u706F\u5149 / \u683C\u6805';lightingButton.style.cssText='min-height:36px;margin:4px 0';lightingButton.onclick=()=>{const box=document.getElementById('v4GuideSettings');if(box){box.open=!box.open;box.scrollIntoView({block:'nearest'});}};bar.appendChild(lightingButton);
+    const modeButton=document.createElement('button');
+    modeButton.type='button';modeButton.dataset.gt='mode';
+    modeButton.style.cssText='min-height:30px;padding:1px 9px;font-size:11px;line-height:1.2;border:1px solid #cbd5e1;border-radius:999px;background:#f5f8fa;color:#153b55;white-space:nowrap';
+    bar.appendChild(modeButton);
+    function tourModeUI(){
+      const walk=GTF.teleport===false;
+      modeButton.textContent=walk?'\uD83D\uDEB6 \u884C\u8D70':'\u27A4 \u76F4\u8FBE';
+      modeButton.title=walk?'\u5F53\u524D\uFF1A\u884C\u8D70\u6A21\u5F0F\uFF08\u5E26\u4F60\u4E00\u6B65\u6B65\u8D70\u8FC7\u53BB\uFF09\u00B7 \u70B9\u51FB\u5207\u6362\u4E3A\u76F4\u8FBE\u6A21\u5F0F':'\u5F53\u524D\uFF1A\u76F4\u8FBE\u6A21\u5F0F\uFF08\u76F4\u63A5\u5230\u4F4D\uFF09\u00B7 \u70B9\u51FB\u5207\u6362\u4E3A\u884C\u8D70\u6A21\u5F0F';
+      modeButton.setAttribute('aria-label',modeButton.title);modeButton.setAttribute('aria-pressed',String(walk));
+      modeButton.style.background=walk?'#d6eafa':'#f5f8fa';
+      return walk;
+    }
+    try{if(localStorage.getItem('showroom.tourMode')==='walk')GTF.teleport=false;}catch(e){}
+    tourModeUI();
     const gtText=t=>bar.querySelector('#gtText').textContent=t;
     function stopGuided(){if(!GT)return;gtShowOccluders(GT);GT.assistShown=false;try{const gd=guide();gd&&gd.presentEnd&&gd.presentEnd();}catch(e){}delete Be.observationTarget;GT=null;bar.hidden=true;document.body.classList.remove('gtPresent');applyFov();const gd=guide();gd?.silence();gd?.resetGuide();R.vel.set(0,0,0);R.path=null;R.keys.clear();}
     function startGuided(){if(GT)stopGuided();const gd=guide();if(!gd?.realistic||!gd.position()){cap('请先加载并显示写实导购');return false;}if(!R.on)enter();if(!R.on)return false;stopAuto();R.path=null;R.keys.clear();R.vel.set(0,0,0);const oldC=S.collide;S.collide=true;const p=gd.position(),f=nearestFree(p.x,p.z,20);S.collide=oldC;if(!f){cap('接待台附近没有可通行位置');return false;}const list=tourOrder().filter(s=>TOUR_CODES.test(s.p.code||'')&&contentFace(s.p.o)&&!gd.tourNote(s.p.o.userData.uid).skip).sort((a,b)=>(gd.tourNote(a.p.o.userData.uid).order??500)-(gd.tourNote(b.p.o.userData.uid).order??500));if(!list.length){cap('没有可参观展品');return false;}GT={x:f[0],z:f[1],yaw:Math.atan2(gd.forward().x,gd.forward().z),list,i:-1,path:null,j:0,wait:0,paused:false,view:'first',settled:false,cut:true};gd.moveGuide(GT.x,GT.z,GT.yaw);bar.hidden=false;gtNext();return true;}
@@ -15237,12 +15251,12 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     }
     function gtFade(){let el=document.getElementById('gtFade');if(!el){el=document.createElement('div');el.id='gtFade';el.style.cssText='position:fixed;inset:0;z-index:70;pointer-events:none;background:#fff;opacity:.55;transition:opacity .3s';document.body.appendChild(el);}el.style.opacity='.55';requestAnimationFrame(()=>{setTimeout(()=>{el.style.opacity='0'},40);});}
     function gtNext(){const g=GT;if(!g)return;const gd=guide();gd.silence();g.paused=false;g.path=null;g.wait=0;while(++g.i<g.list.length){const s=g.list[g.i];if(!TOUR_CODES.test(s.p.code||'')||!contentFace(s.p.o))continue;if(GTF.teleport){gtArriveAt(s);return;}const oldCollision=S.collide;S.collide=true;let path;try{path=findPath(g.x,g.z,s.x,s.z);}finally{S.collide=oldCollision;}if(path?.length && safeRoute(g.x,g.z,path)){const side=sideSpot(s);if(side){let leg=side,half=[(s.x+side[0])/2,(s.z+side[1])/2];if(!safeRoute(s.x,s.z,[leg]))leg=safeRoute(s.x,s.z,[half])?half:leg;path.push(leg);}g.path=path;g.j=0;g.settled=false;gtText('\u8DDF\u968F\u5BFC\u89C8 \xB7 '+(g.i+1)+' / '+g.list.length+' \xB7 '+s.p.name);gd.playMotion('walk');return;}}stopGuided();cap('导览结束，可自由参观');}
-    bar.addEventListener('click',e=>{const a=e.target.closest('[data-gt]')?.dataset.gt;if(!GT||!a)return;if(a==='stop')stopGuided();else if(a==='next')gtNext();else if(a==='pause'){GT.paused=!GT.paused;guide().playMotion(GT.paused?'idle':GT.path?'walk':'explain');if(GT.paused)guide().silence();else if(!GT.path)guide().narrate('现在来到'+GT.list[GT.i].p.name+'，请您参观。');gtText(GT.paused?'已暂停，点击继续':'继续导览');}else if(a==='formal'){GTF.on=!GTF.on;document.body.classList.toggle('gtPresent',GTF.on&&!GT.path);gtText(GTF.on?'正式画面：镜头对展品 · 人物在画面一侧':'普通视角');GTF.on&&!GT.path?applyFormalFov():applyFov();}else {GT.view=a;for(const b of bar.querySelectorAll('[data-gt=first],[data-gt=third]')){b.setAttribute('aria-pressed',String(b.dataset.gt===a));b.style.background=b.dataset.gt===a?'#d6eafa':'#f5f8fa';}} });
+    bar.addEventListener('click',e=>{const a=e.target.closest('[data-gt]')?.dataset.gt;if(!GT||!a)return;if(a==='stop')stopGuided();else if(a==='next')gtNext();else if(a==='mode'){GTF.teleport=!GTF.teleport;try{localStorage.setItem('showroom.tourMode',GTF.teleport?'teleport':'walk');}catch(e){}const walk=tourModeUI();gtText(walk?'\u884C\u8D70\u6A21\u5F0F\uFF1A\u5BFC\u8D2D\u4F1A\u5E26\u4F60\u4E00\u6B65\u6B65\u8D70\u8FC7\u53BB':'\u76F4\u8FBE\u6A21\u5F0F\uFF1A\u76F4\u63A5\u5230\u4E0B\u4E00\u7AD9');}else if(a==='pause'){GT.paused=!GT.paused;guide().playMotion(GT.paused?'idle':GT.path?'walk':'explain');if(GT.paused)guide().silence();else if(!GT.path)guide().narrate('现在来到'+GT.list[GT.i].p.name+'，请您参观。');gtText(GT.paused?'已暂停，点击继续':'继续导览');}else if(a==='formal'){GTF.on=!GTF.on;document.body.classList.toggle('gtPresent',GTF.on&&!GT.path);gtText(GTF.on?'正式画面：镜头对展品 · 人物在画面一侧':'普通视角');GTF.on&&!GT.path?applyFormalFov():applyFov();}else {GT.view=a;for(const b of bar.querySelectorAll('[data-gt=first],[data-gt=third]')){b.setAttribute('aria-pressed',String(b.dataset.gt===a));b.style.background=b.dataset.gt===a?'#d6eafa':'#f5f8fa';}} });
     function gtTick(dt){const g=GT,gd=guide();if(!g||!gd?.realistic||!gd.position()){stopGuided();return;}if(!g.paused){if(g.path){const p=g.path[g.j],dx=p[0]-g.x,dz=p[1]-g.z,d=Math.hypot(dx,dz);if(d<.035){g.j++;if(g.j>=g.path.length){g.path=null;const note=gd.tourNote(g.list[g.i].p.o.userData.uid);g.wait=Math.max(3,Math.min(180,Number(note.seconds)||6));g.arrivalYaw=Math.atan2(R.pos.x-g.x,R.pos.z-g.z);gd.playMotion('explain');const s=g.list[g.i];gd.narrate(note.text||'现在来到'+s.p.name+'，请您参观。');gtText('正在参观 · '+(note.title||s.p.name)+(note.text?' · '+note.text:''));}}else{const step=Math.min(d,dt*TOUR.speed);const nx=g.x+dx/d*step,nz=g.z+dz/d*step;if(!(g.unstickTo&&g.j===0&&p===g.unstickTo)&&!safeRoute(g.x,g.z,[[nx,nz]])){const stop=g.list[g.i],last=g.path[g.path.length-1],near=Math.hypot(last[0]-g.x,last[1]-g.z),L=(window.__tourReplans=window.__tourReplans||[]);if(g.j>=g.path.length-1&&(near<.6||d<.6)){g.j=g.path.length-1;g.path[g.j]=[g.x,g.z];L.push({station:g.i,kind:'arrive-near',dist:+near.toFixed(3)});return;}g.replans=(g.replans||0)+1;const oldC=S.collide;S.collide=true;let rp=null,f=null;try{f=nearestFree(g.x,g.z,6);rp=findPath(f?f[0]:g.x,f?f[1]:g.z,last[0],last[1]);if(rp&&f&&Math.hypot(f[0]-g.x,f[1]-g.z)>.01)rp=[[f[0],f[1]],...rp];}finally{S.collide=oldC;}const unstick=!!f&&Math.hypot(f[0]-g.x,f[1]-g.z)<.5;const ok=!!rp?.length&&(safeRoute(g.x,g.z,rp)||(unstick&&safeRoute(rp[0][0],rp[0][1],rp.slice(1))));L.push({station:g.i,kind:'replan',x:+g.x.toFixed(3),z:+g.z.toFixed(3),ok,unstick});if(g.replans<=3&&ok){g.path=rp;g.j=0;g.unstickTo=unstick?rp[0]:null;return;}gtText('路线受阻，已暂停，请选择下一站或自由漫游');g.paused=true;gd.playMotion('idle');return;}g.replans=0;g.x=nx;g.z=nz;g.yaw=lerpAng(g.yaw,Math.atan2(dx,dz),1-Math.exp(-dt*6));if(gd.motion!=='walk')gd.playMotion('walk');}}else{const s=g.list[g.i];g.yaw=lerpAng(g.yaw,g.arrivalYaw,1-Math.exp(-dt*3));g.wait-=dt;if(g.wait<=0){gtNext();return;}}}
       gd.moveGuide(g.x,g.z,g.yaw);const walking=!!g.path;
       g.assistD=0;
       let h,cx,cz,lookX,lookY,lookZ;
-      if(GTF.on){
+      if(GTF.on&&!walking){
   // (comment trimmed)
         document.body.classList.add('gtPresent');
         const s=g.list[g.i],E=(s&&s.p&&s.p.c)||{x:g.x,y:1.2,z:g.z};
@@ -15281,7 +15295,16 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         let back=clamp(GTF.back0+r*GTF.backR,1.0,2.9);
         let off=clamp(GTF.off0+r*GTF.offR,0.8,2.2);
         cx=g.x+ux*back+qx*GTF.side*off;cz=g.z+uz*back+qz*GTF.side*off;
-        lookX=g.x;lookY=1.35;lookZ=g.z;h=g.view==='third'?2.65:1.6;
+        if(g.view==='third'){
+          // Third person: camera faces the presenter's upper body (like a real host), exhibit beside.
+          const fx3=Math.sin(g.yaw),fz3=Math.cos(g.yaw),d3=clamp(GTF.thirdDist||2.05,1.1,2.8);
+          cx=g.x+fx3*d3;cz=g.z+fz3*d3;lookX=g.x;lookY=GTF.thirdLookY||1.45;lookZ=g.z;h=GTF.thirdEye||1.45;
+          const asp3=Be.aspect||innerWidth/innerHeight;
+          const vf=clamp(asp3<1?(GTF.thirdFovPortrait||62):(GTF.thirdFov||50),30,90);
+          if(Math.abs(Be.fov-vf)>.05){Be.fov=vf;Be.updateProjectionMatrix();}
+        }else{
+          lookX=g.x;lookY=1.35;lookZ=g.z;h=1.6;
+        }
       }
       if(!walking&&GTF.faceCam!==false)g.yaw=lerpAng(g.yaw,Math.atan2((R.pos.x-g.x)*GTF.faceSign,(R.pos.z-g.z)*GTF.faceSign),1-Math.exp(-dt*2.6));
       // 摄像机不做家具碰撞、也不绕路重规划（原来会因此抖动）：直接平滑过去，只夹在四周墙内侧。
