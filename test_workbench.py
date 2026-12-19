@@ -1706,7 +1706,8 @@ class PackageTest(PilotServer):
         self.assertIn("hallState", scene)
         # 访客页：右侧小三角 + 展开的横向工具条（风格 / 灯光 / 画质）
         for mark in ('id="visToolsBtn"', 'id="visTools"', "__visTools", "#visToolsBtn",
-                     "vtRow", "vtChip", "#themes .theme", "[data-lp]", "[data-q]"):
+                     "vtGroup", "vtParent", "vtKids", "vtChip", "#themes .theme",
+                     "[data-lp]", "[data-q]"):
             self.assertIn(mark, scene)
         self.assertNotIn('data-lang-toggle', scene)          # 访客页不显示语言切换
         # 设计室不受影响：有小三角的反面 —— 仍然有语言切换与部件面板

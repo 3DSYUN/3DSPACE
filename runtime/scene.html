@@ -12794,15 +12794,32 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       e.position.set(n,qn-.05,s),t.f.position.set(n,qn-.01,s),e.target.position.set(i.position.x+t.dt.x,e.target.position.y,i.position.z+t.dt.z)
     }
   }
+  // 三档灯光氛围拉开差距：
+  //   白天＝均匀日光（射灯关闭、灯带调暗）／展陈＝射灯聚焦展品、灯带全亮／夜间＝没有日光与射灯，只剩灯带自发光、整体压暗。
   var wm={
-    day:{sun:2.3,hemi:.45,env:.8,spot:18},show:{sun:1.25,hemi:.3,env:.55,spot:60},night:{sun:0,hemi:.06,env:.22,spot:85}
+    day:{sun:2.6,hemi:.55,env:.85,spot:0,glow:.3,intensity:.6,exposure:.98},
+    show:{sun:1.25,hemi:.3,env:.55,spot:60,glow:2.5,intensity:2.2,exposure:.92},
+    night:{sun:0,hemi:.04,env:.1,spot:0,glow:1.8,intensity:2.8,exposure:.5}
   },Er=!0,Tc=!0;
+  // 曝光变化要刷新材质 uniform 才生效，只在真正变化时做一次（点击氛围时才有开销）。
+  function SrExposure(i){
+    if(Ve.toneMappingExposure===i)return;
+    Ve.toneMappingExposure=i,
+    st.traverse(e=>{if(e.isMesh)for(const t of[].concat(e.material||[]))t.needsUpdate=!0})
+  }
   function La(){
-    Ut.intensity=Q.sun,qc.forEach(i=>i.intensity=Er?Q.spot:0),V.fixture.emissiveIntensity=Er?2.5:.1,rS()
+    let e=wm[Q.light]||wm.show;
+    Ut.intensity=Q.sun,qc.forEach(i=>i.intensity=Er?Q.spot:0),
+    V.fixture.emissiveIntensity=Er?(Q.glow==null?2.5:Q.glow):.1,   // 灯具自身发光跟着氛围走
+    SrExposure(e.exposure==null?.92:e.exposure),
+    rS()
   }
   function jc(i){
-    let e=wm[i];
-    Q.light=i,Q.sun=e.sun,Q.spot=e.spot,mm.intensity=e.hemi,st.environmentIntensity=e.env,La()
+    let e=wm[i]||wm.show;
+    Q.light=i,Q.sun=e.sun,Q.spot=e.spot,Q.glow=e.glow,
+    e.intensity!=null&&(Q.intensity=e.intensity),   // 灯带 / 天花光环也一起切换
+    mm.intensity=e.hemi,st.environmentIntensity=e.env,
+    typeof bi=="function"&&bi(),typeof is=="function"&&is(),La()
   }
   function Wu(i){
     qc.forEach(e=>{
