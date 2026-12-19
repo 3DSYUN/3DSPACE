@@ -15289,9 +15289,22 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     function refreshBadge() { if(!avatar)return;const b=avatar.userData.parts.badge;if(!b)return;b.material.map?.dispose();b.material.map=badgeTexture();b.material.needsUpdate=true;adjustBadge(b); }
     function adjustBadge(b){const v=(k,d,l,h)=>Math.max(l,Math.min(h,Number.isFinite(+CFG[k])?+CFG[k]:d));if(!b.userData.base)b.userData.base=b.position.clone();b.position.copy(b.userData.base);const off=new T(v('badgeX',0,-50,50)/1000,v('badgeY',0,-50,50)/1000,v('badgeZ',0,-20,50)/1000).applyQuaternion(b.quaternion);b.position.add(off);b.scale.set(v('badgeWidth',85,40,140)/85,v('badgeHeight',37,20,80)/37,1);}
     async function loadReal(gen,g){const ctrl=new AbortController();rbAbort=ctrl;try{rbStatus='加载写实模型';rbMark(gen,'start',{gender:g});const emb=window.__ROCKETBOX?.[g];let buf;if(emb){const bytes=Uint8Array.from(atob(emb),x=>x.charCodeAt(0));buf=bytes.buffer;}else{const r=await fetch(new URL('../assets/rocketbox/web/business-'+g+'-01.glb',location.href),{signal:ctrl.signal});if(!r.ok)throw Error('HTTP '+r.status);buf=await r.arrayBuffer();rbMark(gen,"download",{bytes:buf.byteLength});}if(gen!==rbGeneration||ctrl.signal.aborted){rbMark(gen,"stale-before-parse");return;}const loader=await window.ShowroomCreateAvatarLoader();if(gen!==rbGeneration||ctrl.signal.aborted){rbMark(gen,"stale-before-parse");return;}const gl=await new Promise((ok,no)=>loader.parse(buf,'',ok,no));rbMark(gen,"parsed");if(gen!==rbGeneration||ctrl.signal.aborted){releaseAvatarTree(gl.scene);rbMark(gen,"stale-parsed-released");return;}const model=gl.scene,root=new Xe(),bones={},morph=[];root.name='guide_avatar';root.add(model);model.traverse(o=>{o.userData.guide=true;if(o.isBone)bones[o.name.replace(/[ _]/g,'').toLowerCase()]=o;if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false;if(o.morphTargetDictionary)morph.push(o);}});const B=n=>bones['bip01'+n.toLowerCase()];const head=B('Head'),spine=B('Spine2');if(!head||!spine)throw Error('Bip01 skeleton missing');model.updateMatrixWorld(true);const wp=spine.getWorldPosition(new T()),x=g==='female'?.085:.1;const ray=new rc();ray.set(new T(x,wp.y+.012,2),new T(0,0,-1));const hit=ray.intersectObject(model,true)[0];const badge=new We(new Mn(.085,.037),new Hn({map:badgeTexture(),roughness:.45,polygonOffset:true,polygonOffsetFactor:-2}));spine.add(badge);badge.position.copy(spine.worldToLocal(new T(x,wp.y+.012,(hit?hit.point.z:.13)+.006)));badge.quaternion.copy(spine.getWorldQuaternion(new zt()).invert());root.userData.parts={head,badge};const rest={};for(const k in bones)rest[k]=bones[k].quaternion.clone();root.userData.rb={bones,rest,morph,root:model,blinkNext:0,blinkStart:-100};for(const mesh of morph)mesh.morphTargetInfluences?.fill(0);if(avatar){anchor.remove(avatar);releaseAvatarTree(avatar);}avatar=root;anchor.add(root);refreshBadge();rbStatus='写实模型已加载';rbMark(gen,'mounted');if(!panel.hidden)render();}catch(e){if(ctrl.signal.aborted||gen!==rbGeneration){rbMark(gen,"cancelled");return;}if(gen===rbGeneration){rbStatus='写实模型加载失败: '+e.message;console.warn(rbStatus);if(!panel.hidden)render();}}finally{if(rbAbort===ctrl)rbAbort=null;}}
-    // v14.2 motion controller: time-based blending, independent of render FPS.
-    const MOT={mode:'idle',start:0,duration:0,weights:{},last:0,phase:0,blinkAt:2.8,blinkStart:-1,jaw:0};
-    function resetAvatarMotionState(){MOT.mode='idle';MOT.start=performance.now()/1000;MOT.duration=0;MOT.weights={};MOT.last=0;MOT.phase=0;MOT.blinkAt=2.8;MOT.blinkStart=-1;MOT.jaw=0;WV.until=0;const G=avatar?.userData?.rb;if(G){G.blinkNext=0;G.blinkStart=-100;for(const m of G.morph||[])m.morphTargetInfluences?.fill(0);}}
+    // v14.7 motion controller: time-based blending, independent of render FPS.
+    // 走路由「实际位移速度」驱动相位：步频/步幅与身体移动一致，脚底才不会打滑。
+    const MOT={mode:'idle',start:0,duration:0,weights:{},last:0,phase:0,speed:0,px:0,pz:0,frozen:null,blinkAt:2.8,blinkStart:-1,jaw:0};
+    // 一个完整步态周期（左右各落一次脚）覆盖的米数；相位速度 = 速度 / 这个值。
+    const GAIT={cycle:1.0,hip:.30,bob:.020,sway:.013,pelvisYaw:.085,pelvisRoll:.048,
+                spineYaw:.13,lean:.05,arm:.32,armPhase:0,elbow:.18};
+    // 步态曲线（弧度；u=0 是左脚跟着地，u=0.5 右脚跟着地，u=1 回到左脚跟着地）。
+    // 髋：0=前摆最大 → 0.62 附近后伸最大（蹬地）→ 随后快速前摆；膝：支撑期小屈，摆动中期最大。
+    const GP={
+      hip:[[0,.30],[.12,.20],[.3,-.02],[.42,-.14],[.55,-.28],[.66,-.20],[.75,-.02],[.85,.14],[.95,.28],[1,.30]],
+      knee:[[0,.10],[.12,.34],[.3,.14],[.45,.05],[.58,.22],[.68,.46],[.8,.62],[.9,.32],[1,.10]],
+      ankle:[[0,.14],[.12,.02],[.3,-.04],[.5,-.14],[.62,-.32],[.72,-.10],[.85,.06],[1,.14]],
+      toe:[[0,0],[.5,0],[.62,.28],[.72,.10],[.85,0],[1,0]]
+    };
+    function gaitCurve(tbl,u){const n=tbl.length;let a=tbl[0],b=tbl[n-1];for(let i=0;i<n-1;i++){if(u>=tbl[i][0]&&u<=tbl[i+1][0]){a=tbl[i];b=tbl[i+1];break;}}const span=(b[0]-a[0])||1,t=(u-a[0])/span,s=t*t*(3-2*t);return a[1]+(b[1]-a[1])*s;}
+    function resetAvatarMotionState(){MOT.mode='idle';MOT.start=performance.now()/1000;MOT.duration=0;MOT.weights={};MOT.last=0;MOT.phase=0;MOT.speed=0;MOT.px=0;MOT.pz=0;MOT.frozen=null;MOT.blinkAt=2.8;MOT.blinkStart=-1;MOT.jaw=0;WV.until=0;const G=avatar?.userData?.rb;if(G){if(G.root){G.root.position.y=Number.isFinite(G.restY)?G.restY:G.root.position.y;G.root.position.x=Number.isFinite(G.restX)?G.restX:G.root.position.x;}G.blinkNext=0;G.blinkStart=-100;for(const m of G.morph||[])m.morphTargetInfluences?.fill(0);}}
     const durations={idle:0,wave:3.2,nod:1.8,explain:6,walk:5,turn:3};
     function playMotion(mode){if(!Object.hasOwn(durations,mode))return false; if(mode==='idle')WV.until=0;MOT.mode=mode;MOT.start=performance.now()/1000;MOT.duration=durations[mode];return true;}
     function animateReal(G,t){
@@ -15300,17 +15313,40 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       if(!REDUCED && MOT.mode==='idle' && performance.now()<WV.until)playMotion('wave');
       const ease=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x);};
       const active=MOT.mode;elapsed=t-MOT.start;
-      for(const n of ['wave','nod','explain','walk','turn']){const target=(!REDUCED&&active===n)?ease(elapsed/.4)*ease((MOT.duration-elapsed)/.45):0;MOT.weights[n]=(MOT.weights[n]||0)+(target-(MOT.weights[n]||0))*(1-Math.exp(-dt*12));}
-      const w=MOT.weights, phase=elapsed*2*Math.PI*1.05, walk=w.walk, turn=w.turn;
+      for(const n of ['wave','nod','explain','walk','turn']){const target=MOT.frozen!=null?(active===n?1:0):((!REDUCED&&active===n)?ease(elapsed/.4)*ease((MOT.duration-elapsed)/.45):0);MOT.weights[n]=(MOT.weights[n]||0)+(target-(MOT.weights[n]||0))*(1-Math.exp(-dt*12));}
+      // 速度 → 步频：走得快，相位推进快、步幅加大；站住不动则回到原地预演的节奏。
+      const ax0=anchor.position.x, az0=anchor.position.z, mdx=ax0-MOT.px, mdz=az0-MOT.pz;
+      MOT.px=ax0; MOT.pz=az0;
+      const moved=Math.min(4,Math.hypot(mdx,mdz)/Math.max(dt,1e-3));   // 夹掉切场景/隐藏后的跳变
+      MOT.speed+=(moved-MOT.speed)*(1-Math.exp(-dt*6));
+      const moving=MOT.speed>.07, cadence=moving?clamp(MOT.speed/GAIT.cycle,.6,1.9):1.0;
+      const w=MOT.weights, walk=(REDUCED?0:w.walk), turn=w.turn;
+      const stepScale=REDUCED?1:clamp(moving?MOT.speed/.85:1,.7,1.5);
+      if(walk>.01&&MOT.frozen==null)MOT.phase+=2*Math.PI*cadence*dt*walk;
+      const phase=MOT.frozen!=null?MOT.frozen:MOT.phase;
+      const u=((phase/(2*Math.PI))%1+1)%1;
       const pose=(n,x,y,z)=>{const k='bip01'+n.toLowerCase(),b=G.bones[k];if(!b)return;b.quaternion.copy(G.rest[k]);b.rotateX(x);b.rotateY(y);b.rotateZ(z);};
+      // 以「角色自身的右/上/前」为参考系，把世界轴换算到骨骼局部轴：GLB 的骨骼轴向再怪也能正确摆。
+      const rq=G.root.getWorldQuaternion(new zt());
+      const AX={x:new T(1,0,0).applyQuaternion(rq),y:new T(0,1,0).applyQuaternion(rq),z:new T(0,0,1).applyQuaternion(rq)};
+      const joint=(key,rots,extra)=>{const b=G.bones[key],rest=G.rest[key];if(!b||!rest)return;b.quaternion.copy(rest);for(const ax of rots){if(!ax||!ax[1])continue;const a=ax[0].clone().applyQuaternion(b.getWorldQuaternion(new zt()).invert()).normalize();b.rotateOnAxis(a,ax[1]);}if(extra){extra.x&&b.rotateX(extra.x);extra.y&&b.rotateY(extra.y);extra.z&&b.rotateZ(extra.z);}};
       const breath=REDUCED?0:Math.sin(t*1.65), sway=REDUCED?0:Math.sin(t*.75), gesture=w.explain*(.6+.4*Math.sin(elapsed*2.1));
-      pose('LUpperArm',0,.78+.025*sway-.30*gesture, .16*walk*Math.sin(phase));
-      pose('RUpperArm',0,-.78+1.72*w.wave+.48*gesture,-.16*walk*Math.sin(phase));
-      pose('LForearm',0,-.17*gesture,-(.42+.13*gesture+.08*walk));
-      pose('RForearm',0,w.wave*(.95+.22*Math.sin(elapsed*7))+.25*gesture,-(.42*(1-w.wave)+.25*gesture));
-      pose('Spine',.05*look.yaw+.035*turn*Math.sin(elapsed*2),0,.009*breath);
-      pose('Spine1',.06*look.yaw,0,.009*breath);
-      pose('Spine2',.08*look.yaw+.04*walk*Math.sin(phase),0,.012*breath);
+      const sw=Math.sin(phase), cw=Math.cos(phase+GAIT.armPhase), armAmp=GAIT.arm*stepScale*walk*cw;
+      // 手臂绕「角色横向轴」摆动：与同侧腿天然反相，且不受 GLB 骨骼轴向影响；
+      // 原来用骨骼局部 Z 旋转，方向取决于绑定姿态，结果就是同手同脚。
+      joint('bip01lupperarm',[[AX.x, armAmp]],{y:.78+.025*sway-.30*gesture});
+      joint('bip01rupperarm',[[AX.x,-armAmp]],{y:-.78+1.72*w.wave+.48*gesture});
+      pose('LForearm',0,-.17*gesture,-(.42+.13*gesture+GAIT.elbow*stepScale*walk*(1-cw)/2));
+      pose('RForearm',0,w.wave*(.95+.22*Math.sin(elapsed*7))+.25*gesture,-(.42*(1-w.wave)+.25*gesture+GAIT.elbow*stepScale*walk*(1+cw)/2));
+      // 骨盆起伏（双支撑最低）与重心横移；躯干反向扭转、略前倾；头颈继续做视线跟随。
+      if(!Number.isFinite(G.restY)){G.restY=G.root.position.y||0;G.restX=G.root.position.x||0;}
+      const amp=REDUCED?0:walk*stepScale;
+      G.root.position.y=G.restY-amp*GAIT.bob*Math.cos(2*phase);
+      G.root.position.x=G.restX+amp*GAIT.sway*sw+(1-w.walk)*(REDUCED?0:.006)*Math.sin(t*.5);
+      joint('bip01pelvis',[[AX.y,amp*GAIT.pelvisYaw*sw],[AX.z,amp*GAIT.pelvisRoll*sw]]);
+      joint('bip01spine',[[AX.y,-amp*GAIT.spineYaw*.35*sw],[AX.x,amp*GAIT.lean]],{x:.05*look.yaw+.035*turn*Math.sin(elapsed*2),z:.009*breath});
+      joint('bip01spine1',[[AX.y,-amp*GAIT.spineYaw*.55*sw]],{x:.06*look.yaw,z:.009*breath});
+      joint('bip01spine2',[[AX.y,-amp*GAIT.spineYaw*.75*sw]],{x:.08*look.yaw,z:.012*breath});
       pose('Neck',.25*look.yaw,0,-look.pitch*.25);
       pose('Head',.55*look.yaw-.35*turn*Math.sin(elapsed*1.6),0,-look.pitch*.65+.14*w.nod*Math.sin(elapsed*5));
 // Wave toward the visitor: the same look.yaw that turns the face swings the raised arm, and the palm is twisted to face the visitor.
@@ -15321,8 +15357,17 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         hd.updateWorldMatrix(true,true);const P=o=>o.getWorldPosition(new T()),hp=P(hd),axis=hp.clone().sub(P(fa)).normalize();
         const palm=P(f1).sub(P(f4)).cross(P(f2).sub(hp)),pj=v=>v.sub(axis.clone().multiplyScalar(v.dot(axis))).normalize(),a=pj(palm),b=pj(toViewer.clone());
         rotW(hd,axis,w.wave*Math.atan2(a.clone().cross(b).dot(axis),a.dot(b)));}}
-      // Gait rehearsal uses sagittal bone axes derived from the GLB rest pose; anchor stays fixed.
-      for(const [side,sign] of [['L',1],['R',-1]]){const q=phase+(sign<0?Math.PI:0),swing=Math.sin(q);const bend=Math.max(0,Math.sin(q-.6));for(const [part,angle] of [['Thigh',.22*walk*swing+.08*turn*swing],['Calf',-.32*walk*bend],['Foot',.12*walk*bend]]){const key='bip01'+side.toLowerCase()+part.toLowerCase(),bone=G.bones[key];if(!bone)continue;if(!G.axes)G.axes={};if(!G.axes[key]){bone.updateWorldMatrix(true,false);const axis=new T(1,0,0).applyQuaternion(anchor.getWorldQuaternion(new zt()));G.axes[key]=axis.applyQuaternion(bone.getWorldQuaternion(new zt()).invert()).normalize();}bone.quaternion.copy(G.rest[key]);bone.rotateOnAxis(G.axes[key],angle);}}
+      // 真实步态：髋摆 / 屈膝 / 踝与脚趾滚动；相位由实际移动速度驱动，锚点不被改动。
+      for(const [side,off] of [['L',0],['R',.5]]){
+        const uu=(u+off)%1, hip=gaitCurve(GP.hip,uu)*amp, knee=gaitCurve(GP.knee,uu)*amp,
+              ank=gaitCurve(GP.ankle,uu)*amp, toe=gaitCurve(GP.toe,uu)*amp;
+        const tSign=REDUCED?0:turn*Math.sin(phase+(off?Math.PI:0));
+        const key=n=>'bip01'+side.toLowerCase()+n;
+        joint(key('thigh'),[[AX.x,-hip+.08*tSign]]);
+        joint(key('calf'),[[AX.x,knee]]);
+        joint(key('foot'),[[AX.x,ank]]);
+        joint(key('toe0'),[[AX.x,toe]]);
+      }
       if(!G.blinkNext)G.blinkNext=t+2.2;if(t>=G.blinkNext){G.blinkStart=t;G.blinkNext=t+2.5+Math.random()*3;}const bt=t-(G.blinkStart??-100),blinkDuration=.32,bl=bt>=0&&bt<blinkDuration?Math.sin(Math.PI*bt/blinkDuration):0;
       MOT.jaw+=((speaking?.22+.22*Math.sin(t*12):0)-MOT.jaw)*(1-Math.exp(-dt*15));const smile=.19+.28*w.wave+.12*w.explain;
       const vals={AK_09_EyeBlinkLeft:bl,AK_10_EyeBlinkRight:bl,AK_25_JawOpen:MOT.jaw,AK_44_MouthSmileLeft:smile,AK_45_MouthSmileRight:smile,AK_03_BrowInnerUp:.08+.12*gesture};const faceBlend=1-Math.exp(-Math.max(.001,dt)*18);for(const m of G.morph)for(const [n,v] of Object.entries(vals)){const i=m.morphTargetDictionary?.[n];if(i===undefined||!m.morphTargetInfluences)continue;const p=Number.isFinite(m.morphTargetInfluences[i])?m.morphTargetInfluences[i]:0;m.morphTargetInfluences[i]=Math.max(0,Math.min(1,p+(v-p)*faceBlend));}
@@ -15625,6 +15670,19 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     // ---------- 启动 ----------
     loadCustomLogo(); rebuild(); setAccentVar(); requestAnimationFrame(frame);
     window.speechSynthesis && speechSynthesis.addEventListener && speechSynthesis.addEventListener("voiceschanged", () => {});
+    // 自检：ShowroomMotion.freeze('walk', 相位) 把动作定格到某个步态相位，便于逐帧核对姿态。
+    window.ShowroomMotion={
+      get mode(){return MOT.mode},get phase(){return MOT.phase},get speed(){return MOT.speed},
+      get weights(){return Object.assign({},MOT.weights)},get frozen(){return MOT.frozen},
+      get bones(){return Object.keys((avatar?.userData?.rb?.bones)||{})},
+      get gait(){return GAIT},
+      // 自检用：把关键关节换算到角色自身坐标（+Z 前、+X 左、+Y 上），可逐相位核对步态。
+      probe(){const G=avatar?.userData?.rb;if(!G||!G.root)return null;const out={};for(const k of ['bip01pelvis','bip01head','bip01lhand','bip01rhand','bip01lfoot','bip01rfoot','bip01ltoe0','bip01rtoe0']){const b=G.bones[k];if(!b)continue;const p=anchor.worldToLocal(b.getWorldPosition(new T()));out[k.replace('bip01','')]=[+p.x.toFixed(3),+p.y.toFixed(3),+p.z.toFixed(3)];}return out},
+      get missing(){const b=(avatar?.userData?.rb?.bones)||{};return ['bip01pelvis','bip01spine','bip01spine1','bip01spine2','bip01neck','bip01head','bip01lthigh','bip01rthigh','bip01lcalf','bip01rcalf','bip01lfoot','bip01rfoot','bip01ltoe0','bip01rtoe0','bip01lupperarm','bip01rupperarm','bip01lforearm','bip01rforearm'].filter(k=>!b[k])},
+      play:m=>playMotion(m),
+      freeze(mode,ph){if(mode)playMotion(mode);MOT.frozen=Number.isFinite(ph)?ph:0;MOT.duration=1e9;MOT.start=performance.now()/1000;return true},
+      unfreeze(){MOT.frozen=null;MOT.speed=0;playMotion('idle');return true}
+    };
     window.ShowroomGuide = {
       tourNote:note,
       moveGuide(x,z,yaw){const p=hn.worldToLocal(new T(x,0,z));anchor.position.copy(p);anchor.rotation.y=yaw;},
