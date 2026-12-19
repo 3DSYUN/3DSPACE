@@ -14832,6 +14832,19 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
     // ---------- 输入：指针 ----------
     const raycaster = new rc(), ndc = new $();
+    // Roaming clicks only accept exhibits with artwork: stands C1-C4 and posters/screens D1-D4.
+    // Reception desk, feature walls, plants, sofas, signs, floor, ceiling and shells are not clickable.
+    const ROAM_CLICK = /^(C[1-4]|D[1-4])$/;
+    let pickFlashTimer = null;
+    function flashPick(o, ms) {
+      try {
+        const b = new (window.THREE.BoxHelper)(o, 0xA84FF);
+        b.material.depthTest = false; b.renderOrder = 3; b.visible = true;
+        st.add(b);
+        if (pickFlashTimer) clearTimeout(pickFlashTimer);
+        pickFlashTimer = setTimeout(() => { try { st.remove(b); } catch (e) { } }, ms || 900);
+      } catch (e) { window.__flashErr = String((e && e.message) || e); }
+    }
     function pick(cx, cy) {
       const r = jn.getBoundingClientRect();
       ndc.set((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1);
@@ -14841,7 +14854,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         let o = h.object; if (!visibleChain(o) || o.userData.editorOnly || o.userData.edgeLine || o.isLine) continue;
         if (guide() && guide().owns && guide().owns(o)) return { guide: true };
         for (; o && !o.userData.uid; o = o.parent);
-        if (o && !SKIP_CODES.has(o.userData.code) && o.userData.code !== "A4") return { inst: G.inst.find(p => p.o === o) };
+        if (o && ROAM_CLICK.test(o.userData.code || "")) return { inst: G.inst.find(p => p.o === o) };
         if (h.point.y < .06) return { floor: [h.point.x, h.point.z] };
         break;
       }
@@ -14880,7 +14893,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       e.stopImmediatePropagation();
       const hit = pick(e.clientX, e.clientY); if (!hit) return;
       if (hit.guide) approachGuide();
-      else if (hit.inst) { Ua(hit.inst.o, false); approach(hit.inst); }
+      else if (hit.inst) { flashPick(hit.inst.o, 900); approach(hit.inst); }
       else if (hit.floor) { if (typeof Rt !== "undefined" && Rt) Pc(); goTo(hit.floor[0], hit.floor[1]); }
     };
     addEventListener("pointerup", endPtr, true);
@@ -15455,6 +15468,8 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       },
       get faceNdc() { return lastFaceNdc; },
       ndc(x, y, z) { const v = new T(x, y, z).project(Be); return [+v.x.toFixed(3), +v.y.toFixed(3)]; },   // world point -> screen NDC (self-check)
+      pickAt(cx, cy) { const h = pick(cx, cy); if (!h) return null; return { guide: !!h.guide, code: h.inst ? h.inst.code : null, name: h.inst ? h.inst.name : null, floor: h.floor || null }; },
+      get highlightCount() { let n = 0; st.traverse(o => { if (o.type === "BoxHelper" || o.isBoxHelper) n++; }); return n; },
       get tourSpeed() { return TOUR.speed; },
       set tourSpeed(v) { const n = Number(v); if (Number.isFinite(n)) TOUR.speed = Math.max(.4, Math.min(3, n)); return TOUR.speed; },
       get gt() { return GT ? { yaw: +(GT.yaw * 180 / Math.PI).toFixed(1), arrivalYaw: +(GT.arrivalYaw * 180 / Math.PI).toFixed(1), wait: +GT.wait.toFixed(1), view: GT.view, paused: GT.paused, i: GT.i } : null; },
