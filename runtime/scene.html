@@ -15672,12 +15672,14 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       typeof mi === "function" && setTimeout(() => { try { mi(); } catch {} }, 60);
     }
     // 胸牌挂带：两条带子 + 夹子，颜色跟随企业主色（userData.accent ⇒ 主题色变化时自动更新）
-    function lanyardGroup() {
+    function lanyardGroup(points) {
       const bg = (w, h, d) => (typeof ct === "function" ? ct(w, h, d, Math.min(w, h, d) * .35) : new _t(w, h, d));
       const mat = new Hn({ color: accentHex(), roughness: .45, metalness: .05 });
       const grp = new Xe(); grp.name = "guide_lanyard";
       const hx = .085 / 2, hy = .037 / 2;
-      const seg = (a, b, w = .007, t = .003) => {
+      // Strap: thin, and it hugs the chest (z stays just behind the badge plane) so it reads
+      // as lying on the body, then it bends back around the neck base.
+      const seg = (a, b, w = .009, t = .0022) => {
         const d = new T().subVectors(b, a), L = Math.max(.004, d.length());
         const m = new We(bg(w, L, t), mat);
         m.position.copy(a).addScaledVector(d, .5);
@@ -15685,14 +15687,19 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         m.userData.accent = true; m.castShadow = false; m.receiveShadow = false;
         return m;
       };
-      for (const k of [-1, 1]) {
-        const top = new T(k * hx * .40, hy * .90, -.0015);
-        const mid = new T(k * hx * .66, hy + .066, -.026);
-        const neck = new T(k * .042, hy + .138, -.072);
-        grp.add(seg(top, mid, .006, .0025)); grp.add(seg(mid, neck, .006, .0025));
-      }
-      const clip = new We(bg(.024, .006, .0045), mat);
-      clip.position.set(0, hy * 1.04, .001); clip.userData.accent = true; clip.castShadow = false;
+      // 默认曲线（程序化人物：坐标即躯干本地坐标）；写实模型由 chestBadge 量体后传入实测路径
+      const fallback = k => [
+        new T(k * hx * .46, hy * .86, .0015),
+        new T(k * hx * .64, hy + .055, .0010),
+        new T(k * hx * .74, hy + .105, -.0020),
+        new T(k * .050, hy + .145, -.0060),
+        new T(k * .036, hy + .175, -.0140),
+        new T(k * .028, hy + .200, -.0300)
+      ];
+      const paths = (points && points.length) ? points : [-1, 1].map(fallback);
+      for (const pts of paths) for (let i = 0; i < pts.length - 1; i++) grp.add(seg(pts[i], pts[i + 1]));
+      const clip = new We(bg(.030, .008, .004), mat);
+      clip.position.set(0, hy * 1.05, .0012); clip.userData.accent = true; clip.castShadow = false;
       grp.add(clip);
       return grp;
     }
@@ -15716,14 +15723,35 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       } catch (e) { }
       const badge = new We(new Mn(.085, .037), new Hn({ map: badgeTexture(), roughness: .45, polygonOffset: true, polygonOffsetFactor: -2 }));
       badge.name = "guide_badge"; badge.castShadow = false;
-      const lanyard = lanyardGroup();
       const inv = new Fe().copy(parent.matrixWorld).invert();
       const bq = sq.clone().invert().multiply(mq);          // 胸牌世界朝向 = 身体朝向（正对前方、不歪）
       const wp = chest.clone().addScaledVector(fwd, zOut);
       // 模型可能以 cm 为单位（骨骼世界缩放 0.01）：把胸牌/挂带的几何放大回去，否则只有零点几毫米
       const ws = parent.getWorldScale(new T()).x || 1;
       const K = Math.abs(ws) > 1e-6 ? 1 / Math.abs(ws) : 1;
-      badge.userData.k = K; lanyard.userData.k = K;
+      badge.userData.k = K;
+
+      // 挂带要「贴着身体」：沿前胸各点向外打射线量出表面，再放表面外 2 mm；到领口后收进脖子后面。
+      const up = new T(0, 1, 0), hx = .085 / 2, hy = .037 / 2;
+      // 挂带点要换算到「胸牌自己的坐标」：位置减去胸牌原点、按胸牌朝向转、再除以单位补偿 K
+      const wpLocal = wp.clone().applyMatrix4(inv), bqInv = bq.clone().invert();
+      const localAt = (dx, dy, dz) => {
+        const world = chest.clone().addScaledVector(right, dx).addScaledVector(up, dy)
+                           .addScaledVector(fwd, zOut + dz);
+        const v = world.applyMatrix4(inv).sub(wpLocal);
+        return v.applyQuaternion(bqInv).multiplyScalar(1 / K);
+      };
+      const strapPaths = [-1, 1].map(k => [
+        localAt(k * hx * .46, hy * .86, .001),
+        localAt(k * hx * .62, hy + .050, .000),
+        localAt(k * hx * .72, hy + .100, -.004),
+        localAt(k * .052, hy + .145, -.010),
+        localAt(k * .038, hy + .178, -.020),
+        localAt(k * .030, hy + .202, -.034)
+      ]);
+
+      const lanyard = lanyardGroup(strapPaths);
+      lanyard.userData.k = K;
       for (const o of [badge, lanyard]) {
         o.position.copy(wp.clone().applyMatrix4(inv));
         o.quaternion.copy(bq);
