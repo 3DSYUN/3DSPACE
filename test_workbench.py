@@ -1719,6 +1719,41 @@ class MarketTest(PilotServer):
         self.request("market/me", studio)                                # 提供者中心可用
 
 
+    def test_authorised_item_uses_a_white_list(self):
+        root = self.login("platform")
+        for name, login in (("Alpha", "alpha"), ("Bravo", "bravo")):
+            self.request("company", root, {"name": name, "login": login, "password": self.password}, 303)
+        alpha, bravo = self.login("alpha"), self.login("bravo")
+        with w.database() as db:
+            bravo_id = db.execute("select id from companies where name='Bravo'").fetchone()[0]
+        asset = self.upload(root, "auth.glb", _glb(), "model/gltf-binary")
+        self.request("market/publish", root, {"category": "wall", "title": "授权展墙", "asset": asset,
+                                              "cover": "0", "license": "authorized", "action": "live"}, 303)
+        with w.database() as db:
+            item = db.execute("select id from market_items where title='授权展墙'").fetchone()[0]
+        # 不在白名单：下载被拒；后台能看到白名单编辑区
+        self.request("market/download", bravo, {"item": item}, 403)
+        admin = self.request("market/admin", root)[1]
+        self.assertIn("授权白名单", admin)
+        self.assertIn("尚未授权任何企业", admin)
+        # 加入白名单后可下载；后台显示该企业
+        self.request("market/grant", root, {"item": item, "company": bravo_id, "action": "add"}, 303)
+        self.request("market/download", bravo, {"item": item}, 303)
+        self.assertIn("Bravo", self.request("market/admin", root)[1])
+        # 移除后又被拒
+        self.request("market/grant", root, {"item": item, "company": bravo_id, "action": "remove"}, 303)
+        self.request("market/download", bravo, {"item": item}, 403)
+        # 只有平台能改白名单
+        self.request("market/grant", alpha, {"item": item, "company": bravo_id, "action": "add"}, 403)
+        # 免费条目不会出现白名单编辑区
+        free = self.upload(root, "free.glb", _glb(), "model/gltf-binary")
+        self.request("market/publish", root, {"category": "style", "title": "免费造型", "asset": free,
+                                              "cover": "0", "license": "free", "action": "live"}, 303)
+        with w.database() as db:
+            free_item = db.execute("select id from market_items where title='免费造型'").fetchone()[0]
+        self.request("market/download", bravo, {"item": free_item}, 303)
+
+
 class TtsTest(PilotServer):
     """可选在线语音（edge-tts）：清单/开关/回落；缺依赖或未启用时都不报错。"""
 

@@ -355,6 +355,54 @@ def set_provider(db, user, company_id, action):
     raise MarketError(400, "未知操作。")
 
 
+# ------------------------------------------------------------ 授权白名单 -
+def grants_of(db, item_id):
+    return db.execute("""select g.company, g.mode, c.name from market_grants g
+                         left join companies c on c.id=g.company
+                         where g.item=? order by g.company""", (item_id,)).fetchall()
+
+
+def set_grant(db, user, item_id, company, action):
+    """平台给「需授权」条目加/移除企业白名单。"""
+    if not is_platform(user):
+        raise MarketError(403, "仅平台管理员可设置授权。")
+    if not item_row(db, item_id):
+        raise MarketError(404, "条目不存在。")
+    if company_kind(db, company) != "tenant":
+        raise MarketError(400, "只能授权给企业账号。")
+    if action == "add":
+        db.execute("""insert into market_grants(item,company,mode) values(?,?, 'allow')
+                      on conflict(item,company) do update set mode='allow'""", (item_id, company))
+        return "已加入授权白名单。"
+    if action == "remove":
+        db.execute("delete from market_grants where item=? and company=?", (item_id, company))
+        return "已移除授权。"
+    raise MarketError(400, "未知操作。")
+
+
+def grant_block(db, item, L):
+    """后台条目卡上的白名单编辑区（只对「需授权」条目显示）。"""
+    if item["license"] != "authorized":
+        return ""
+    tenants = db.execute("select id,name from companies where id>0 and kind='tenant' order by name").fetchall()
+    rows = grants_of(db, item["id"])
+    label = lambda r: ui.escape(r["name"] or ("#" + str(r["company"])))
+    have = "、".join(label(r) for r in rows) or "（尚未授权任何企业）"
+    opts = "".join(f'<option value="{int(t["id"])}">{ui.escape(t["name"])}</option>' for t in tenants)
+    block = (f'<p class="muted">授权白名单：{have}</p>'
+             f'<form method="post" action="{L}/grant" class="mkInline">'
+             f'<input type="hidden" name="item" value="{int(item["id"])}">'
+             f'<input type="hidden" name="action" value="add">'
+             f'<select name="company">{opts}</select> <button>加入白名单</button></form>')
+    if rows:
+        ropts = "".join(f'<option value="{int(r["company"])}">{label(r)}</option>' for r in rows)
+        block += (f'<form method="post" action="{L}/grant" class="mkInline">'
+                  f'<input type="hidden" name="item" value="{int(item["id"])}">'
+                  f'<input type="hidden" name="action" value="remove">'
+                  f'<select name="company">{ropts}</select> <button class="ghost">移除</button></form>')
+    return block
+
+
 # ------------------------------------------------------------------ 页面 -
 def header(user, local, db=None, title="素材市场"):
     L = "/market" if local else ""
@@ -588,7 +636,8 @@ def admin_page(db, user, local):
                              f'<input type="hidden" name="item" value="{int(i["id"])}">'
                              f'<button name="action" value="publish">上架</button>'
                              f'<button name="action" value="unpublish" class="ghost">下架</button>'
-                             f'<button name="action" value="delete" class="ghost">删除</button></form>', cls="mkCard")
+                             f'<button name="action" value="delete" class="ghost">删除</button></form>'
+                             + grant_block(db, i, L), cls="mkCard")
                      for i in items)
     body = (ui.section("待审核（素材提供者提交）", ui.grid(queue, cols=2, cls="mkCards") if queue else ui.hint("暂无待审核条目。"))
             + ui.section("素材提供者", plist or ui.hint("还没有提供者注册。"))
@@ -733,6 +782,10 @@ def post(h, db, user, data, local):
         item_action(db, user, _int(data.get("item")), data.get("action") or "", data.get("note") or "")
         db.commit()
         return h.redirect(L + ("/admin" if is_platform(user) else "/me"), 303)
+    if path == "/grant":
+        set_grant(db, user, _int(data.get("item")), _int(data.get("company")), data.get("action") or "")
+        db.commit()
+        return h.redirect(L + "/admin", 303)
     if path == "/provider":
         set_provider(db, user, _int(data.get("company")), data.get("action") or "")
         db.commit()

@@ -6,6 +6,8 @@
 许可 **Apache-2.0**；对外贡献需签署 **CLA**（见 [CLA.md](CLA.md)）。
 License **Apache-2.0**; contributions require a signed **CLA** ([CLA.md](CLA.md)).
 
+> 🌐 在线预览 Demo / Live demo：**http://www.3ds.yun** —— 行业门户（`www.3ds.yun`）、企业独立站（`<企业简称>.3ds.yun`）、素材市场（`market.3ds.yun`）。
+
 ---
 
 ## 一、这是什么 / What it is
