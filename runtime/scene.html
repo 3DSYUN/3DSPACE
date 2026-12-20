@@ -16791,28 +16791,50 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
       return b.isEmpty() ? null : b.max.y;
 
-    }
-    // 真正的台面 = 部件里"最宽的那个圆柱（圆盘）"的顶面。
-    // 之前取的是"最高的网格"，会把更高的辅助件也算进去，人就悬在圆台上方。
-    function previewDiscTop(o, ex) {
-      let best = null, bestR = -1;
-      try {
-        o.traverse(n => {
-          if (!n.isMesh || !n.geometry) return;
-          let p = n, inside = false;
-          while (p) { if (p === ex) { inside = true; break; } p = p.parent; }
-          if (inside) return;
-          const g = n.geometry, par = g.parameters || {};
-          const r = par.radiusTop ?? par.radius ?? par.radiusBottom ?? 0;
-          if (!(r > 0)) return;
-          n.updateWorldMatrix(true, false);
-          const nb = new Ht().setFromObject(n);
-          if (nb.isEmpty()) return;
-          if (r > bestR || (best && nb.max.y > best.y)) { bestR = Math.max(bestR, r); best = { y: nb.max.y, r }; }
-        });
-      } catch (e) {}
-      return best ? best.y : previewStandTop(o, ex);
-    }
+    }
+
+    // 真正的台面 = 部件里"最宽的那个圆柱（圆盘）"的顶面。
+
+    // 之前取的是"最高的网格"，会把更高的辅助件也算进去，人就悬在圆台上方。
+
+    function previewDiscTop(o, ex) {
+
+      let best = null, bestR = -1;
+
+      try {
+
+        o.traverse(n => {
+
+          if (!n.isMesh || !n.geometry) return;
+
+          let p = n, inside = false;
+
+          while (p) { if (p === ex) { inside = true; break; } p = p.parent; }
+
+          if (inside) return;
+
+          const g = n.geometry, par = g.parameters || {};
+
+          const r = par.radiusTop ?? par.radius ?? par.radiusBottom ?? 0;
+
+          if (!(r > 0)) return;
+
+          n.updateWorldMatrix(true, false);
+
+          const nb = new Ht().setFromObject(n);
+
+          if (nb.isEmpty()) return;
+
+          if (r > bestR || (best && nb.max.y > best.y)) { bestR = Math.max(bestR, r); best = { y: nb.max.y, r }; }
+
+        });
+
+      } catch (e) {}
+
+      return best ? best.y : previewStandTop(o, ex);
+
+    }
+
 
 
     // 数字人是 SkinnedMesh：Box3 只给绑定姿态的盒子（会严重偏小或错位）。
@@ -16894,6 +16916,13 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     (function previewTick(now) {
 
       try {
+        if (window.__SCENE_MODE === "model") {
+          const t = previewTarget();
+          if (t && previewExhibit(t) && t !== Rt) { try { Rt = t; } catch (e) {} }
+          if (Qt) Qt.visible = false;        // 不要蓝色选中线框
+          if (Sn) Sn.hidden = true;          // 不要「C1 圆形展台」那张提示卡
+        }
+
 
         if (previewCam.on && Be && previewCam.p) {
 
