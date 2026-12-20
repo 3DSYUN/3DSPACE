@@ -13920,6 +13920,35 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
    * 13 主渲染循环
    * ============================================================ */
   window.ShowroomRenderer=Ve;
+  /* ============================================================
+   * 13a 外部机位接口（一端控多端演示用）
+   *   get()  取当前机位；set(o) 平滑飞到指定机位；lock(v) 禁止访客操作
+   *   注意：变量（At/Be/yt/Ge/Zt/Rs/cS/Un/Rr）都在本闭包内，故 API 也放这里。
+   * ============================================================ */
+  var CAMF=null;                 // 客户端跟随的连续目标：每帧插值，比一次性补间更顺滑
+  window.ShowroomCam=(function(){
+    function rc(n){n=+n;return isFinite(n)?+n.toFixed(4):0}
+    return {
+      version:1,
+      get:function(){try{
+        return {p:[rc(At.position.x),rc(At.position.y),rc(At.position.z)],
+                t:[rc(Ge.target.x),rc(Ge.target.y),rc(Ge.target.z)],
+                f:rc(At===Be?Be.fov:42)};
+      }catch(e){return null}},
+      set:function(o){try{
+        if(!o||!o.p||!o.t)return;
+        if(At!==Be)Rs("persp");
+        Ge.autoRotate=!1;Zt=null;
+        CAMF={pv:new T(+o.p[0],+o.p[1],+o.p[2]),tv:new T(+o.t[0],+o.t[1],+o.t[2]),
+              fv:(+o.f>0?+o.f:0)};
+      }catch(e){}},
+      lock:function(v){try{Ge.enabled=!v;Ge.autoRotate=!1}catch(e){}},
+      release:function(){try{Zt=null;CAMF=null;Ge.autoRotate=!1;Ge.enabled=!0}catch(e){}},
+      shots:function(){try{return Un.map(function(s){return s.n})}catch(e){return []}},
+      shot:function(i){try{cS(+i)}catch(e){}},
+      get shot(){return Rr}
+    };
+  })();
   Ve.setAnimationLoop(()=>{
     if(devPaused){uS.getDelta();return}
     let i=uS.getDelta(),e=Math.min(i,.05);
@@ -13927,6 +13956,12 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       Zt.t=Math.min(1,Zt.t+i/.9);
       let t=1-Math.pow(1-Zt.t,3);
       At.position.lerpVectors(Zt.p0,Zt.p1,t),Ge.target.lerpVectors(Zt.t0,Zt.t1,t),Zt.ortho&&(yt.zoom=gt.lerp(Zt.z0,Zt.z1,t),yt.updateProjectionMatrix()),Zt.t>=1&&(Zt.orbit&&(Aa=!0,Ge.autoRotate=!0,Ge.autoRotateSpeed=2.4,W("tSpin").classList.add("on")),Zt=null)
+    }
+    if(CAMF){
+      let kf=1-Math.exp(-e*7);
+      At.position.lerp(CAMF.pv,kf),Ge.target.lerp(CAMF.tv,kf);
+      CAMF.fv>0&&(At.fov+=(CAMF.fv-At.fov)*kf,At.updateProjectionMatrix()),
+      At.position.distanceTo(CAMF.pv)<.004&&Ge.target.distanceTo(CAMF.tv)<.004&&(CAMF=null)
     }
     if(eS(),Qt&&Qt.update(),Ge.update(),Wt){
       Ve.autoClear=!1,Ve.setClearColor(16777215,1),Ve.clear();

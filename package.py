@@ -245,11 +245,18 @@ def download(h, db, user, path):
         raise scene.SceneError(404, "页面不存在。")
     company = user["company"]
     import plans
+    import points
     if not plans.allows(db, company, FEATURE):
         raise scene.SceneError(403, "展厅离线打包是专业版及以上套餐的增值服务，请先在平台分配套餐。")
-    data, filename = build(db, company, int(match[1]))
     row = db.execute("select name from halls where id=? and company=?", (int(match[1]), company)).fetchone()
-    releases.audit(db, company, user["login"], "下载离线包", f'{match[1]} / {row["name"] if row else ""}')
+    hall_name = row["name"] if row else ""
+    try:
+        points.charge(db, company, "offline", user["login"], f'展厅 {match[1]} {hall_name}')
+    except points.PointError as exc:
+        raise scene.SceneError(exc.status, str(exc)) from None
+    db.commit()                      # 先把扣分落库，再开始打包
+    data, filename = build(db, company, int(match[1]))
+    releases.audit(db, company, user["login"], "下载离线包", f'{match[1]} / {hall_name}')
     h.send_response(200)
     h.send_header("Content-Type", "application/zip")
     h.send_header("Content-Disposition", f'attachment; filename="{filename}"')

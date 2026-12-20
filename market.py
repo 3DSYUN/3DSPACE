@@ -22,6 +22,7 @@ from urllib.parse import unquote_plus
 
 import i18n
 import library
+import points
 import plans
 import ui
 
@@ -290,7 +291,18 @@ def pack_rows(db, company):
 
 # ------------------------------------------------------------------ 动作 -
 def acquire(db, user, item, company):
-    """（在已打开的事务内）把条目复制进企业素材库并登记背包，返回新资产 id。"""
+    """（在已打开的事务内）把条目复制进企业素材库并登记背包，返回新资产 id。
+
+    积分：**首次**下载扣企业的分，并给素材提供者记「提供者收益」；
+    重新下载（版本更新）不再扣分 —— 素材只算一次钱。
+    """
+    first = downloaded(db, company, item["id"]) is None
+    if first:
+        try:
+            points.charge(db, company, "market", user["login"],
+                          f'市场条目 #{int(item["id"])} {item["title"]}')
+        except points.PointError as exc:
+            raise MarketError(exc.status, str(exc)) from None
     asset = library.copy_asset(db, item["company"], item["asset"], company)
     db.execute("""insert into market_downloads(item,company,asset,actor,rev,at)
                   values(?,?,?,?,?,current_timestamp)
@@ -298,6 +310,10 @@ def acquire(db, user, item, company):
                   actor=excluded.actor, rev=excluded.rev, at=current_timestamp""",
                (item["id"], company, asset, user["login"], item["version"]))
     db.execute("update market_items set downloads=downloads+1 where id=?", (item["id"],))
+    if first:
+        # 提供者收益：平台官方条目（company=0）不记
+        points.reward(db, item["company"], "market_reward", user["login"],
+                      f'条目被首次下载 #{int(item["id"])}')
     return asset
 
 
@@ -781,9 +797,11 @@ def pack_page(db, user, local):
     rows = pack_rows(db, company_of(user))
     used = sum(int(r["size"]) for r in rows)
     cards = "".join(pack_card(r, local) for r in rows)
-    body = (ui.pills([("已下载", str(len(rows))), ("占用", fmt_size(used))])
+    body = (ui.pills([("已下载", str(len(rows))), ("占用", fmt_size(used)),
+                      ("积分", str(points.balance(db, company_of(user))))])
             + ui.section("我的背包",
-                         ui.hint("从市场下载的素材已进入你的素材库（与上传的素材共用同一份空间配额），可在编辑器里直接使用。")
+                         ui.hint("从市场下载的素材已进入你的素材库（与上传的素材共用同一份空间配额），可在编辑器里直接使用。"
+                                 "首次下载会按价目扣积分（重新下载／版本更新不再扣）；积分明细在平台工作台的「积分与明细」。")
                          + (ui.grid(cards, cols=4, cls="mkCards") if cards else ui.hint("背包是空的，去市场挑一件吧。")))
             + ui.actions(ui.btn("回市场继续挑", L + "/")))
     return header(user, local, db, title="我的背包") + style() + body
@@ -797,6 +815,7 @@ def provider_page(db, user, local):
     used, limit = library.usage(db, company)
     enabled = db.execute("select enabled from companies where id=?", (company,)).fetchone()
     state = "审核通过" if enabled and enabled[0] else "待平台审核（通过后才能上架）"
+    earned = points.balance(db, company)
     items = own_items(db, company)
     cards = "".join(ui.card(_thumb(i, local) + f'<h3>{ui.escape(i["title"])}</h3>'
                            f'<p>{CATEGORY_NAMES[i["category"]]} · {LICENSE_NAMES[i["license"]]} · '
@@ -808,8 +827,11 @@ def provider_page(db, user, local):
                            f'<button name="action" value="delete" class="ghost">删除</button></form>', cls="mkCard")
                    for i in items)
     body = (ui.pills([("账号状态", state), ("已用空间", f'{fmt_size(used)} / {fmt_size(limit)}'),
-                      ("已上架", str(sum(1 for i in items if i["status"] == "live"))), ("总下载", str(sum(int(i["downloads"]) for i in items)))])
-            + ui.section("上传素材", ui.hint("素材文件在「素材库」里上传（可传图片 / 视频 / GLB 模型），上传后回到这里上架。")
+                      ("已上架", str(sum(1 for i in items if i["status"] == "live"))),
+                      ("总下载", str(sum(int(i["downloads"]) for i in items))),
+                      ("积分", str(earned))])
+            + ui.section("上传素材", ui.hint("素材文件在「素材库」里上传（可传图片 / 视频 / GLB 模型），上传后回到这里上架。"
+                                            "条目被企业首次下载会按「提供者收益」给你加积分。")
                          + ui.actions(ui.btn("打开素材库上传", "/library")))
             + ui.section("新增条目", publish_form(db, user, local, "提交后进入平台审核，通过后才公开。"))
             + ui.section("我的作品", ui.grid(cards, cols=2, cls="mkCards") if cards else ui.hint("还没有作品。")))

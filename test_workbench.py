@@ -1900,6 +1900,8 @@ class MarketTest(PilotServer):
             db.execute("insert into companies(id,name,enabled) values(2,'Bravo',1)")
             w.add_user(db, "alpha", self.password, "admin", 1)
             w.add_user(db, "bravo", self.password, "admin", 2)
+            w.points.add(db, 1, 500, "adjust", "test")
+            w.points.add(db, 2, 500, "adjust", "test")
             db.execute("insert into templates(id,name,description,config) values(1,'T','t','{}')")
             db.execute("insert into halls(id,company,template,name,draft) values(7,1,1,'Alpha Hall','{}')")
             db.execute("insert into hall_state(hall,revision,live_revision,live_config) values(7,3,3,'{}')")
@@ -1930,6 +1932,7 @@ class MarketTest(PilotServer):
         with w.database() as db:
             db.execute("insert into companies(id,name,enabled) values(1,'Alpha',1)")
             w.add_user(db, "alpha", self.password, "admin", 1)
+            w.points.add(db, 1, 500, "adjust", "test")
         alpha = self.login("alpha")
         asset = self.upload(root, "v.glb", _glb(), "model/gltf-binary")
         self.request("market/publish", root, {"category": "wall", "title": "会迭代的模型", "asset": asset,
@@ -2024,6 +2027,162 @@ class MarketTest(PilotServer):
         self.assertNotIn("English summary", zh_item)
 
 
+class PointsTest(PilotServer):
+    """积分：新企业赠送、价目可改、扣分与流水、余额不足拒绝、提供者收益、平台调整。"""
+
+    def test_points_wallet_charges_and_rewards(self):
+        root = self.login("platform")
+        # 新开通企业赠送起始积分
+        self.request("company", root, {"name": "Alpha", "login": "alpha", "password": self.password}, 303)
+        with w.database() as db:
+            cid = db.execute("select id from companies where name='Alpha'").fetchone()[0]
+            self.assertEqual(w.points.balance(db, cid), w.points.START)
+        alpha = self.login("alpha")
+        page = self.request("points", alpha)[1]
+        self.assertIn("我的积分", page)
+        self.assertIn("服务价目", page)
+        self.request("points", "", status=403)                              # 匿名不能看
+        # 价目：把「首次下载市场素材」改贵，余额不足时拒绝并提示
+        self.request("points-admin", root, {"action": "service", "code": "market",
+                                           "name": "首次下载市场素材", "cost": "60", "enabled": "1"}, 303)
+        with w.database() as db:
+            self.assertEqual(w.points.cost(db, "market"), 60)
+            with self.assertRaises(w.points.PointError) as caught:
+                w.points.charge(db, cid, "market", "alpha", "too expensive")
+            self.assertEqual(caught.exception.status, 403)
+            self.assertIn("积分不足", str(caught.exception))
+        # 平台发放 → 扣分 → 流水
+        self.request("points-admin", root, {"action": "adjust", "company": str(cid),
+                                            "delta": "500", "note": "测试发放"}, 303)
+        with w.database() as db:
+            self.assertEqual(w.points.balance(db, cid), 550)
+            w.points.charge(db, cid, "market", "alpha", "买一件")
+            self.assertEqual(w.points.balance(db, cid), 490)
+            self.assertEqual(int(w.points.log(db, cid)[0]["delta"]), -60)
+        # 平台扣除不能扣成负数；普通企业账号不能调整
+        with w.database() as db:
+            with self.assertRaises(w.points.PointError):
+                w.points.adjust(db, {"role": "admin", "login": "alpha", "company": cid}, cid, 10)
+        self.request("points-admin", root, {"action": "adjust", "company": str(cid),
+                                            "delta": "-600", "note": "超扣"}, 409)
+        # 提供者收益：条目被首次下载给提供者加分
+        with w.database() as db:
+            w.points.add(db, -1, 0, "adjust", "test")                       # 建一个提供者钱包
+            w.points.reward(db, -1, "market_reward", "alpha", "条目被下载")
+            self.assertEqual(w.points.balance(db, -1), w.points.cost(db, "market_reward"))
+        # 服务单价填 0 ＝ 免费：余额为 0 也能消费
+        self.request("points-admin", root, {"action": "service", "code": "offline",
+                                           "name": "离线打包下载", "cost": "0", "enabled": "1"}, 303)
+        with w.database() as db:
+            self.assertEqual(w.points.cost(db, "offline"), 0)
+            w.points.charge(db, cid, "offline", "alpha")                    # 不抛错
+        # 中文/英文都能显示积分管理
+        _, admin = self.request("workbench", root)
+        self.assertIn("积分管理", admin)
+        _, en = self.request("workbench", root, headers={"Cookie": "lang=en; " + root})
+        self.assertIn("Points admin", en)
+
+
+class PresentTest(PilotServer):
+    """一端控多端演示：后台页、前 3 次免费、之后扣分、控制/客户页、机位同步、结束。"""
+
+    def setUp(self):
+        super().setUp()
+        with w.database() as db:
+            db.execute("insert into companies(id,name,enabled) values(1,'Alpha',1)")
+            db.execute("insert into companies(id,name,enabled) values(2,'Beta',1)")
+            db.execute("insert into templates(id,name,description,config) values(1,'T','t','{}')")
+            db.execute("insert into halls(id,company,template,name,draft) values(7,1,1,'Alpha Hall','{}')")
+            db.execute("insert into hall_state(hall,revision,live_revision,live_config) values(7,1,1,'{}')")
+            w.add_user(db, "alpha", self.password, "admin", 1)
+            w.add_user(db, "bravo", self.password, "admin", 2)
+            w.points.add(db, 1, 500, "adjust", "test")
+            w.points.add(db, 2, 500, "adjust", "test")
+            db.execute("insert into halls(id,company,template,name,draft) values(8,2,1,'Beta Hall','{}')")
+            db.execute("insert into hall_state(hall,revision,live_revision,live_config) values(8,1,1,'{}')")
+
+    def test_present_free_trials_points_pages_and_sync(self):
+        alpha = self.login("alpha")
+        # 后台页只给企业管理员；匿名不行
+        self.request("present", "", status=403)
+        page = self.request("present", alpha)[1]
+        self.assertIn("开始一场演示", page)
+        self.assertIn("免费体验剩余", page)
+        self.assertIn("一端控多端演示", page)
+        with w.database() as db:
+            self.assertEqual(w.present.free_left(db, 1), w.present.FREE)
+        # 前 3 次免费体验
+        for _ in range(3):
+            self.request("present-start", alpha, {"hall": "7"}, status=303)
+        with w.database() as db:
+            rows = db.execute("select code,charged from present_sessions where company=1 order by id").fetchall()
+            self.assertEqual(len(rows), 3)
+            self.assertEqual([int(r["charged"]) for r in rows], [0, 0, 0])
+            self.assertEqual(w.present.free_left(db, 1), 0)
+            code = rows[0]["code"]
+        # 控制页：本企业可开、别家企业 404、匿名 403
+        self.request(f"present/control/{code}", alpha)
+        self.request(f"present/control/{code}", self.login("bravo"), status=404)
+        self.request(f"present/control/{code}", "", status=403)
+        # 客户页与场景页匿名可读；场景页带上外部机位接口
+        view = self.request(f"present/view/{code}")[1]
+        self.assertIn(f'portal/scene/{code}', view)
+        self.assertIn("/present/client.js", view)
+        scene_body = self.request(f"portal/scene/{code}")[1]
+        self.assertIn("ShowroomCam", scene_body)
+        # 上传机位 → 客户端轮询读到 revision 与 state（只在变化时更新）
+        self.request("present/state", alpha, {"code": code, "p": "1,2,3", "t": "0,1,0", "f": "42"})
+        state = json.loads(self.request(f"present/state/{code}")[1])
+        self.assertFalse(state["end"])
+        self.assertEqual(state["rev"], 1)
+        self.assertEqual(state["state"]["p"], [1.0, 2.0, 3.0])
+        self.assertEqual(state["state"]["f"], 42.0)
+        self.assertNotIn("state", json.loads(self.request(f"present/state/{code}?since=1")[1]))
+        # 数字人状态：控制端上报后，客户端也拿得到（副屏数字人会跟着走 / 跟着讲）
+        self.request("present/state", alpha, {"code": code, "p": "1,2,3", "t": "0,1,0", "f": "42",
+                                              "g": json.dumps({"on": 1, "x": 3, "z": -2, "y": 0.5,
+                                                               "fx": 0.5, "fz": 0.9, "m": "walk", "s": 0.6})})
+        guide = json.loads(self.request(f"present/state/{code}")[1])["state"]["g"]
+        self.assertEqual((guide["on"], guide["x"], guide["z"], guide["m"]), (1, 3.0, -2.0, "walk"))
+        self.assertEqual((guide["y"], guide["s"]), (0.5, 0.6))
+        # 坏的数字人数据不会报错，只是被丢掉（不污染状态）
+        self.request("present/state", alpha, {"code": code, "p": "1,2,3", "t": "0,1,0", "g": "not-json"})
+        self.assertNotIn("g", json.loads(self.request(f"present/state/{code}")[1])["state"])
+        # 只有控制端能上传：别家企业 404、匿名 403、坏数据 400
+        self.request("present/state", self.login("bravo"),
+                     {"code": code, "p": "1,2,3", "t": "0,1,0"}, status=404)
+        self.request("present/state", "", {"code": code, "p": "1,2,3", "t": "0,1,0"}, status=403)
+        self.request("present/state", alpha, {"code": code, "p": "bad", "t": "0,1,0"}, status=400)
+        # 第 4 次开始收费（默认 20）
+        with w.database() as db:
+            before = w.points.balance(db, 1)
+            price = w.points.cost(db, "present")
+        self.request("present-start", alpha, {"hall": "7"}, status=303)
+        with w.database() as db:
+            self.assertEqual(w.points.balance(db, 1), before - price)
+            row = db.execute("select charged from present_sessions where company=1 order by id desc limit 1").fetchone()
+            self.assertEqual(int(row["charged"]), price)
+        # 单价调高到余额不足 → 直接拒绝（不会扣成负数）
+        admin = self.login("platform")
+        self.request("points-admin", admin, {"action": "service", "code": "present",
+                                             "name": "一端控多端演示（超出免费次数）",
+                                             "cost": "500", "enabled": "1"}, status=303)
+        self.request("present-start", alpha, {"hall": "7"}, status=403)
+        self.request("points-admin", admin, {"action": "service", "code": "present",
+                                             "name": "一端控多端演示（超出免费次数）",
+                                             "cost": "20", "enabled": "1"}, status=303)
+        # 结束演示：客户页显示已结束、场景页 410、轮询 end、只有本企业管理员能结束
+        self.request("present-stop", alpha, {"code": code}, status=303)
+        ended_view = self.request(f"present/view/{code}")[1]
+        self.assertIn("演示已结束", ended_view)
+        self.assertNotIn("presentFrame", ended_view)
+        self.request(f"portal/scene/{code}", status=410)
+        self.assertTrue(json.loads(self.request(f"present/state/{code}")[1])["end"])
+        self.request("present-stop", "", {"code": code}, status=403)
+        # 平台后台能一眼看到演示总览
+        self.assertIn("一端控多端演示", self.request("workbench", admin)[1])
+
+
 class TtsTest(PilotServer):
     """可选在线语音（edge-tts）：清单/开关/回落；缺依赖或未启用时都不报错。"""
 
@@ -2082,6 +2241,8 @@ class PackageTest(PilotServer):
             w.library.place(db, 7, "live", "D1-1", self.media)
             w.add_user(db, "alpha", self.password, "admin", 1)
             w.add_user(db, "bravo", self.password, "admin", 2)
+            w.points.add(db, 1, 500, "adjust", "test", "测试用积分")
+            w.points.add(db, 2, 500, "adjust", "test", "测试用积分")
             db.execute("insert into halls(id,company,template,name,draft) values(8,2,1,'Beta Hall','{}')")
             db.execute("insert into hall_state(hall,revision,live_revision,live_config) values(8,1,1,'{}')")
 

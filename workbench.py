@@ -29,6 +29,8 @@ import hosts
 import metrics
 import i18n
 import package
+import points
+import present
 import tts
 import market
 import plans
@@ -76,7 +78,7 @@ DB = DATA_DIR / "workbench.sqlite3"
 TTS_CACHE = DATA_DIR / "tts-cache"
 HOST = _SETTINGS["server"]["host"] or "127.0.0.1"
 PORT = port_default()
-BUILD_ID = "showroom-v4.2.0-20261220"
+BUILD_ID = "showroom-v4.3.0-20261220"
 URL = f"http://127.0.0.1:{PORT}"
 
 def log(message):
@@ -151,6 +153,8 @@ def initialize():
         bases.seed(db, (ROOT / "standard.json").read_text("utf-8"))
         license.migrate(db)
         package.migrate(db)
+        points.migrate(db)
+        present.migrate(db)
         portal.migrate(db)
         domains.migrate(db)
         domains.invalidate()
@@ -895,6 +899,8 @@ def home(db, user):
             more.append(ui.details("企业空间配额（手动覆盖套餐）", "".join(stats)
                                    + form("quota", options("company", "企业", companies)
                                           + input_box("mib", "配额（MiB；0 表示停止新增）", "number"), "保存配额")))
+        more.append(points.admin_section(db, user))
+        more.append(present.admin_section(db, user))
         more += plans_panel(db)
         more.append(operations_panel(db, user))
         body += ui.advanced("更多（高级设置与运维）", more,
@@ -916,8 +922,11 @@ def home(db, user):
         ("展厅", f'{counts["halls"]}/{cap(limits["max_halls"])}'),
         ("套餐", limits["name"]),
         ("素材", f"{used/library.MIB:.2f} / {limit/library.MIB:g} MiB"),
+        ("积分", str(points.balance(db, c))),
         ("会员", f'{counts["members"]}/{cap(limits["max_members"])}'),
-    ]) + ui.actions(ui.btn("打开企业素材库", "/library")), cls="lead")
+    ]) + ui.actions(ui.btn("打开企业素材库", "/library"),
+                    ui.btn("积分与明细", "/points", ghost=True),
+                    ui.btn("一端控多端演示", "/present", ghost=True)), cls="lead")
 
     # 主要工作对象：本企业的展厅
     cards = []
@@ -1396,6 +1405,7 @@ def decide_application(db, user, aid, action, data):
     portal.set_solutions(db, cid, json.loads(row["solutions"] or "[]"))
     db.execute("update applications set status=?,company=?,actor=?,decided=current_timestamp where id=?",
                (APPLY_APPROVED, cid, user["login"], aid))
+    points.start(db, cid, user["login"])
     releases.audit(db, cid, user["login"], "审核开通企业", name)
     return (f'已开通：{name}（企业 #{cid}）\n'
             f'管理员登录名：{login}\n密码：{password}\n'
@@ -1536,6 +1546,7 @@ def create_record(db, user, action, data):
                 domains.set_slug(db, cid, slug, BASE_DOMAIN)
             except domains.DomainError as exc:
                 raise Notice(exc.status, str(exc))
+        points.start(db, cid, user["login"])
         releases.audit(db,cid,user["login"],"开通企业",data["name"])
     elif action == "member":
         limits = plans.limits(db, user["company"])
@@ -1927,6 +1938,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise Notice(404, "没有企业 Logo。")
                 data, mime = portal.brand_logo(db, cid)
                 return scene.send(self, data, mime, None, cache="private, max-age=600")
+            if not post and self.path.startswith("/portal/scene/"):
+                # 一端控多端演示的只读场景：放在 /portal/ 下（与 /portal/hall/<id> 同深度），
+                # 引擎的相对资源 ../assets/… 才会落到 /portal/assets/…（数字人模型 / HDRI / KTX2）。
+                code = self.path[len("/portal/scene/"):].split("?", 1)[0].strip("/")
+                return present.serve_scene(self, db, code)
             if self.host_kind == "market" and (self.path == "/portal" or self.path.startswith("/portal/")):
                 return self.redirect("/")           # 市场站点不晒行业门户（门户资源在前面已处理）
             if self.path == "/portal" or self.path.startswith("/portal/"):
@@ -1966,6 +1982,37 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, ui.page_header("数字人导购", form("logout", "", "退出"))
                                   + guide_page(db, user),
                                   seo={"robots": "noindex,nofollow"})
+            if not post and self.path == "/points":
+                if not user:
+                    raise Notice(403, "请先登录后再查看积分。")
+                return self.reply(200, ui.page_header("积分与明细",
+                                                     form("logout", "", "退出") + i18n.button())
+                                  + points.page(db, user),
+                                  seo={"robots": "noindex,nofollow"})
+            if not post and self.path == "/present/client.js":
+                return scene.send(self, present.client_js(), "text/javascript", cache="no-store")
+            if not post and self.path.startswith("/present/view/"):
+                code = self.path[len("/present/view/"):].split("?", 1)[0].strip("/")
+                return present.view_page(self, db, code)
+            if not post and self.path.startswith("/present/state/"):
+                code = self.path[len("/present/state/"):].split("?", 1)[0].strip("/")
+                query = parse_qs(urlsplit(self.path).query)
+                try:
+                    since = int((query.get("since") or ["-1"])[0])
+                except ValueError:
+                    since = -1
+                body = json.dumps(present.state(db, code, since), ensure_ascii=False)
+                return scene.send(self, body.encode(), "application/json", cache="no-store")
+            if not post and self.path == "/present":
+                if not user or user["role"] != "admin":
+                    raise Notice(403, "仅企业管理员可以使用一端控多端演示。")
+                return self.reply(200, ui.page_header("一端控多端演示",
+                                                      form("logout", "", "退出") + i18n.button())
+                                  + present.page(db, user),
+                                  seo={"robots": "noindex,nofollow"})
+            if not post and self.path.startswith("/present/control/"):
+                code = self.path[len("/present/control/"):].split("?", 1)[0].strip("/")
+                return present.control_page(self, db, user, code)
             if not post and self.path == "/profile-en":
                 if not user or user["role"] != "admin":
                     raise Notice(403, "仅企业管理员可填写英文资料。")
@@ -2118,6 +2165,45 @@ class Handler(BaseHTTPRequestHandler):
                                   + ui.section("审核结果", notice.replace("\n", "<br>"))
                                   + applications_section(db, user),
                                   seo={"robots": "noindex,nofollow"})
+            elif self.path == "/points-admin":
+                if not user or user["role"] != "platform":
+                    raise Notice(403, "仅平台管理员可管理积分。")
+                action = (data.get("action") or "").strip()
+                raw_count = (data.get("cost") or "0").strip()
+                raw_delta = (data.get("delta") or "0").strip()
+                try:
+                    if action == "service":
+                        price = int(raw_count) if re.fullmatch(r"\d{1,6}", raw_count) else 0
+                        points.save_service(db, (data.get("code") or "").strip(),
+                                            data.get("name", ""), price, bool(data.get("enabled")),
+                                            user["login"])
+                    elif action == "adjust":
+                        delta = int(raw_delta) if re.fullmatch(r"-?\d{1,7}", raw_delta) else 0
+                        points.adjust(db, user, optional_id(data, "company"), delta,
+                                      data.get("note", ""))
+                    else:
+                        raise Notice(400, "未知操作。")
+                except points.PointError as exc:
+                    raise Notice(exc.status, str(exc)) from None
+                db.commit()
+                return self.redirect("/workbench", 303)
+            elif self.path == "/present-start":
+                if not user or user["role"] != "admin":
+                    raise Notice(403, "仅企业管理员可以开始一端控多端演示。")
+                raw_hall = (data.get("hall") or "").strip()
+                if not re.fullmatch(r"[1-9]\d{0,14}", raw_hall):
+                    raise Notice(400, "请先选择要演示的展厅。")
+                row = present.start(db, user, int(raw_hall), user["login"])
+                db.commit()              # 先落库（含扣分）再跳转
+                return self.redirect(f'/present/control/{row["code"]}', 303)
+            elif self.path == "/present-stop":
+                present.stop(db, user, data.get("code") or "", user["login"] if user else "")
+                db.commit()
+                return self.redirect("/present", 303)
+            elif self.path == "/present/state":
+                present.publish(db, user, data.get("code") or "", data)
+                db.commit()
+                return scene.send(self, b'{"ok":true}', "application/json", cache="no-store")
             elif self.path == "/profile-en":
                 if not user or user["role"] != "admin":
                     raise Notice(403, "仅企业管理员可填写英文资料。")
