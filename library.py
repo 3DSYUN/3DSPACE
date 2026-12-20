@@ -169,7 +169,7 @@ def library_page(db,c,platform=False):
                '<label class="check"><input id="unused" type="checkbox"> 仅看未引用</label>'
                '</div>')
     return (header + space + upload + groupnew + filters
-            + '<div id="files" class="grid cols-2">'
+            + '<div id="files" class="grid cols-4">'
             + ("".join(cards) or '<p class="muted">尚无素材。</p>')
             + '</div><script src="/library/ui.js"></script>')
 

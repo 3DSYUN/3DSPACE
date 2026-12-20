@@ -24,7 +24,7 @@ for(const d of document.querySelectorAll("details[data-kind]")){
     if(d.dataset.kind==="model"||d.querySelector("figure"))return;
     const video=d.dataset.kind==="video", el=document.createElement(video?"video":"img");
     const figure=document.createElement("figure"),caption=document.createElement("figcaption");
-    el.style.maxWidth="100%";el.style.maxHeight="260px";
+    el.style.maxWidth="100%";el.style.maxHeight="140px";
     if(video){el.controls=true;el.preload="metadata";el.onloadedmetadata=()=>{caption.textContent=`${el.videoWidth} × ${el.videoHeight} · ${Number.isFinite(el.duration)?el.duration.toFixed(1)+" 秒":"时长未知"}`;};}
     else {el.alt=d.querySelector("summary").textContent;el.onload=()=>caption.textContent=`${el.naturalWidth} × ${el.naturalHeight}`;}
     el.onerror=()=>caption.textContent="浏览器无法预览此文件，请检查文件或编码。";

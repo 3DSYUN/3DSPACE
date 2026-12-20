@@ -16937,7 +16937,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
     let previewCam = { on: false, p: null, t: null, fov: null };
     let previewUser = false;          // 用户一旦拖动/缩放就彻底交还控制权
-    let previewOrbit = { ang: 0, dist: null };   // 按钮控制的方位角与距离（null=用当前相机距离）
+    let previewOrbit = { ang: 0, elev: 0.20, dist: null };   // 方位角 / 俯仰 / 距离
 
     (function previewTick(now) {
 
@@ -17003,12 +17003,46 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
     })(performance.now());
 
-    (function releasePreviewCam() {            // 用户一动手就交还控制权，不再抢镜头
-      const release = () => { previewUser = true; previewCam.on = false; };
-      ["pointerdown", "mousedown", "wheel", "touchstart", "keydown"].forEach(ev =>
+    (function releasePreviewCam() {            // 一动手就停止自动取景（相机改由下面的拖拽驱动）
+      const release = () => { previewUser = true; stageSpin.on = false; };
+      ["pointerdown", "mousedown", "wheel", "touchstart"].forEach(ev =>
         window.addEventListener(ev, release, { capture: true, passive: true }));
     })();
 
+    (function previewDrag() {                  // 自己实现：拖拽转视角、滚轮缩放（捕获阶段，绕过引擎）
+      let dragging = false, lx = 0, ly = 0;
+      const view = () => window.ShowroomModelView;
+      const pos = e => {
+        const t = e.touches && e.touches[0];
+        return [e.clientX != null ? e.clientX : (t ? t.clientX : 0), e.clientY != null ? e.clientY : (t ? t.clientY : 0)];
+      };
+      const onDown = e => {
+        if (window.__SCENE_MODE !== "model") return;
+        dragging = true; const p = pos(e); lx = p[0]; ly = p[1];
+        window.__pvDowns = (window.__pvDowns || 0) + 1;
+        previewUser = true; stageSpin.on = false;
+      };
+      const onMove = e => {
+        if (!dragging || window.__SCENE_MODE !== "model") return;
+        const p = pos(e);
+        previewOrbit.ang -= (p[0] - lx) * 0.45;
+        previewOrbit.elev = Math.max(-0.35, Math.min(0.95, (previewOrbit.elev == null ? 0.20 : previewOrbit.elev) + (p[1] - ly) * 0.004));
+        lx = p[0]; ly = p[1];
+        window.__pvMoves = (window.__pvMoves || 0) + 1;
+        try { e.preventDefault(); e.stopPropagation(); } catch (err) {}
+        view().applyOrbit();
+      };
+      const onUp = () => { dragging = false; };
+      ["pointerdown", "mousedown", "touchstart"].forEach(ev => window.addEventListener(ev, onDown, true));
+      ["pointermove", "mousemove", "touchmove"].forEach(ev => window.addEventListener(ev, onMove, true));
+      ["pointerup", "mouseup", "pointercancel", "blur"].forEach(ev => window.addEventListener(ev, onUp, true));
+      window.addEventListener("wheel", e => {
+        if (window.__SCENE_MODE !== "model") return;
+        previewUser = true;
+        view().zoom(e.deltaY > 0 ? 1.12 : 0.9);
+        try { e.preventDefault(); e.stopPropagation(); } catch (err) {}
+      }, { capture: true, passive: false });
+    })();
     window.ShowroomModelView = {
       normalize(target) {                      // 带骨骼的角色按真实身高归一化（约 1.75 m）；静态模型不动
         const o = previewTarget();
@@ -17125,7 +17159,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         if (!box) return false;
         const c = box.getCenter(new T());
         const rad = previewOrbit.ang * Math.PI / 180;
-        const dir = new T(Math.sin(rad) * 0.9, 0.20, Math.cos(rad)).normalize();
+        const dir = new T(Math.sin(rad) * 0.9, (previewOrbit.elev == null ? 0.20 : previewOrbit.elev), Math.cos(rad)).normalize();
         const dist = previewOrbit.dist || Math.max(2.5, Be.position.distanceTo(Ge.target));
         Be.position.copy(c).add(dir.multiplyScalar(dist));
         Ge.target.copy(c);
@@ -17225,12 +17259,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         const bar = document.createElement("div");
         bar.id = "pvBar";
         bar.setAttribute("style", "position:fixed;z-index:3100;left:50%;transform:translateX(-50%);bottom:16px;display:flex;gap:8px;flex-wrap:wrap;justify-content:center;background:#ffffffd9;backdrop-filter:blur(12px);border:1px solid #ffffffcc;border-radius:14px;padding:6px 10px;font:13px/1.2 -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;max-width:92vw");
-        bar.appendChild(mk("\u25C0 \u5DE6\u8F6C", () => { previewOrbit.dist = null; window.ShowroomModelView.turn(-15); }));
-        bar.appendChild(mk("\u53F3\u8F6C \u25B6", () => { previewOrbit.dist = null; window.ShowroomModelView.turn(15); }));
-        bar.appendChild(mk("\uFF0B \u653E\u5927", () => window.ShowroomModelView.zoom(0.82)));
-        bar.appendChild(mk("\uFF0D \u7F29\u5C0F", () => window.ShowroomModelView.zoom(1.22)));
-        bar.appendChild(mk("\u27F3 \u81EA\u52A8\u65CB\u8F6C", () => window.ShowroomModelView.spinToggle()));
-        bar.appendChild(mk("\u27F2 \u590D\u4F4D", () => { previewOrbit.ang = 0; previewOrbit.dist = null; window.ShowroomModelView.frame(1.12, true); }));
+        bar.appendChild(mk("\u27F2 \u590D\u4F4D", () => { previewUser = false; previewOrbit.ang = 0; previewOrbit.elev = 0.20; previewOrbit.dist = null; window.ShowroomModelView.frame(1.12, true); }));
         document.body.appendChild(bar);
       })();
       previewHide.textContent = "#gdFab,#gdTag,#gdBubble,#gdPanel,#visToolsBtn,#visTools,#card,#v2bar,#saveStatus,#panel,#rpanel,#views,#qinfo,#modeTip,#labels,#style,#cadBar,#cadTitle{display:none!important}";
@@ -17265,7 +17294,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         else {
           if (!previewUser) {
             try { window.ShowroomModelView.frame(1.12, true); } catch (e) {}
-            setTimeout(() => { previewCam.on = false; }, 1200);
+            // 保持锁定：视角交由自己的拖拽 / 复位驱动，引擎不再抢镜头
           }
         }
 
