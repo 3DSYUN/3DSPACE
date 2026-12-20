@@ -16747,6 +16747,59 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
     // ---------- 启动 ----------
     loadCustomLogo(); rebuild(); setAccentVar(); requestAnimationFrame(frame);
+    // 单件预览（素材库 / 素材市场）：把唯一的展品完整框入画面并开启旋转舞台。
+    window.ShowroomModelView = {
+      frame(margin, spin) {                 // 按展品包围盒 + 相机视野/宽高比算距离，任何屏幕都完整入镜
+        const o = Rt;
+        if (!o || !Be || typeof Ht !== "function" || typeof Ge === "undefined") return false;
+        const box = new Ht().setFromObject(o);
+        if (box.isEmpty()) return false;
+        const c = box.getCenter(new T()), size = box.getSize(new T());
+        const R = 0.5 * Math.max(size.length(), 0.8) * (margin || 1.2);
+        const vfov = ((Be.fov || 50) * Math.PI) / 180, aspect = Be.aspect || 1;
+        const hfov = 2 * Math.atan(Math.tan(vfov / 2) * aspect);
+        const dist = R / Math.sin(Math.min(vfov, hfov) / 2);
+        const dir = new T(0.12, 0.20, 1).normalize();
+        At && At !== Be && typeof Rs === "function" && Rs("persp");
+        Be.position.copy(c).add(dir.multiplyScalar(dist));
+        Ge.target.copy(c);
+        const turning = spin !== false;
+        Ge.autoRotate = turning; Ge.autoRotateSpeed = 0.9;
+        Ge.update && Ge.update();
+        const spinBtn = W("tSpin"); spinBtn && spinBtn.classList.toggle("on", turning);
+        return true;
+      },
+      stop() { if (typeof Na === "function") Na(); },
+      get spinning() { return !!(Ge && Ge.autoRotate); },
+      debug() {
+        const o = Rt; if (!o || !Be) return null;
+        const b = new Ht().setFromObject(o), c = b.getCenter(new T()), s = b.getSize(new T());
+        return { size: [+s.x.toFixed(2), +s.y.toFixed(2), +s.z.toFixed(2)],
+                 center: [+c.x.toFixed(2), +c.y.toFixed(2), +c.z.toFixed(2)],
+                 cam: [+Be.position.x.toFixed(2), +Be.position.y.toFixed(2), +Be.position.z.toFixed(2)],
+                 target: [+Ge.target.x.toFixed(2), +Ge.target.y.toFixed(2), +Ge.target.z.toFixed(2)],
+                 fov: Be.fov, aspect: +Be.aspect.toFixed(3), dist: +Be.position.distanceTo(Ge.target).toFixed(2) };
+      },
+    };
+    if (window.__SCENE_MODE === "model") {
+      // 模型是异步加载的：包围盒稳定下来之前一直重算，避免按"还没加载完"的小盒子取景导致只露一半。
+      let tries = 0, lastLen = 0, stable = 0;
+      (function autoPreview() {
+        tries++;
+        let len = 0;
+        try {
+          const o = Rt;
+          if (o) {
+            const box = new Ht().setFromObject(o);
+            if (!box.isEmpty()) len = box.getSize(new T()).length();
+            window.ShowroomModelView.frame(1.35);
+          }
+        } catch (e) {}
+        if (len > 0 && Math.abs(len - lastLen) < 0.03) stable++; else stable = 0;
+        lastLen = len;
+        if (stable < 5 && tries < 40) setTimeout(autoPreview, 300);
+      })();
+    }
     if (window.speechSynthesis) {
       let probe = 0;
       (function warmVoices() { refreshVoices(); if (VOICE_CACHE.length === 0 && ++probe < 24) setTimeout(warmVoices, 150); })();
