@@ -380,7 +380,7 @@ def style():
             '.mkCard p{margin:2px 0;color:#6e6e73;font-size:13px}'
             '.mkForm{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}'
             '.mkForm label{min-width:170px}'
-            '.mkThumbHalf{max-width:52%;margin:0 auto 6px}\n            .mkFrame{width:100%;height:min(70vh,560px);border:0;border-radius:12px;background:#0f1116;display:block}'
+            '.mkThumbHalf{max-width:52%;margin:0 auto 6px}\n            .mkDetail{display:flex;gap:18px;align-items:flex-start}\n            .mkDetailView{flex:0 1 460px;max-width:520px;min-width:260px}\n            .mkDetailInfo{flex:1 1 340px;min-width:260px}\n            @media(max-width:820px){.mkDetail{flex-direction:column}.mkDetailView{flex:1 1 auto;max-width:100%}}\n                        .mkFrame{height:min(52vh,420px);border:0;border-radius:12px;background:#0f1116;display:block}'
             '.mkInline{display:inline}.mkInline button{cursor:pointer}'
             '</style>')
 
@@ -475,27 +475,33 @@ def item_page(db, user, local, item_id):
                   f'<input type="hidden" name="item" value="{int(item["id"])}"><button class="btn">下载到我的背包</button></form>')
     else:
         link = "" if user else f' <a href="{L}/login">登录</a>'
-        action = ui.hint(why + link)
+        action = ui.hint(why) + (f'<p>{link}</p>' if link else "")
     files = db.execute("""select f.asset, m.name, m.kind, m.size from market_files f
                           join media m on m.id=f.asset where f.item=? order by m.id""", (item["id"],)).fetchall()
     rows = "".join(f'<tr><td>{ui.escape(f["name"])}</td><td>{ui.escape(f["kind"])}</td>'
                    f'<td>{fmt_size(f["size"])}</td></tr>' for f in files)
-    frame = ('<iframe class="mkFrame" title="3D 预览" loading="lazy" '
-             f'src="{L}/view/{int(item["id"])}"></iframe>') if item["file_kind"] == "model" else ""
-    body = (ui.card(_thumb(item, local, "mkThumb mkThumbHalf") + f'<h3>{ui.escape(item["title"])}</h3>'
-                    + ui.pills([("分类", CATEGORY_NAMES[item["category"]]),
-                                ("授权", LICENSE_NAMES[item["license"]]),
-                                ("作者", item["author"] or "平台官方"),
-                                ("下载", str(int(item["downloads"]))),
-                                ("版本", f'V{int(item["version"])}')])
-                    + f'<p>{ui.escape(item["summary"]) or "（暂无简介）"}</p>'
-                    + f'<div>{_tags(item["tags"])}</div>'
-                    + ui.actions(preview, action), cls="mkCard")
-            + (ui.section("3D 预览 · 可拖动环绕", frame) if frame else "")
+    # 左：预览（模型给可拖动 3D，图片给原图）；右：全部信息与提示
+    if item["file_kind"] == "model":
+        viewer = (f'<iframe class="mkFrame" title="3D 预览" loading="lazy" '
+                  f'src="{L}/view/{int(item["id"])}"></iframe>')
+    else:
+        viewer = _thumb(item, local, "mkThumb")
+    info = ui.card(f'<h3>{ui.escape(item["title"])}</h3>'
+                   + ui.pills([("分类", CATEGORY_NAMES[item["category"]]),
+                               ("授权", LICENSE_NAMES[item["license"]]),
+                               ("作者", item["author"] or "平台官方"),
+                               ("下载", str(int(item["downloads"]))),
+                               ("版本", f'V{int(item["version"])}')])
+                   + f'<p>{ui.escape(item["summary"]) or "（暂无简介）"}</p>'
+                   + f'<div>{_tags(item["tags"])}</div>'
+                   + ui.actions(preview, action), cls="mkCard")
+    body = ('<div class="mkDetail">'
+            + f'<div class="mkDetailView">{viewer}</div>'
+            + f'<div class="mkDetailInfo">{info}'
             + ui.section("包含文件",
                          f'<table class="table"><thead><tr><th>文件</th><th>类型</th><th>大小</th></tr></thead>'
                          f'<tbody>{rows}</tbody></table>')
-            + ui.actions(ui.btn("返回市场", L + "/")))
+            + ui.actions(ui.btn("返回市场", L + "/")) + '</div></div>')
     return header(user, local, db) + style() + body
 
 
