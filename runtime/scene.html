@@ -16963,7 +16963,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
           const t = previewTarget();
           if (t && previewExhibit(t) && t !== Rt) { try { Rt = t; } catch (e) {} }
           if (Qt) Qt.visible = false;        // 不要蓝色选中线框
-          if (stampShots < 12 && t) { stampShots++; try { previewIsolate(t); } catch (e) {} }   // 只留地板+转台
+          // 展厅部件已由 removedParts 在加载时移除，这里不再每帧隐藏（省性能）
           if (Sn) Sn.hidden = true;
           if (Ge) { Ge.enabled = true; Ge.enableRotate = true; Ge.enableZoom = true; Ge.enablePan = true; }
           if (previewUser && Ge && Ge.update) Ge.update();   // 交还后每帧驱动 OrbitControls，鼠标旋转/缩放才生效          // 不要「C1 圆形展台」那张提示卡

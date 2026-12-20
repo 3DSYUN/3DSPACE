@@ -319,9 +319,13 @@ def asset_preview(h, db, aid, name=None, guest=False):
     if not a:
         raise SceneError(404, "素材不存在。")
     cfg = json.loads((ROOT / "standard.json").read_text("utf-8"))
-    keep = {"C4-1"}                            # 只留正中的圆形展台（其余部件一律去掉）
+    keep = {"C4-1"}                            # 只留正中的圆形展台
+    removed = [str(it.get("instance")) for it in (cfg.get("layout") or [])
+               if isinstance(it, dict) and str(it.get("instance", "")) not in keep]
     cfg["layout"] = [it for it in (cfg.get("layout") or [])
                      if isinstance(it, dict) and str(it.get("instance", "")) in keep]
+    # 让引擎在加载时就移除这些部件（而不是先全建出来再隐藏）：更省性能，也不会先闪一下背景展厅。
+    cfg["removedParts"] = removed
     cfg["resources"] = {"C4-1": aid}           # 展品挂在中间那个会转的圆台上
     for item in cfg["layout"]:
         if item.get("instance") == "C4-1":
