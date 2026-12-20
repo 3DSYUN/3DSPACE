@@ -16747,59 +16747,184 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
     // ---------- 启动 ----------
     loadCustomLogo(); rebuild(); setAccentVar(); requestAnimationFrame(frame);
-    // 单件预览（素材库 / 素材市场）：把唯一的展品完整框入画面并开启旋转舞台。
-    window.ShowroomModelView = {
-      frame(margin, spin) {                 // 按展品包围盒 + 相机视野/宽高比算距离，任何屏幕都完整入镜
-        const o = Rt;
-        if (!o || !Be || typeof Ht !== "function" || typeof Ge === "undefined") return false;
-        const box = new Ht().setFromObject(o);
-        if (box.isEmpty()) return false;
-        const c = box.getCenter(new T()), size = box.getSize(new T());
-        const R = 0.5 * Math.max(size.length(), 0.8) * (margin || 1.2);
-        const vfov = ((Be.fov || 50) * Math.PI) / 180, aspect = Be.aspect || 1;
-        const hfov = 2 * Math.atan(Math.tan(vfov / 2) * aspect);
-        const dist = R / Math.sin(Math.min(vfov, hfov) / 2);
-        const dir = new T(0.12, 0.20, 1).normalize();
-        At && At !== Be && typeof Rs === "function" && Rs("persp");
-        Be.position.copy(c).add(dir.multiplyScalar(dist));
-        Ge.target.copy(c);
-        const turning = spin !== false;
-        Ge.autoRotate = turning; Ge.autoRotateSpeed = 0.9;
-        Ge.update && Ge.update();
-        const spinBtn = W("tSpin"); spinBtn && spinBtn.classList.toggle("on", turning);
-        return true;
-      },
-      stop() { if (typeof Na === "function") Na(); },
-      get spinning() { return !!(Ge && Ge.autoRotate); },
-      debug() {
-        const o = Rt; if (!o || !Be) return null;
-        const b = new Ht().setFromObject(o), c = b.getCenter(new T()), s = b.getSize(new T());
-        return { size: [+s.x.toFixed(2), +s.y.toFixed(2), +s.z.toFixed(2)],
-                 center: [+c.x.toFixed(2), +c.y.toFixed(2), +c.z.toFixed(2)],
-                 cam: [+Be.position.x.toFixed(2), +Be.position.y.toFixed(2), +Be.position.z.toFixed(2)],
-                 target: [+Ge.target.x.toFixed(2), +Ge.target.y.toFixed(2), +Ge.target.z.toFixed(2)],
-                 fov: Be.fov, aspect: +Be.aspect.toFixed(3), dist: +Be.position.distanceTo(Ge.target).toFixed(2) };
-      },
-    };
-    if (window.__SCENE_MODE === "model") {
-      // 模型是异步加载的：包围盒稳定下来之前一直重算，避免按"还没加载完"的小盒子取景导致只露一半。
-      let tries = 0, lastLen = 0, stable = 0;
-      (function autoPreview() {
-        tries++;
-        let len = 0;
-        try {
-          const o = Rt;
-          if (o) {
-            const box = new Ht().setFromObject(o);
-            if (!box.isEmpty()) len = box.getSize(new T()).length();
-            window.ShowroomModelView.frame(1.35);
-          }
-        } catch (e) {}
-        if (len > 0 && Math.abs(len - lastLen) < 0.03) stable++; else stable = 0;
-        lastLen = len;
-        if (stable < 5 && tries < 40) setTimeout(autoPreview, 300);
-      })();
-    }
+    // 单件预览（素材库 / 素材市场）：镜头不动，让中间的圆台（转盘）自己转，展品坐在台面上跟着转。
+    function previewExhibit(o) {
+      let ex = null;
+      try { o.traverse && o.traverse(n => { if (!ex && n.userData && n.userData.file) ex = n; }); } catch (e) {}
+      return ex;
+    }
+    function previewStandTop(o, ex) {          // 圆台"自身"的台面高度（排除展品子树）
+      const b = new Ht();
+      try {
+        o.traverse(n => {
+          if (!n.isMesh || !n.geometry) return;
+          let p = n, inside = false;
+          while (p) { if (p === ex) { inside = true; break; } p = p.parent; }
+          if (inside) return;
+          n.updateWorldMatrix(true, false);
+          b.expandByObject(n);
+        });
+      } catch (e) {}
+      return b.isEmpty() ? null : b.max.y;
+    }
+    // 数字人是 SkinnedMesh：Box3 只给绑定姿态的盒子（会严重偏小或错位）。
+    // 用骨骼当前世界坐标量它的真实范围（脚→头顶、手→手指），取景与"站在台面"才准。
+    function previewBBox(ex) {
+      const b = new Ht();
+      let used = false;
+      try {
+        ex.traverse(n => {
+          if (n.isSkinnedMesh && n.skeleton && n.skeleton.bones && n.skeleton.bones.length) {
+            const v = new T();
+            for (const bone of n.skeleton.bones) { v.setFromMatrixPosition(bone.matrixWorld); b.expandByPoint(v); }
+            used = true;
+          } else if (n.isMesh && n.geometry) {
+            n.updateWorldMatrix(true, false);
+            b.expandByObject(n);
+            used = true;
+          }
+        });
+      } catch (e) {}
+      return used && !b.isEmpty() ? b : null;
+    }
+    function previewPartBox(o, ex) {           // 圆台 + 展品的合并范围
+      const b = new Ht();
+      try {
+        o.traverse(n => {
+          if (!n.isMesh || !n.geometry) return;
+          let p = n, inside = false;
+          while (p) { if (p === ex) { inside = true; break; } p = p.parent; }
+          if (inside) return;
+          n.updateWorldMatrix(true, false);
+          b.expandByObject(n);
+        });
+      } catch (e) {}
+      const eb = ex ? previewBBox(ex) : null;
+      if (eb) b.union(eb);
+      return b.isEmpty() ? null : b;
+    }
+    let stageSpin = { on: false, last: 0, speed: Math.PI / 12 };   // 15°/秒
+    let previewCam = { on: false, p: null, t: null, fov: null };
+    (function previewTick(now) {
+      try {
+        if (previewCam.on && Be && previewCam.p) {
+          // 引擎自带的相机控制每帧都会改机位，这里持续写回，"整件模型完整入镜"才真的生效。
+          Be.position.copy(previewCam.p);
+          Ge && Ge.target && Ge.target.copy(previewCam.t);
+          if (previewCam.fov && Be.fov !== previewCam.fov) { Be.fov = previewCam.fov; Be.updateProjectionMatrix && Be.updateProjectionMatrix(); }
+          Ge && Ge.update && Ge.update();
+        }
+        if (stageSpin.on && Rt) {
+          if (!stageSpin.last) stageSpin.last = now;
+          const dt = Math.min((now - stageSpin.last) / 1000, 0.1);
+          stageSpin.last = now;
+          Rt.rotation.y += dt * stageSpin.speed;      // 转台自己转
+          Rt.updateMatrixWorld && Rt.updateMatrixWorld();
+        } else {
+          stageSpin.last = 0;
+        }
+      } catch (e) {}
+      requestAnimationFrame(previewTick);
+    })(performance.now());
+    (function releasePreviewCam() {            // 用户一拖视角就放开锁定，不再抢镜头
+      const release = () => { previewCam.on = false; };
+      const root = (typeof jn !== "undefined" && jn) || document;
+      root.addEventListener("pointerdown", release, true);
+      root.addEventListener("wheel", release, { capture: true, passive: true });
+      root.addEventListener("touchstart", release, { capture: true, passive: true });
+    })();
+    window.ShowroomModelView = {
+      ground() {                               // 把展品的脚放到圆台台面上（不再陷进台子里）
+        const o = Rt;
+        if (!o || typeof Ht !== "function") return false;
+        const ex = previewExhibit(o);
+        if (!ex) return false;
+        const exb = previewBBox(ex), top = previewStandTop(o, ex);
+        if (!exb || top == null) return false;
+        const lift = top - exb.min.y;
+        if (Math.abs(lift) > 0.02) {
+          ex.position.y += lift;
+          ex.updateMatrixWorld && ex.updateMatrixWorld();
+        }
+        return true;
+      },
+      frame(margin, spin) {                    // 按实际范围 + 相机视野/宽高比/zoom 算距离
+        const o = Rt;
+        if (!o || !Be || typeof Ht !== "function" || typeof Ge === "undefined") return false;
+        this.ground();
+        const box = previewPartBox(o, previewExhibit(o));
+        if (!box) return false;
+        const c = box.getCenter(new T()), size = box.getSize(new T());
+        const R = 0.5 * Math.max(size.length(), 0.8) * (margin || 1.2);
+        const vfov = ((Be.fov || 50) * Math.PI) / 180, aspect = Be.aspect || 1;
+        const hfov = 2 * Math.atan(Math.tan(vfov / 2) * aspect);
+        const zoom = Be.zoom || 1;
+        const dist = R / Math.sin(Math.min(vfov, hfov) / 2) / zoom;
+        const dir = new T(0.12, 0.20, 1).normalize();
+        At && At !== Be && typeof Rs === "function" && Rs("persp");
+        Be.position.copy(c).add(dir.multiplyScalar(dist));
+        Ge.target.copy(c);
+        Ge.autoRotate = false;                 // 镜头不转：只让展台转
+        Ge.update && Ge.update();
+        previewCam.p = Be.position.clone();
+        previewCam.t = c.clone();
+        previewCam.fov = Be.fov;
+        previewCam.on = true;
+        stageSpin.on = spin !== false;
+        return true;
+      },
+      heading(deg) { if (!Rt) return false; Rt.rotation.y = (deg || 0) * Math.PI / 180; return true; },
+      project() {                              // 把展品范围投影成屏幕像素高度，用来核对取景是否真的生效
+        const o = Rt, ex = previewExhibit(o);
+        const b = ex ? previewBBox(ex) : null;
+        if (!b || !Be) return null;
+        const v = new T(), h = (typeof Ve !== "undefined" && Ve && Ve.domElement) ? Ve.domElement.height : 900;
+        const pts = [[b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z],
+                     [b.min.x, b.min.y, b.max.z], [b.max.x, b.max.y, b.min.z]];
+        let lo = 1e9, hi = -1e9;
+        for (const p of pts) {
+          v.set(p[0], p[1], p[2]).project(Be);
+          const y = (1 - v.y) * 0.5 * h;
+          lo = Math.min(lo, y); hi = Math.max(hi, y);
+        }
+        return { canvas: h, pixels: +(hi - lo).toFixed(0), ratio: +((hi - lo) / h).toFixed(3) };
+      },
+      stop() { stageSpin.on = false; previewCam.on = false; if (typeof Na === "function") Na(); },
+      get spinning() { return stageSpin.on; },
+      debug() {
+        const o = Rt; if (!o || !Be) return null;
+        const b = previewPartBox(o, previewExhibit(o)) || new Ht();
+        const c = b.getCenter(new T()), s = b.getSize(new T());
+        const ex = previewExhibit(o), exb = ex ? previewBBox(ex) : null;
+        return { size: [+s.x.toFixed(2), +s.y.toFixed(2), +s.z.toFixed(2)],
+                 center: [+c.x.toFixed(2), +c.y.toFixed(2), +c.z.toFixed(2)],
+                 cam: [+Be.position.x.toFixed(2), +Be.position.y.toFixed(2), +Be.position.z.toFixed(2)],
+                 target: [+Ge.target.x.toFixed(2), +Ge.target.y.toFixed(2), +Ge.target.z.toFixed(2)],
+                 fov: Be.fov, zoom: Be.zoom, aspect: +Be.aspect.toFixed(3),
+                 dist: +Be.position.distanceTo(Ge.target).toFixed(2),
+                 stageYaw: +(((o.rotation.y % (Math.PI * 2)) * 180 / Math.PI)).toFixed(1),
+                 standTop: (() => { const t = previewStandTop(o, ex); return t == null ? null : +t.toFixed(3); })(),
+                 exMinY: exb ? +exb.min.y.toFixed(3) : null, exMaxY: exb ? +exb.max.y.toFixed(3) : null };
+      },
+    };
+    if (window.__SCENE_MODE === "model") {
+      // 模型异步加载：范围稳定前一直重算（此时不转），稳定后再开转台。
+      let tries = 0, lastLen = 0, stable = 0;
+      (function autoPreview() {
+        tries++;
+        let len = 0;
+        try {
+          const o = Rt, ex = o ? previewExhibit(o) : null, b = ex ? previewBBox(ex) : null;
+          if (b) len = b.getSize(new T()).length();
+          window.ShowroomModelView.frame(1.12, false);
+        } catch (e) {}
+        if (len > 0 && Math.abs(len - lastLen) < 0.03) stable++; else stable = 0;
+        lastLen = len;
+        if (stable < 5 && tries < 40) setTimeout(autoPreview, 300);
+        else { try { window.ShowroomModelView.frame(1.12, true); } catch (e) {} }
+      })();
+    }
+
     if (window.speechSynthesis) {
       let probe = 0;
       (function warmVoices() { refreshVoices(); if (VOICE_CACHE.length === 0 && ++probe < 24) setTimeout(warmVoices, 150); })();
