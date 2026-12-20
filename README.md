@@ -1,4 +1,4 @@
-# Showroom · 企业数字展厅 / Enterprise Showroom Platform
+# 3DSPACE · 企业数字展厅 / Enterprise Showroom Platform
 
 > 一套可自部署、可多租户、可离线交付的 **3D 数字展厅 + 行业门户 + 素材市场** 平台。
 > A self-hostable, multi-tenant, offline-capable platform for **3D showrooms, industry portals and an asset marketplace**.
@@ -98,7 +98,7 @@ docs/img/                                                   # README 截图
 
 ## English
 
-**Showroom** is a self-hostable platform for **3D digital showrooms**, an **industry portal** and an **asset marketplace**, built with **nothing but the Python standard library plus Pillow**, one SQLite database and a browser-based 3D runtime.
+**3DSPACE** is a self-hostable platform for **3D digital showrooms**, an **industry portal** and an **asset marketplace**, built with **nothing but the Python standard library plus Pillow**, one SQLite database and a browser-based 3D runtime.
 
 **Value**
 
