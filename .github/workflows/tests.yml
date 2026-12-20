@@ -1,0 +1,37 @@
+name: tests
+
+# 每次推送与 PR 都跑同一套测试：
+#   Python：116+ 集成/单元测试（自建临时数据库，不动任何真实数据）
+#   node：JS 运行时测试（用到 runtime/scene.html 的路径，故用 Windows runner）
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  python:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: 安装依赖
+        run: python -m pip install --upgrade pip pillow
+      - name: Python 测试
+        run: python -m unittest discover -v
+
+  node:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: JS 测试
+        run: node --test
