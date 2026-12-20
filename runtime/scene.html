@@ -16791,7 +16791,29 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
       return b.isEmpty() ? null : b.max.y;
 
-    }
+    }
+    // 真正的台面 = 部件里"最宽的那个圆柱（圆盘）"的顶面。
+    // 之前取的是"最高的网格"，会把更高的辅助件也算进去，人就悬在圆台上方。
+    function previewDiscTop(o, ex) {
+      let best = null, bestR = -1;
+      try {
+        o.traverse(n => {
+          if (!n.isMesh || !n.geometry) return;
+          let p = n, inside = false;
+          while (p) { if (p === ex) { inside = true; break; } p = p.parent; }
+          if (inside) return;
+          const g = n.geometry, par = g.parameters || {};
+          const r = par.radiusTop ?? par.radius ?? par.radiusBottom ?? 0;
+          if (!(r > 0)) return;
+          n.updateWorldMatrix(true, false);
+          const nb = new Ht().setFromObject(n);
+          if (nb.isEmpty()) return;
+          if (r > bestR || (best && nb.max.y > best.y)) { bestR = Math.max(bestR, r); best = { y: nb.max.y, r }; }
+        });
+      } catch (e) {}
+      return best ? best.y : previewStandTop(o, ex);
+    }
+
 
     // 数字人是 SkinnedMesh：Box3 只给绑定姿态的盒子（会严重偏小或错位）。
 
@@ -16961,7 +16983,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
         if (!ex) return false;
 
-        const exb = previewBBox(ex), top = previewStandTop(o, ex);
+        const exb = previewBBox(ex), top = previewDiscTop(o, ex);
 
         if (!exb || top == null) return false;
 
@@ -17089,7 +17111,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
                  stageYaw: +(((o.rotation.y % (Math.PI * 2)) * 180 / Math.PI)).toFixed(1),
 
-                 standTop: (() => { const t = previewStandTop(o, ex); return t == null ? null : +t.toFixed(3); })(),
+                 standTop: (() => { const t = previewDiscTop(o, ex); return t == null ? null : +t.toFixed(3); })(),
 
                  exMinY: exb ? +exb.min.y.toFixed(3) : null, exMaxY: exb ? +exb.max.y.toFixed(3) : null };
 
