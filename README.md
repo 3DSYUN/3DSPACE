@@ -6,7 +6,7 @@
 许可 **Apache-2.0**；对外贡献需签署 **CLA**（见 [CLA.md](CLA.md)）。
 License **Apache-2.0**; contributions require a signed **CLA** ([CLA.md](CLA.md)).
 
-> 🌐 在线预览 Demo / Live demo：**http://www.3ds.yun** —— 行业门户（`www.3ds.yun`）、企业独立站（`<企业简称>.3ds.yun`）、素材市场（`market.3ds.yun`）。
+> 🌐 在线预览 Demo / Live demo：**https://www.3ds.yun** —— 行业门户（`www.3ds.yun`）、企业独立站（`<企业简称>.3ds.yun`）、素材市场（`market.3ds.yun`）。http 一律 301 跳到 https。
 
 ---
 
@@ -133,7 +133,9 @@ python -m unittest discover && node --test   # tests
 python tools/build_offline_package.py        # offline package (unzip, run Start.cmd)
 ```
 
-Options: `--data-dir`, `--port/--host`, `--origin http://your-domain`, `--no-browser`, `--https-origin`. See [config/showroom.ini.example](config/showroom.ini.example) and [deploy/](deploy).
+Options: `--data-dir`, `--port/--host`, `--origin http://your-domain`, `--no-browser`, `--https-origin`. See [config/showroom.ini.example](config/showroom.ini.example) and [deploy/](deploy); upgrade a live server with `sudo bash deploy/upgrade.sh` (backs up data, re-runs the installer with the same parameters, then health-checks).
+
+> 🌐 Live demo: **https://www.3ds.yun** — portal (`www.3ds.yun`), marketplace (`market.3ds.yun`) and tenant sites (`<slug>.3ds.yun`); plain http is redirected to https. Behind 宝塔/other panels, add [deploy/bt-https-redirect.conf](deploy/bt-https-redirect.conf) to the per-site extension directory (the panel never overwrites it).
 
 **Marketplace & community**
 
