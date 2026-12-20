@@ -71,7 +71,9 @@ python tools/build_offline_package.py --version v4.1.1
 - **绑定独立域名**：企业想用自己的域名（如 `showroom.acme.com`）时，在「门户域名」页填入该域名 → 系统给出一个验证令牌，把令牌放到 `https://该域名/.well-known/showroom-verify.txt` → 点「验证」（内置 DNS 公网解析检查 + 拒绝跳转的 SSRF 防护）→ 通过后该域名即指向这家企业，并纳入同一套登录/缓存/统计。
 - 平台侧还能一键检查二级域名与独立域名的解析与可访问性（DNS + `/health` 探测），结果记录在案。
 
-完整配置见 [config/showroom.ini.example](config/showroom.ini.example) 与 [deploy/](deploy)；**升级线上**用 `sudo bash deploy/upgrade.sh`（先备份数据、再同参数重跑安装、最后自检，数据目录原样保留）。
+完整配置见 [config/showroom.ini.example](config/showroom.ini.example) 与 [deploy/](deploy)；**升级线上**用 `sudo bash deploy/upgrade.sh`（先备份数据、再同参数重跑安装、最后自检，数据目录原样保留）。宝塔等面板环境另加一步：把 [deploy/bt-https-redirect.conf](deploy/bt-https-redirect.conf) 放进该站点的 `extension/<站点名>/` 目录（面板不会覆盖它），即可让 http 一律 301 到 https。
+
+> **升级后请核对套餐功能开关**（`/market/admin` → 套餐）：新版本可能新增功能项（例如 `market_download`），而升级**不会**改写既有套餐的功能列表（以免覆盖你在后台做过的调整）。
 
 ### 素材市场与社区共享 / Marketplace & community
 
@@ -136,6 +138,7 @@ python tools/build_offline_package.py        # offline package (unzip, run Start
 Options: `--data-dir`, `--port/--host`, `--origin http://your-domain`, `--no-browser`, `--https-origin`. See [config/showroom.ini.example](config/showroom.ini.example) and [deploy/](deploy); upgrade a live server with `sudo bash deploy/upgrade.sh` (backs up data, re-runs the installer with the same parameters, then health-checks).
 
 > 🌐 Live demo: **https://www.3ds.yun** — portal (`www.3ds.yun`), marketplace (`market.3ds.yun`) and tenant sites (`<slug>.3ds.yun`); plain http is redirected to https. Behind 宝塔/other panels, add [deploy/bt-https-redirect.conf](deploy/bt-https-redirect.conf) to the per-site extension directory (the panel never overwrites it).
+> After an upgrade, re-check each plan’s feature switches (`/market/admin`): a new release may introduce features (e.g. `market_download`) but the upgrade deliberately **will not** rewrite existing plan feature lists, so that your own edits are never overwritten.
 
 **Marketplace & community**
 
