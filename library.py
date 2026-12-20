@@ -298,12 +298,17 @@ def deliver(h,db,user,aid):
 
 def deliver_public(h,db,aid):
     """Anonymous read for the 行业门户：only files referenced by the *live* version of a hall
-    its owner explicitly published to the portal. Everything else keeps returning 403."""
-    r=db.execute("""select m.id,m.mime,m.size from media m where m.id=? and exists(
+    its owner explicitly published to the portal, or by a **live market item** (public catalog).
+    Everything else keeps returning 403."""
+    guard = db.execute("select 1 from sqlite_master where type='table' and name='market_items'").fetchone()
+    market = (" or exists(select 1 from market_items i where i.status='live'"
+              " and (i.asset=m.id or i.cover=m.id))") if guard else ""
+    r=db.execute("""select m.id,m.mime,m.size from media m where m.id=? and (exists(
                       select 1 from placements p join hall_portal hp on hp.hall=p.hall
                         join hall_state s on s.hall=p.hall join halls h on h.id=p.hall
                       where p.asset=m.id and p.version='live' and hp.published=1
-                        and s.live_revision is not null and h.company=m.company)""",(aid,)).fetchone()
+                        and s.live_revision is not null and h.company=m.company)""" + market + ")",
+                  (aid,)).fetchone()
     if not r:
         raise LibraryError(403,"素材不可访问。")
     return stream(h,db,r,public=True)

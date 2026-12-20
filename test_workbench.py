@@ -1170,7 +1170,8 @@ class PortalTest(PortalSeedMixin, PilotServer):
         self.assertGreater(walk["speed"]["female"], 0)      # walk 原速（脚不打滑靠它对齐）
         self.request("portal/assets/../deploy/install.sh", "", status=404)
         self.request("portal/assets/nope.js", "", status=404)
-        self.request("assets/ktx2/build/three.module.js", "", status=401)  # 引擎路径仍受会话保护
+        # 运行时程序资源匿名可读（门户访客本就取同一批文件）；租户素材仍受保护（见 media 用例）。
+        self.request("assets/ktx2/build/three.module.js", "", status=200)
 
     def test_logo_wall_filters_and_shows_logos(self):
         self.seed_portal()
@@ -1686,6 +1687,7 @@ class MarketTest(PilotServer):
         self.request(f"market/view/{item['id']}")                       # 单件 3D 预览页
         _, view = self.request(f"market/view/{item['id']}")
         self.assertIn("hallState", view)                               # 真正进了 3D 引擎页，而不是 404
+        self.request(f"media/{pfile}")                                 # 匿名也能取：公开市场条目的源文件
         # 企业下载 → 进背包 + 计入素材库配额
         self.request("market/download", alpha, {"item": item["id"]}, 303)
         with w.database() as db:

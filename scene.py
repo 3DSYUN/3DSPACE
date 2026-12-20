@@ -313,7 +313,7 @@ def public_hall(h, db, hid, *, company=None, nav=None):
     return scene_page(h, row, "live", assets, portal=True, nav=nav, base_guide=bases.guide(db))
 
 
-def asset_preview(h, db, aid, name=None):
+def asset_preview(h, db, aid, name=None, guest=False):
     """单件素材预览（素材库 / 素材市场共用）：标准配置里把该素材挂到 C1-1。"""
     a = db.execute("select id,name,size,kind from media where id=?", (aid,)).fetchone()
     if not a:
@@ -321,7 +321,7 @@ def asset_preview(h, db, aid, name=None):
     cfg = json.loads((ROOT / "standard.json").read_text("utf-8"))
     cfg["resources"] = {"C1-1": aid}
     scene_page(h, {"id": 0, "name": name or a["name"], "draft": json.dumps(cfg), "revision": 0, "logo": None},
-               "model", [dict(a)])
+               "model", [dict(a)], guest=guest)
 
 
 def model_preview(h, db, user, aid):
@@ -422,6 +422,18 @@ def static_asset(path):
     return hit
 
 
+def serve_asset(h, path):
+    """Public runtime assets (three.js / KTX2 / HDRI / Rocketbox). No login: these are program
+    files, already served anonymously to portal visitors under /portal/assets/."""
+    raw, etag, packed, suffix = static_asset(path)
+    mime = {".js": "text/javascript", ".wasm": "application/wasm", ".json": "application/json"}.get(
+        suffix, "application/octet-stream")
+    # Emscripten uses dynamic bindings only inside the fixed Basis decoder worker.
+    policy = "default-src 'none'; script-src 'self' 'unsafe-eval'" if path.endswith("/scene-worker.js") else None
+    # Runtime files only change with a new program version; revalidate by ETag after a week.
+    return send(h, raw, mime, policy, cache="private, max-age=604800", etag=etag, packed=packed or False)
+
+
 def handle(h, db, user, post):
     if not user:
         raise SceneError(401, "登录已过期，请重新登录。")
@@ -453,12 +465,7 @@ def handle(h, db, user, post):
             raise SceneError(403,"仅企业管理员可预览素材库。")
         return model_preview(h,db,user,int(model[1]))
     if not post and (h.path in ASSETS or h.path == KTX2_THREE):
-        raw, etag, packed, suffix = static_asset(h.path)
-        mime = {".js":"text/javascript",".wasm":"application/wasm",".json":"application/json"}.get(suffix,"application/octet-stream")
-        # Emscripten uses dynamic bindings only inside the fixed Basis decoder worker.
-        policy = "default-src 'none'; script-src 'self' 'unsafe-eval'" if h.path.endswith("/scene-worker.js") else None
-        # Runtime files only change with a new program version; revalidate by ETag after a week.
-        return send(h, raw, mime, policy, cache="private, max-age=604800", etag=etag, packed=packed or False)
+        return serve_asset(h, h.path)
     base = re.fullmatch(r"/scene/base-(edit|preview|config|publish)", h.path)
     if base:
         if not user or user["role"] != "platform":

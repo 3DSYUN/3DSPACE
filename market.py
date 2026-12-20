@@ -380,6 +380,7 @@ def style():
             '.mkCard p{margin:2px 0;color:#6e6e73;font-size:13px}'
             '.mkForm{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}'
             '.mkForm label{min-width:170px}'
+            '.mkFrame{width:100%;height:min(70vh,560px);border:0;border-radius:12px;background:#0f1116;display:block}'
             '.mkInline{display:inline}.mkInline button{cursor:pointer}'
             '</style>')
 
@@ -479,6 +480,8 @@ def item_page(db, user, local, item_id):
                           join media m on m.id=f.asset where f.item=? order by m.id""", (item["id"],)).fetchall()
     rows = "".join(f'<tr><td>{ui.escape(f["name"])}</td><td>{ui.escape(f["kind"])}</td>'
                    f'<td>{fmt_size(f["size"])}</td></tr>' for f in files)
+    frame = ('<iframe class="mkFrame" title="3D 预览" loading="lazy" '
+             f'src="{L}/view/{int(item["id"])}"></iframe>') if item["file_kind"] == "model" else ""
     body = (ui.card(_thumb(item, local) + f'<h3>{ui.escape(item["title"])}</h3>'
                     + ui.pills([("分类", CATEGORY_NAMES[item["category"]]),
                                 ("授权", LICENSE_NAMES[item["license"]]),
@@ -488,6 +491,7 @@ def item_page(db, user, local, item_id):
                     + f'<p>{ui.escape(item["summary"]) or "（暂无简介）"}</p>'
                     + f'<div>{_tags(item["tags"])}</div>'
                     + ui.actions(preview, action), cls="mkCard")
+            + (ui.section("3D 预览 · 可拖动环绕", frame) if frame else "")
             + ui.section("包含文件",
                          f'<table class="table"><thead><tr><th>文件</th><th>类型</th><th>大小</th></tr></thead>'
                          f'<tbody>{rows}</tbody></table>')
@@ -660,13 +664,8 @@ def get(h, db, user, local):
     path, _ = host_path(h.path)
     if path.startswith("/assets/"):
         # 本机预览页是 /market/view/<id>（深一层），引擎的 ../assets/ 会解析到 /market/assets/…：
-        # 统一转给 scene 的资源路由，别让 KTX2/贴图 404。
-        saved = h.path
-        h.path = path
-        try:
-            return scene.handle(h, db, user, False)
-        finally:
-            h.path = saved
+        # 统一按公开运行时资源直接发送，别让 KTX2/贴图 404 或要登录。
+        return scene.serve_asset(h, path)
     if path in ("/", ""):
         return h.reply(200, home_page(db, user, local, param(h.path, "c", 20), param(h.path, "q", 40)),
                        body_class="market", seo={"title": "素材市场 · 3D 数字展厅"})
@@ -699,7 +698,7 @@ def get(h, db, user, local):
             raise MarketError(404, "该条目不存在或未上架。")
         if item["file_kind"] != "model":
             raise h.redirect(("/market" if local else "") + f'/asset/{int(item["cover"] or item["asset"])}', 302)
-        return scene.asset_preview(h, db, item["asset"], item["title"])
+        return scene.asset_preview(h, db, item["asset"], item["title"], guest=True)
     match = re.fullmatch(r"/asset/([1-9]\d{0,14})", path)
     if match:
         return _stream(h, db, safe_asset(db, user, int(match.group(1)), cover_only=True), public=True)

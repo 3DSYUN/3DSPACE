@@ -233,7 +233,9 @@ class DeliveryTest(PilotServer):
         self.assertIn("max-age", head["Cache-Control"])
         self.assertEqual(gzip.decompress(body), (w.ROOT / "runtime" / wasm[8:]).read_bytes())
         self.assertEqual(self.raw(wasm, root, {"If-None-Match": head["ETag"]})[0], 304)
-        self.assertEqual(self.raw(wasm, "")[0], 401)
+        # 运行时程序资源（three.js / KTX2 / HDRI / 数字人模型）匿名可读：
+        # 门户访客本来就能在 /portal/assets/ 下取到同一批文件；租户素材仍走 /media（见 media 用例）。
+        self.assertEqual(self.raw(wasm, "")[0], 200)
         # Large binaries are only compressed when it saves at least 10 %, and always round-trip exactly.
         path = "/assets/rocketbox/web/business-male-01.glb"
         status, head, body = self.raw(path, root, gz)

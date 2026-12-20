@@ -1528,6 +1528,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.split("?", 1)[0] in ("/tts", "/tts/voices"):
             enabled, cache_bytes = tts_options()
             return tts.handle(self, post, TTS_CACHE, cache_bytes, enabled)
+        asset_path = self.path.split("?", 1)[0]
+        if not post and asset_path.startswith("/assets/") and (asset_path in scene.ASSETS or asset_path == scene.KTX2_THREE):
+            # 程序自带的运行时资源（three.js / KTX2 / HDRI / 数字人模型）：匿名可读，
+            # 门户访客本来就能在 /portal/assets/ 下取到同一批文件。
+            return scene.serve_asset(self, asset_path)
         if not post and (self.path in ("/app.js", "/lang.js", "/sw.js", "/manifest.webmanifest")
                          or re.fullmatch(r"/icon-(192|512)\.png", self.path)):
             return brand_asset(self, self.path)
