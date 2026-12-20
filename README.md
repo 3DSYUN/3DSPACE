@@ -71,7 +71,7 @@ python tools/build_offline_package.py --version v4.1.1
 - **绑定独立域名**：企业想用自己的域名（如 `showroom.acme.com`）时，在「门户域名」页填入该域名 → 系统给出一个验证令牌，把令牌放到 `https://该域名/.well-known/showroom-verify.txt` → 点「验证」（内置 DNS 公网解析检查 + 拒绝跳转的 SSRF 防护）→ 通过后该域名即指向这家企业，并纳入同一套登录/缓存/统计。
 - 平台侧还能一键检查二级域名与独立域名的解析与可访问性（DNS + `/health` 探测），结果记录在案。
 
-完整配置见 [config/showroom.ini.example](config/showroom.ini.example) 与 [deploy/](deploy)。
+完整配置见 [config/showroom.ini.example](config/showroom.ini.example) 与 [deploy/](deploy)；**升级线上**用 `sudo bash deploy/upgrade.sh`（先备份数据、再同参数重跑安装、最后自检，数据目录原样保留）。
 
 ### 素材市场与社区共享 / Marketplace & community
 
