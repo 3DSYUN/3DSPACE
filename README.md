@@ -61,7 +61,14 @@ node --test                      # JS（需在 Windows 上跑，用到 runtime/s
 
 常用参数：`--data-dir`（数据目录）、`--port` / `--host`、`--origin http://你的域名`（对外地址）、`--no-browser`（服务器上不弹浏览器）、`--https-origin`（反向代理下启用 Secure Cookie）。
 
-部署要点：Nginx/宝塔反向代理 → 后端只监听 `127.0.0.1`；多域名时配置 `[server] base_domain`，则 `<企业简称>.<根域>` 是企业的独立站、`www.<根域>` 是行业门户、**`market.<根域>` 是素材市场**（`*.根域` 一条 DNS 记录即可覆盖）。完整配置见 [config/showroom.ini.example](config/showroom.ini.example) 与 [deploy/](deploy)。
+部署要点：Nginx/宝塔反向代理 → 后端只监听 `127.0.0.1`；多域名时配置 `[server] base_domain`，则 `<企业简称>.<根域>` 是企业的独立站、`www.<根域>` 是行业门户、**`market.<根域>` 是素材市场**（`*.根域` 一条 DNS 记录即可覆盖）。
+
+**域名怎么来（不用手工配代码）**：
+- **自动分配二级域名**：给企业设一个「企业简称」（slug），立刻得到 `<简称>.<根域>` 的独立站（门户里成为一条企业展馆；简称有保留字校验、唯一性校验）。
+- **绑定独立域名**：企业想用自己的域名（如 `showroom.acme.com`）时，在「门户域名」页填入该域名 → 系统给出一个验证令牌，把令牌放到 `https://该域名/.well-known/showroom-verify.txt` → 点「验证」（内置 DNS 公网解析检查 + 拒绝跳转的 SSRF 防护）→ 通过后该域名即指向这家企业，并纳入同一套登录/缓存/统计。
+- 平台侧还能一键检查二级域名与独立域名的解析与可访问性（DNS + `/health` 探测），结果记录在案。
+
+完整配置见 [config/showroom.ini.example](config/showroom.ini.example) 与 [deploy/](deploy)。
 
 ### 素材市场与社区共享 / Marketplace & community
 
@@ -74,7 +81,7 @@ node --test                      # JS（需在 Windows 上跑，用到 runtime/s
 ## 五、版本与迭代 / Versions
 
 - **V4.0（基线，tag `v4.0.0`）**：门户 / 多域名 / 企业展厅 / 材质与灯光 / 数字人导购 / 离线包 / 后台。
-- **V4.1（当前）**：素材市场（提供者注册+审核+上架、企业下载与背包、单件 3D 展示、套餐联动）。
+- **V4.1（当前）**：素材市场（提供者注册+审核+上架、企业下载与背包、单件 3D 展示、套餐联动），以及**授权白名单**、**从市场放入展厅**、**版本迭代提醒**（均已实现）。
 - **后续**：授权白名单、编辑器内取用、版本迭代提醒、社区评分与检索、更多设备与画质档位。
 
 > 迭代方式：每个版本打 tag + 重建离线包（`dist/`），并保持 **116+ 自动化测试全绿**。
@@ -89,6 +96,9 @@ runtime/scene.html  runtime/ktx2|hdri|rocketbox|fonts       # 3D 运行时与随
 deploy/  config/                                            # 部署脚本与配置示例
 docs/img/                                                   # README 截图
 ```
+
+> 截图来源：全部由**本项目真实页面**经无头浏览器截取（原始图在 `dist/formal-shot/`，README 用的是压缩后的 `docs/img/`）。
+> 维护者：[@3DSYUN](https://github.com/3DSYUN) · 欢迎 PR（需先签 [CLA.md](CLA.md)）。
 
 ## 七、许可与贡献 / License & contribution
 
@@ -107,7 +117,7 @@ docs/img/                                                   # README 截图
 - Tenants build and publish a walkable Web 3D showroom in the browser: layout, products, materials, lighting and a digital guide — with publish history and rollback, no client software.
 - The portal aggregates published showrooms into a browsable, searchable industry “exhibition street”.
 - The **marketplace** lets external, independently registered *asset providers* publish models (shapes, walls, characters, materials) that enterprises download into their own library/backpack under a licence — so **models can be shared and iterated across the community**.
-- Deployment is small: one SQLite file, optional multi-domain routing (`tenant.domain` = the tenant’s own site, `www.domain` = portal, `market.domain` = marketplace), plus an **offline package** for on-site use without a network.
+- Deployment is small: one SQLite file, optional multi-domain routing (`tenant.domain` = the tenant's own site, `www.domain` = portal, `market.domain` = marketplace) and an **offline package** for on-site use without a network. **Subdomains are assigned automatically** from a tenant slug, and a **custom domain** is bound by dropping a one-line verification token at the domain root — the platform checks DNS and reachability for you.
 
 **Getting started**
 
@@ -126,8 +136,8 @@ Options: `--data-dir`, `--port/--host`, `--origin http://your-domain`, `--no-bro
 2. After **platform review**, they upload files and publish items (review before public).
 3. Enterprises sign in and **download items into their own library/backpack** (quota accounted, tenant-isolated) to use in their showroom.
 4. Every item has its own **3D preview page** (drag to look around, rotating platform) and either a free or whitelist-authorised licence.
-5. Next: whitelist management UI, “put into showroom” from the editor, update reminders, ratings and search.
+5. Whitelist management for authorised items, “put into showroom” straight from the market, and a new-version notice with one-click update are all in place.
 
-**Versions** — V4.0 baseline (`v4.0.0`): portal, multi-domain, showrooms, materials/lighting, digital guide, offline package, admin. V4.1: the marketplace. Then: licences/whitelist, editor integration, version reminders, community ratings, more device tiers. Each release gets a tag, a rebuilt offline package and a green test suite.
+**Versions** — V4.0 baseline (`v4.0.0`): portal, multi-domain, showrooms, materials/lighting, digital guide, offline package, admin. V4.1: the marketplace plus white lists, market-to-showroom placement and version notices. Next: editor-side picking, community ratings and search, more device tiers. Each release gets a tag, a rebuilt offline package and a green test suite (GitHub Actions runs both suites on every push and pull request).
 
 **License** — Apache-2.0 for the code; a **CLA** is required for contributions (you keep the copyright of your contribution while granting the project the rights it needs, including Apache-2.0 redistribution). Third-party notices: three.js (MIT), Microsoft Rocketbox avatars/animations (MIT), Khronos KTX2/Basis, WenQuanYi Micro Hei font — see [ATTRIBUTIONS.md](ATTRIBUTIONS.md).
