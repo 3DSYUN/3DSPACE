@@ -2385,11 +2385,13 @@ class CommercialTest(unittest.TestCase):
             seed_file = Path(tmp) / "vendor.key"
             public_file = Path(tmp) / "vendor.pub"
             lic_file = Path(tmp) / "customer.license"
-            # Read results from files: a child process prints in the console codepage, not UTF-8.
+            # 强制子进程用 cp1252 输出（英文版 Windows 控制台的默认编码）：工具必须自己把标准输出
+            # 切成 UTF-8，否则打印中文会崩——这样这条用例在任何平台上都能守住这个回归。
+            env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
             generated = subprocess.run([sys.executable, tool, "keygen",
                                         "--out-seed", str(seed_file),
                                         "--out-public", str(public_file)],
-                                       capture_output=True)
+                                       capture_output=True, env=env)
             self.assertEqual(generated.returncode, 0, generated.stderr)
             public = public_file.read_text(encoding="utf-8").strip()
             self.assertEqual(len(public), 43)
@@ -2397,11 +2399,11 @@ class CommercialTest(unittest.TestCase):
             issued = subprocess.run([sys.executable, tool, "issue", "--seed", str(seed_file),
                                      "--customer", "Acme Ltd", "--plan", "pro", "--days", "30",
                                      "--max-companies", "7", "--out", str(lic_file)],
-                                    capture_output=True)
+                                    capture_output=True, env=env)
             self.assertEqual(issued.returncode, 0, issued.stderr)
             checked = subprocess.run([sys.executable, tool, "verify",
                                       "--public-file", str(public_file),
-                                      "--license", str(lic_file)], capture_output=True)
+                                      "--license", str(lic_file)], capture_output=True, env=env)
             self.assertEqual(checked.returncode, 0, checked.stderr)
             self.assertEqual(license.verify(lic_file.read_text(encoding="utf-8").strip(),
                                             public)["max_companies"], 7)

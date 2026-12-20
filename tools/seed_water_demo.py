@@ -18,6 +18,13 @@ import sqlite3
 import sys
 from pathlib import Path
 
+# Windows 控制台默认编码可能是 cp1252 / cp936：先切成 UTF-8，避免打印中文时报错。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import portal  # noqa: E402  （复用首字 Logo 的生成）
 
