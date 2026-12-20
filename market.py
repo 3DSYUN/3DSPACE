@@ -73,6 +73,13 @@ create table if not exists market_downloads(
  rev integer not null default 1,
  at text not null default current_timestamp,
  primary key(item, company));
+create table if not exists market_ratings(
+ item integer not null references market_items on delete cascade,
+ company integer not null,
+ actor text not null default '',
+ stars integer not null default 0,
+ at text not null default current_timestamp,
+ primary key(item, company));
 create table if not exists market_reviews(
  id integer primary key autoincrement,
  item integer not null,
@@ -206,7 +213,14 @@ def item_row(db, item_id):
                       (item_id,)).fetchone()
 
 
-def visible_items(db, user, category="", search=""):
+SORTS = (("popular", "热门（下载最多）"), ("rating", "评分最高"), ("new", "最新上架"), ("name", "标题"))
+_ORDER = {"popular": "i.downloads desc, i.id desc",
+          "rating": "rating desc, ratings desc, i.downloads desc, i.id desc",
+          "new": "i.created desc, i.id desc",
+          "name": "i.title asc, i.id desc"}
+
+
+def visible_items(db, user, category="", search="", sort="popular"):
     company = company_of(user)
     where = ["i.status='live'", "(i.license<>'private' or i.company=? or ?)"]
     args = [company or -1, 1 if is_platform(user) else 0]
@@ -217,9 +231,12 @@ def visible_items(db, user, category="", search=""):
         where.append("(i.title like ? or i.summary like ? or i.tags like ? or i.author like ?)")
         like = f"%{search}%"
         args += [like, like, like, like]
-    return db.execute("select i.*, m.size, m.mime, m.kind as file_kind, m.name as file_name "
-                      "from market_items i join media m on m.id=i.asset where " + " and ".join(where) +
-                      " order by i.downloads desc, i.id desc", args).fetchall()
+    order = _ORDER.get(sort or "popular", _ORDER["popular"])
+    return db.execute("""select i.*, m.size, m.mime, m.kind as file_kind, m.name as file_name,
+                                (select count(*) from market_ratings r where r.item=i.id) as ratings,
+                                (select coalesce(avg(r.stars),0) from market_ratings r where r.item=i.id) as rating
+                         from market_items i join media m on m.id=i.asset
+                         where """ + " and ".join(where) + " order by " + order, args).fetchall()
 
 
 def own_items(db, company):
@@ -456,6 +473,70 @@ def grant_block(db, item, L):
     return block
 
 
+def rating_of(db, item_id):
+    """条目均分（0 表示还没人评分）与评分人数。"""
+    row = db.execute("select count(*) as n, avg(stars) as avg from market_ratings where item=?",
+                     (item_id,)).fetchone()
+    return float(row["avg"] or 0), int(row["n"] or 0)
+
+
+def my_rating(db, company, item_id):
+    row = db.execute("select stars from market_ratings where item=? and company=?",
+                     (item_id, company)).fetchone()
+    return int(row["stars"]) if row else 0
+
+
+def stars_text(avg, n=5):
+    full = int(round(avg))
+    return "★" * full + "☆" * (n - full)
+
+
+def rating_text(avg, count):
+    return f'{stars_text(avg)} {avg:.1f}（{int(count)} 人评分）' if count else "尚无评分"
+
+
+def set_rating(db, user, item_id, stars):
+    """企业账号给已下载的条目评分（1–5 星，一企一票，可改）。"""
+    if not user:
+        raise MarketError(403, "请先登录企业账号再评分。")
+    company = company_of(user)
+    if company_kind(db, company) != "tenant":
+        raise MarketError(403, "只有企业账号可以评分。")
+    item = item_row(db, item_id)
+    if not item or item["status"] != "live":
+        raise MarketError(404, "该条目不存在或未上架。")
+    if not downloaded(db, company, item_id):
+        raise MarketError(403, "下载使用之后才可以评分。")
+    if stars not in (1, 2, 3, 4, 5):
+        raise MarketError(400, "请打 1–5 星。")
+    db.execute("""insert into market_ratings(item,company,actor,stars,at)
+                  values(?,?,?,?,current_timestamp)
+                  on conflict(item,company) do update set stars=excluded.stars,
+                  actor=excluded.actor, at=current_timestamp""",
+               (item_id, company, user["login"], stars))
+    return "感谢评分！"
+
+
+def rating_block(db, user, item, L):
+    """详情页的评分区：显示均分；下载过的企业可打分。"""
+    avg, count = rating_of(db, item["id"])
+    head = f'<p><b>{rating_text(avg, count)}</b></p>'
+    if not user:
+        return ui.section("评分", head + ui.hint("登录并下载后即可评分。"))
+    company = company_of(user)
+    if company_kind(db, company) != "tenant":
+        return ui.section("评分", head)
+    if not downloaded(db, company, item["id"]):
+        return ui.section("评分", head + ui.hint("下载使用之后才可以评分。"))
+    mine = my_rating(db, company, item["id"])
+    btns = "".join(f'<button name="stars" value="{k}" class="btn ghost">{"★" * k}</button>' for k in (1, 2, 3, 4, 5))
+    note = f'你已评 {mine} 星，可重新打分。' if mine else "尚未评分。"
+    return ui.section("评分", head
+                      + f'<form method="post" action="{L}/rate" class="mkInline">'
+                      + f'<input type="hidden" name="item" value="{int(item["id"])}">{btns}</form>'
+                      + ui.hint(note))
+
+
 def pack_card(r, local):
     """背包卡片：条目发过新版（version > 下载时的 rev）时给出提示与一键更新。"""
     L = "/market" if local else ""
@@ -524,6 +605,7 @@ def card_for(db, user, item, local):
                    f'<h3>{ui.escape(item["title"])}</h3>'
                    f'<div>{ui.pill(CATEGORY_NAMES[item["category"]])} {ui.pill(LICENSE_NAMES[item["license"]])} {_tags(item["tags"])}</div>'
                    f'<p>{ui.escape(item["author"] or "平台官方")} · {fmt_size(item["size"])} · {int(item["downloads"])} 次下载</p>'
+                   f'<p>{rating_text(float(item["rating"] or 0), int(item["ratings"] or 0))}</p>'
                    f'<div>{action}</div>', cls="mkCard")
 
 
@@ -558,14 +640,18 @@ def publish_form(db, user, local, note=""):
             + '</form>')
 
 
-def home_page(db, user, local, category="", search=""):
-    items = visible_items(db, user, category, search)
+def home_page(db, user, local, category="", search="", sort="popular"):
+    items = visible_items(db, user, category, search, sort)
     L = "/market" if local else ""
     picks = "".join(f'<option value="{k}"{" selected" if k == category else ""}>{ui.escape(n)}</option>'
                     for k, n in CATEGORIES)
     filters = (f'<form method="get" action="{L}/" class="mkForm">'
                f'<label>分类<select name="c"><option value="">全部</option>{picks}</select></label>'
                f'<label>搜索<input name="q" type="search" maxlength="40" value="{ui.escape(search)}"></label>'
+               f'<label>排序<select name="s">'
+               + "".join(f'<option value="{k}"{" selected" if k == sort else ""}>{ui.escape(n)}</option>'
+                         for k, n in SORTS)
+               + '</select></label>'
                f'<button>筛选</button></form>')
     cards = "".join(card_for(db, user, i, local) for i in items)
     body = (ui.pills([("条目", str(len(items))), ("分类", CATEGORY_NAMES.get(category, "全部")),
@@ -632,13 +718,14 @@ def item_page(db, user, local, item_id):
                                ("授权", LICENSE_NAMES[item["license"]]),
                                ("作者", item["author"] or "平台官方"),
                                ("下载", str(int(item["downloads"]))),
+                               ("评分", rating_text(*rating_of(db, item["id"]))),
                                ("版本", f'V{int(item["version"])}')])
                    + f'<p>{ui.escape(item["summary"]) or "（暂无简介）"}</p>'
                    + f'<div>{_tags(item["tags"])}</div>'
                    + ui.actions(preview, action), cls="mkCard")
     body = ('<div class="mkDetail">'
             + f'<div class="mkDetailView">{viewer}</div>'
-            + f'<div class="mkDetailInfo">{info}{place}'
+            + f'<div class="mkDetailInfo">{info}{rating_block(db, user, item, L)}{place}'
             + ui.section("包含文件",
                          f'<table class="table"><thead><tr><th>文件</th><th>类型</th><th>大小</th></tr></thead>'
                          f'<tbody>{rows}</tbody></table>')
@@ -808,7 +895,8 @@ def get(h, db, user, local):
         # 统一按公开运行时资源直接发送，别让 KTX2/贴图 404 或要登录。
         return scene.serve_asset(h, path)
     if path in ("/", ""):
-        return h.reply(200, home_page(db, user, local, param(h.path, "c", 20), param(h.path, "q", 40)),
+        return h.reply(200, home_page(db, user, local, param(h.path, "c", 20), param(h.path, "q", 40),
+                                      param(h.path, "s", 12)),
                        body_class="market", seo={"title": "素材市场 · 3D 数字展厅"})
     if path == "/login":
         return h.reply(200, login_page(db, user, local), body_class="market",
@@ -872,6 +960,10 @@ def post(h, db, user, data, local):
         hall = _int(data.get("hall"))
         place_into_hall(db, user, _int(data.get("item")), hall, data.get("uid") or "")
         return h.redirect("/scene/%d-edit" % hall, 303)
+    if path == "/rate":
+        set_rating(db, user, _int(data.get("item")), _int(data.get("stars")))
+        db.commit()
+        return h.redirect(L + "/item/" + str(_int(data.get("item"))), 303)
     if path == "/grant":
         set_grant(db, user, _int(data.get("item")), _int(data.get("company")), data.get("action") or "")
         db.commit()

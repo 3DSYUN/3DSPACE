@@ -76,13 +76,13 @@ node --test                      # JS（需在 Windows 上跑，用到 runtime/s
 2. 平台在「市场后台」**审核通过**后，提供者即可上传素材、上架条目（**先审后公开**）；
 3. 企业登录后把条目**下载进自己的素材库/背包**（计入套餐空间配额、按企业隔离），直接用在自家展厅；
 4. 条目支持 **免费 / 需授权（白名单）** 两种授权；每个条目都有**独立的 3D 预览页**（可拖动、旋转舞台）；
-5. 后续版本将继续加：**授权白名单管理界面、编辑器内“一键放入展厅”、条目版本更新提醒、评分与搜索**。
+5. 企业下载后可 **1–5 星评分**（一企一票、可改）；市场支持**关键词检索**与**按热门 / 评分 / 最新 / 标题排序**。
 
 ## 五、版本与迭代 / Versions
 
 - **V4.0（基线，tag `v4.0.0`）**：门户 / 多域名 / 企业展厅 / 材质与灯光 / 数字人导购 / 离线包 / 后台。
-- **V4.1（当前）**：素材市场（提供者注册+审核+上架、企业下载与背包、单件 3D 展示、套餐联动），以及**授权白名单**、**从市场放入展厅**、**版本迭代提醒**（均已实现）。
-- **后续**：授权白名单、编辑器内取用、版本迭代提醒、社区评分与检索、更多设备与画质档位。
+- **V4.1（当前）**：素材市场（提供者注册+审核+上架、企业下载与背包、单件 3D 展示、套餐联动），以及**授权白名单**、**从市场放入展厅**、**版本迭代提醒**、**评分与检索排序**（均已实现）。
+- **后续**：编辑器内直接取用、更多设备与画质档位、离线包增量更新。
 
 > 迭代方式：每个版本打 tag + 重建离线包（`dist/`），并保持 **116+ 自动化测试全绿**。
 
@@ -136,8 +136,8 @@ Options: `--data-dir`, `--port/--host`, `--origin http://your-domain`, `--no-bro
 2. After **platform review**, they upload files and publish items (review before public).
 3. Enterprises sign in and **download items into their own library/backpack** (quota accounted, tenant-isolated) to use in their showroom.
 4. Every item has its own **3D preview page** (drag to look around, rotating platform) and either a free or whitelist-authorised licence.
-5. Whitelist management for authorised items, “put into showroom” straight from the market, and a new-version notice with one-click update are all in place.
+5. Whitelist management for authorised items, “put into showroom” straight from the market, a new-version notice with one-click update, **1–5 star ratings from enterprises that downloaded an item**, plus **keyword search and sorting by popular / rating / newest / title** are all in place.
 
-**Versions** — V4.0 baseline (`v4.0.0`): portal, multi-domain, showrooms, materials/lighting, digital guide, offline package, admin. V4.1: the marketplace plus white lists, market-to-showroom placement and version notices. Next: editor-side picking, community ratings and search, more device tiers. Each release gets a tag, a rebuilt offline package and a green test suite (GitHub Actions runs both suites on every push and pull request).
+**Versions** — V4.0 baseline (`v4.0.0`): portal, multi-domain, showrooms, materials/lighting, digital guide, offline package, admin. V4.1: the marketplace plus white lists, market-to-showroom placement, version notices, ratings and search. Next: picking assets from inside the editor, more device tiers, incremental updates for offline packages. Each release gets a tag, a rebuilt offline package and a green test suite (GitHub Actions runs both suites on every push and pull request).
 
 **License** — Apache-2.0 for the code; a **CLA** is required for contributions (you keep the copyright of your contribution while granting the project the rights it needs, including Apache-2.0 redistribution). Third-party notices: three.js (MIT), Microsoft Rocketbox avatars/animations (MIT), Khronos KTX2/Basis, WenQuanYi Micro Hei font — see [ATTRIBUTIONS.md](ATTRIBUTIONS.md).

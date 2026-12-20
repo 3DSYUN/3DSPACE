@@ -1815,6 +1815,49 @@ class MarketTest(PilotServer):
         self.request("market/item-action", alpha, {"item": item, "action": "bump"}, 403)
 
 
+    def test_enterprises_rate_downloaded_items(self):
+        root = self.login("platform")
+        for name, login in (("Alpha", "alpha"), ("Bravo", "bravo")):
+            self.request("company", root, {"name": name, "login": login, "password": self.password}, 303)
+        alpha, bravo = self.login("alpha"), self.login("bravo")
+        asset = self.upload(root, "rated.glb", _glb(), "model/gltf-binary")
+        self.request("market/publish", root, {"category": "style", "title": "可评分造型", "asset": asset,
+                                              "cover": "0", "license": "free", "action": "live"}, 303)
+        with w.database() as db:
+            item = db.execute("select id from market_items where title='可评分造型'").fetchone()[0]
+        # 未下载 / 未登录 / 平台账号 都不能评分
+        self.request("market/rate", alpha, {"item": item, "stars": 5}, 403)
+        self.request("market/rate", data={"item": item, "stars": 5}, status=403)
+        self.request("market/rate", root, {"item": item, "stars": 5}, 403)
+        self.assertIn("尚无评分", self.request(f"market/item/{item}")[1])
+        # 企业的详情页此时没有打分按钮（要下载之后才有）
+        self.assertNotIn("value=\"4\"", self.request(f"market/item/{item}", alpha)[1])
+        self.request("market/download", alpha, {"item": item}, 303)
+        self.request("market/download", bravo, {"item": item}, 303)
+        self.request("market/rate", alpha, {"item": item, "stars": 4}, 303)
+        self.request("market/rate", bravo, {"item": item, "stars": 2}, 303)
+        with w.database() as db:
+            avg, n = db.execute("select avg(stars),count(*) from market_ratings where item=?", (item,)).fetchone()
+        self.assertEqual((round(avg, 1), n), (3.0, 2))
+        detail = self.request(f"market/item/{item}")[1]
+        self.assertIn("3.0", detail)
+        self.assertIn("★", detail)
+        self.assertIn("你已评 4 星", self.request(f"market/item/{item}", alpha)[1])
+        # 非法星级被拒；重新打分覆盖旧票
+        self.request("market/rate", alpha, {"item": item, "stars": 0}, 400)
+        self.request("market/rate", alpha, {"item": item, "stars": 6}, 400)
+        self.request("market/rate", alpha, {"item": item, "stars": 1}, 303)
+        with w.database() as db:
+            self.assertEqual(db.execute("select avg(stars) from market_ratings where item=?",
+                                        (item,)).fetchone()[0], 1.5)
+        # 排序控件：默认热门，可切评分/最新/标题
+        home = self.request("market")[1]
+        self.assertIn("评分最高", home)
+        self.assertIn("1.5", home)
+        self.assertIn("最新上架", self.request("market?s=new")[1])
+        self.assertIn("标题", self.request("market?s=name")[1])
+
+
 class TtsTest(PilotServer):
     """可选在线语音（edge-tts）：清单/开关/回落；缺依赖或未启用时都不报错。"""
 
