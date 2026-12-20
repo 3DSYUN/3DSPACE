@@ -84,10 +84,10 @@ python tools/build_offline_package.py --version v4.1.1
 ## 五、版本与迭代 / Versions
 
 - **V4.0（基线，tag `v4.0.0`）**：门户 / 多域名 / 企业展厅 / 材质与灯光 / 数字人导购 / 离线包 / 后台。
-- **V4.1（当前）**：素材市场（提供者注册+审核+上架、企业下载与背包、单件 3D 展示、套餐联动），以及**授权白名单**、**从市场放入展厅**、**版本迭代提醒**、**评分与检索排序**（均已实现）。
+- **V4.1（当前）**：素材市场（提供者注册+审核+上架、企业下载与背包、单件 3D 展示、套餐联动），以及**授权白名单**、**从市场放入展厅**、**版本迭代提醒**、**评分与检索排序**、**基础库「默认玻璃」**（均已实现）。
 - **后续**：编辑器内直接取用、更多设备与画质档位、离线包增量更新。
 
-> 迭代方式：每个版本打 tag，用 `tools/build_offline_package.py` 重建离线包（产物在 `dist/`，不打进仓库），并保持 **126 项 Python + 7 项 JS 自动化测试全绿**（GitHub Actions 每次推送/PR 都跑）。
+> 迭代方式：每个版本打 tag，用 `tools/build_offline_package.py` 重建离线包（产物在 `dist/`，不打进仓库），并保持 **127 项 Python + 7 项 JS 自动化测试全绿**（GitHub Actions 每次推送/PR 都跑）。
 
 ## 六、目录结构 / Layout
 
@@ -143,6 +143,6 @@ Options: `--data-dir`, `--port/--host`, `--origin http://your-domain`, `--no-bro
 4. Every item has its own **3D preview page** (drag to look around, rotating platform) and either a free or whitelist-authorised licence.
 5. Whitelist management for authorised items, “put into showroom” straight from the market, a new-version notice with one-click update, **1–5 star ratings from enterprises that downloaded an item**, plus **keyword search and sorting by popular / rating / newest / title** are all in place.
 
-**Versions** — V4.0 baseline (`v4.0.0`): portal, multi-domain, showrooms, materials/lighting, digital guide, offline package, admin. V4.1: the marketplace plus white lists, market-to-showroom placement, version notices, ratings and search. Next: picking assets from inside the editor, more device tiers, incremental updates for offline packages. Each release gets a tag, a rebuilt offline package and a green test suite (GitHub Actions runs both suites on every push and pull request).
+**Versions** — V4.0 baseline (`v4.0.0`): portal, multi-domain, showrooms, materials/lighting, digital guide, offline package, admin. V4.1: the marketplace plus white lists, market-to-showroom placement, version notices, ratings and search, and a **platform-default showcase glass** in the base library. Next: picking assets from inside the editor, more device tiers, incremental updates for offline packages. Each release gets a tag, a rebuilt offline package and a green test suite (GitHub Actions runs both suites on every push and pull request).
 
 **License** — Apache-2.0 for the code; a **CLA** is required for contributions (you keep the copyright of your contribution while granting the project the rights it needs, including Apache-2.0 redistribution). Third-party notices: three.js (MIT), Microsoft Rocketbox avatars/animations (MIT), Khronos KTX2/Basis, WenQuanYi Micro Hei font — see [ATTRIBUTIONS.md](ATTRIBUTIONS.md).

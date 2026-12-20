@@ -960,6 +960,18 @@ WALL_LABELS = (("theme", "跟随主题（默认）"), ("paint_white", "乳胶漆
                ("fabric_gray", "布艺软包 · 深灰"), ("fabric_blue", "布艺软包 · 蓝灰"),
                ("brick_white", "文化砖 · 白"), ("gloss_panel", "亮面饰面板"))
 
+GLASS_LABELS = (("default", "原样（不做处理）"), ("clear", "透明玻璃"), ("ultra", "超白玻璃"),
+                ("frosted", "磨砂玻璃"), ("gray", "灰玻"), ("bronze", "茶玻"), ("blue", "蓝玻"),
+                ("reeded", "长虹玻璃"), ("mirror", "镜面玻璃"))
+
+
+def base_glass_name(db):
+    key = bases.glass(db)
+    for k, name in GLASS_LABELS:
+        if k == key:
+            return name
+    return GLASS_LABELS[0][1]
+
 
 def base_floor_name(db):
     key = bases.floor(db)
@@ -974,22 +986,28 @@ def base_manage(db, user, data):
     if not user or user["role"] != "platform":
         raise Notice(403, "仅平台管理员可修改基础库。")
     floors, walls = dict(FLOOR_LABELS), dict(WALL_LABELS)
+    glasses = dict(GLASS_LABELS)
     # 允许只提交其中一个（旧页面/局部表单），缺的保持原值
     key = data.get("floor") or bases.floor(db)
     wall = data.get("wall") or bases.wall(db)
+    glass = data.get("glass") or bases.glass(db)
     if key not in floors:
         raise Notice(400, "请选择有效的地面材质。")
     if wall not in walls:
         raise Notice(400, "请选择有效的墙面材质。")
+    if glass not in glasses:
+        raise Notice(400, "请选择有效的玻璃预设。")
     cfg = bases.config(db) or {}
     v3 = cfg.get("v3")
     if not isinstance(v3, dict):
         v3 = {}
     v3["floor"] = key
     v3["wall"] = wall
+    v3["glass"] = glass
     cfg["v3"] = v3
     bases.save(db, json.dumps(cfg, ensure_ascii=False))
-    releases.audit(db, None, user["login"], "基础库默认材质", f'{floors[key]} / {walls[wall]}')
+    releases.audit(db, None, user["login"], "基础库默认材质",
+                   f'{floors[key]} / {walls[wall]} / {glasses[glass]}')
     db.commit()
 
 
@@ -1025,21 +1043,25 @@ def base_page(db):
                            ("布局部件", f"{len(cfg.get('layout') or [])} 件"),
                            ("三维展品", f"{len(cfg.get('exhibits') or [])} 件"),
                            ("素材引用", f"{len(cfg.get('resources') or {})} 个"),
+                           ("展台玻璃", base_glass_name(db)),
                            ("材质覆盖", f"{len(cfg.get('materialOverrides') or [])} 处"),
                            ("修订", f"V{base['revision'] if base else 0}"),
                        ])
                        + ui.hint("基础库里的一切都会被子模板/子展厅继承："
                                  "空间与造型墙、展具与展台、材质与贴图、灯光氛围，以及数字人胸牌装配。"
                                  "要新增基础物件，直接在这里「进入 3D 调整」里布置即可（后续会再拆出更细的「基础物件库」）。"))
-    body += ui.section("地面 / 墙面材质（平台默认）",
+    body += ui.section("地面 / 墙面 / 玻璃材质（平台默认）",
                        ui.form("base", ui.select("floor", "地面材质", "".join(
                            f'<option value="{k}"{" selected" if k == bases.floor(db) else ""}>{name}</option>'
                            for k, name in FLOOR_LABELS))
                            + ui.select("wall", "墙面材质", "".join(
                                f'<option value="{k}"{" selected" if k == bases.wall(db) else ""}>{name}</option>'
-                               for k, name in WALL_LABELS)), "保存默认材质")
-                       + ui.hint("这是**新建模板/展厅的默认地面与墙面**；建好之后，每个模板/展厅都能在 3D 里"
-                                 "点「部件库 → A1 地板 / A2 墙面模块」，换材质、微调颜色与花纹大小。"))
+                               for k, name in WALL_LABELS))
+                           + ui.select("glass", "展台玻璃", "".join(
+                               f'<option value="{k}"{" selected" if k == bases.glass(db) else ""}>{name}</option>'
+                               for k, name in GLASS_LABELS)), "保存默认材质")
+                       + ui.hint("这是**新建模板/展厅的默认地面、墙面与展台玻璃**；建好之后，每个模板/展厅都能在 3D 里"
+                                 "点「部件库 → A1 地板 / A2 墙面模块 / 玻璃展台」，换材质、微调颜色与花纹大小。"))
     body += ui.section("继承与权限",
                        "<p>模板 / 展厅：<b>只继承、不能覆盖</b>（要改就改这里，全平台一致）。</p>"
                        "<p>企业管理员：只能更换胸牌图片、职位文字、姓名与「是否跟随展厅 Logo」。</p>")

@@ -351,6 +351,42 @@ class PilotTest(PilotServer):
             draft = json.loads(db.execute("select draft from halls where company=1").fetchone()[0])
         self.assertEqual(draft["guide"]["rig"]["female"]["size"], [90, 40])
 
+    def test_base_library_default_glass_is_inherited(self):
+        """基础库：平台设「默认玻璃」（展台玻璃预设），新建模板/展厅继承；企业不能改。"""
+        import bases
+        root = self.login("platform")
+        with w.database() as db:
+            self.assertEqual(bases.glass(db), "default")          # 播种自 standard.json
+        # 平台把它设成「磨砂玻璃」
+        self.request("base", root, {"glass": "frosted"}, 303)
+        with w.database() as db:
+            self.assertEqual(bases.glass(db), "frosted")
+        page = self.request("base", root)[1]
+        self.assertIn("展台玻璃", page)
+        self.assertIn("磨砂玻璃", page)
+        # 非法预设被拒；只提交地面（旧表单）时玻璃保持原值
+        self.request("base", root, {"glass": "bogus"}, 400)
+        self.request("base", root, {"floor": "marble_dark"}, 303)
+        with w.database() as db:
+            self.assertEqual(bases.floor(db), "marble_dark")
+            self.assertEqual(bases.glass(db), "frosted")
+        # 企业不能改
+        self.request("company", root, {"name": "alpha", "login": "alpha", "password": self.password}, 303)
+        alpha = self.login("alpha")
+        self.request("base", alpha, {"glass": "clear"}, status=403)
+        # 新建模板 → 继承默认玻璃；企业新建展厅同样继承
+        self.request("template", root, {"name": "Glass Hall", "description": "g", "source": "standard"}, 303)
+        with w.database() as db:
+            cfg = json.loads(db.execute("select config from templates order by id desc limit 1").fetchone()[0])
+        self.assertEqual((cfg.get("v3") or {}).get("glass"), "frosted")
+        self.publish_template(root)
+        self.request("grant", root, {"company": 1, "template": 1, "mode": "allow"}, 303)
+        self.request("assign-plan", root, {"company": 1, "code": "trial"}, 303)
+        self.request("hall", alpha, {"name": "Alpha Hall", "template": 1}, 303)
+        with w.database() as db:
+            draft = json.loads(db.execute("select draft from halls where company=1").fetchone()[0])
+        self.assertEqual((draft.get("v3") or {}).get("glass"), "frosted")
+
     def test_failed_creation_and_session_boundary(self):
         root = self.login("platform")
         data = {"name":"Trial","login":"platform","password":self.password}

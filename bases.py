@@ -68,6 +68,16 @@ def wall(db):
     return value if value in WALLS else "theme"
 
 
+GLASSES = ("default", "clear", "ultra", "frosted", "gray", "bronze", "blue", "reeded", "mirror")
+
+
+def glass(db):
+    """基础库里的展台玻璃预设：新建模板/展厅的默认值。取值同 3D 运行时的玻璃预设。"""
+    v3 = (config(db) or {}).get("v3")
+    value = v3.get("glass") if isinstance(v3, dict) else None
+    return value if value in GLASSES else "default"
+
+
 def guide(db):
     """基础库里的数字人装配（rig / strap 等）；没有则返回空字典。"""
     cfg = config(db) or {}
