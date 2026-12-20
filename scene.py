@@ -320,6 +320,9 @@ def asset_preview(h, db, aid, name=None, guest=False):
         raise SceneError(404, "素材不存在。")
     cfg = json.loads((ROOT / "standard.json").read_text("utf-8"))
     cfg["resources"] = {"C4-1": aid}          # 展厅正中的圆形展台：不被弧形墙挡住，预览一眼可见
+    g = cfg.get("guide") if isinstance(cfg.get("guide"), dict) else {}
+    g["show"] = False                         # 单件预览里不显示展厅自带的数字导购，免得和"展品本人"混在一起
+    cfg["guide"] = g
     scene_page(h, {"id": 0, "name": name or a["name"], "draft": json.dumps(cfg), "revision": 0, "logo": None},
                "model", [dict(a)], guest=guest)
 
