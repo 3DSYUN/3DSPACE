@@ -1,141 +1,131 @@
-# 企业展厅 V3.2 · 平台模板设计与企业布展
+# Showroom · 企业数字展厅 / Enterprise Showroom Platform
 
-> **要发布到云服务器**：见 [部署到云服务器.md](部署到云服务器.md)（Ubuntu / Debian + 宝塔面板或 Nginx + systemd，含本机数据迁移、自动备份与 HTTPS）。`deploy/` 目录里是配套的安装脚本和配置。
->
-> **要开发与同步**：见 [开发与同步.md](开发与同步.md)（Git 版本控制、精简清理、本机 ⇄ 服务器数据同步脚本 `sync/`）。
->
-> **要换域名 / 换品牌**：不改代码，只需 `config/showroom.ini`（见下文「配置与白标」）。
->
-> **要改界面 / 加页面**：见 [界面改造指南.md](界面改造指南.md)（`ui.py` 组件、`/app.css`、断点与安全约定）。
->
-> **要做行业门户（行业 → 分类 → 3D 展览馆 → 企业）**：见 [行业门户设计.md](行业门户设计.md)。
->
-> **要给企业二级域名 / 绑定客户独立域名**：见 [域名与租户.md](域名与租户.md)。
->
-> **要让门户被搜索引擎收录 / 看访问量**：见 [SEO与访问统计.md](SEO与访问统计.md)。
->
-> **要卖软件 / 收客户**：见 [商业授权与套餐.md](商业授权与套餐.md)（离线 Ed25519 许可证 + 租户套餐）。
+> 一套可自部署、可多租户、可离线交付的 **3D 数字展厅 + 行业门户 + 素材市场** 平台。
+> A self-hostable, multi-tenant, offline-capable platform for **3D showrooms, industry portals and an asset marketplace**.
 
-需要 Python 3.10 或更高版本及 Pillow（新电脑先在本目录运行 `python -m pip install -r requirements.txt`）。升级前先停止旧 V2 服务，备份 `%LOCALAPPDATA%\ShowroomV2`（V3 继续使用这个数据目录），再双击 `Start.cmd`。已有企业、账号和草稿继续使用；首次运行才需创建平台管理员。浏览器将打开 `http://127.0.0.1:8092`。
+许可 **Apache-2.0**；对外贡献需签署 **CLA**（见 [CLA.md](CLA.md)）。
+License **Apache-2.0**; contributions require a signed **CLA** ([CLA.md](CLA.md)).
 
-1. 用**平台管理员**登录。开通企业后，先制作模板（可从 RC5 标准配置开始），进入模板编辑器设计空间、布置平台素材、调整展台尺寸和灯光。确认草稿保存后预览，点 **发布模板**，再把已发布的模板分配给企业。设计草稿不向企业开放；不要用企业账号制作平台模板。
-2. 退出，用企业管理员账号登录。选择已授权模板，填写展厅名称，创建独立草稿。在“企业会员”里添加只读账号。
-3. 点击「编辑草稿」进入真实 3D 场景，选择「更换 Logo」。支持静态 PNG、JPEG、WebP，最大 4 MB、800 万像素。状态显示已自动保存后，可退出重进；门头和形象墙会使用同一个 Logo。
-4. 「预览草稿」确认效果，再点「发布给会员」。普通会员只看得到本企业已发布版；后续换 Logo 不会影响线上版，直到再次发布。多人打开同一草稿时，基于旧版本的保存或发布会被拒绝，请刷新核对。撤销模板授权不删除已有展厅。
+---
 
-**模板和展厅是两层独立发布。** 从模板创建企业展厅时，复制的是当时已发布的配置与所引用的素材，不是平台的工作草稿。企业可以替换内容，却不能编辑建筑轮廓、房间或门。模板后续发布只影响之后新建的展厅，不会覆盖已经交付的副本。复制的文件计入企业配额，同一企业的相同文件不会重复计费；空间不足时应先增加配额或释放空间。
+## 一、这是什么 / What it is
 
-### 配置与白标（商业部署）
+企业把自己的产品放进一个 **Web 3D 展厅**，观众无需下载客户端即可漫游、看展品、听讲解；平台侧提供**行业门户**聚合所有企业展厅，并提供**素材市场**让第三方提供者上传模型、企业与个人按授权下载复用。后端只用 **Python 标准库 + Pillow**（零 Web 框架、零 Node 运行时），数据落在单个 SQLite，**一台小服务器即可承载多租户**，还支持**离线包**（把某个展厅打包成可双击运行的本地文件）。
 
-一套程序可以**按客户 / 按环境**换域名、端口与品牌，不用改代码。设置集中在 **`config/showroom.ini`**：
+Tenants publish their products in a **Web 3D showroom** that visitors can walk through in a browser — no client install. The platform adds an **industry portal** aggregating all published showrooms and an **asset marketplace** where external providers upload models that enterprises download under licence. The backend is **pure Python (stdlib + Pillow)** with a single SQLite file, so **one small server hosts many tenants**; a showroom can also be exported as an **offline package** that runs locally with a double click.
 
-- 复制 `config/showroom.ini.example` 为 `config/showroom.ini` 即生效（不复制则使用默认值）；服务器上由 `deploy/install.sh --config <文件>` 安装到 `/etc/showroom/showroom.ini`。
-- `[server]`：对外域名 `origin`、监听 `host` / `port`、数据目录 `data_dir`、是否打开浏览器 `no_browser`。
-- `[brand]`：产品名、工作台名、平台名、展厅名、主题色、Logo 地址、页脚与技术支持署名。
-- **优先级**：命令行参数 > 环境变量 `SHOWROOM_*` > 配置文件 > 内置默认值。因此服务器上的域名仍可用 `deploy/set-origin.sh` 随时切换，品牌则写在配置文件里。
-- 主题色会**自动生成 PWA 图标与站点清单**，无需另外准备图片资源。
-- **商业授权**：`[license] public_key` 填写发证方公钥；许可证用 `maintenance.py license set` 或后台「安装许可证」导入。租户套餐（空间 / 展厅 / 会员上限与功能开关）在平台管理里维护。完整流程见 [商业授权与套餐.md](商业授权与套餐.md)。
-- 未安装许可证、未分配套餐时**一切不限制**，既有部署升级后行为不变。
+## 二、截图 / Screenshots
 
-**多终端**：工作台是流式响应式布局，手机（≤560px）、平板（820px 起双栏）与桌面共用一套页面，输入控件按触控尺寸（≥44px）设计，并适配刘海屏安全区；工作台可作为 PWA「添加到主屏幕」，同时支持手机、平板与电脑同时登录查看。3D 展厅按设备分级加载 HDRI（桌面 / 平板 / 手机），移动端访客默认使用清爽画质。
+| 3D 展厅（桌面） | 3D 展厅（手机） |
+| --- | --- |
+| ![展厅 · 桌面](docs/img/hall-desktop.jpg) | ![展厅 · 手机](docs/img/hall-phone.jpg) |
 
-### V3.2：墙体厚度
+| 素材市场（一行 4 个，窄屏自适应） | 条目详情（左预览 · 右信息） |
+| --- | --- |
+| ![素材市场](docs/img/market-home.jpg) | ![条目详情](docs/img/market-item.jpg) |
 
-- 所有墙体从单面薄片改为实体墙，厚度为 12 厘米（`architecture.js` 顶部的 `V3_WALL_T`）。俯视时能看到墙顶，门洞两侧有门框侧面。
-- **朝向房间的墙面位置不变**，所以海报、Logo 墙、碰撞、吸附和 CAD 平面的坐标都不受影响：外墙向室外加厚，转角做斜接、不留缝；弧墙沿真实圆弧向外加厚，仍是平滑曲面。
-- 两个房间之间的共用墙以平面线为中心、两侧各占 6 厘米。贴在共用墙上的海报和展品会自动吸附到墙面上，不会嵌进墙里。
+| 单件展示：地面 + 旋转舞台 + 展品 | 后台（平台/企业，宽框架） |
+| --- | --- |
+| ![单件展示](docs/img/market-model-3d.jpg) | ![后台](docs/img/backend.jpg) |
 
-### V3.1 新增：平滑弧墙、新增房间顶灯、光影画质
+| 漫游小地图（红色定位三角） | 离线包（本机运行） |
+| --- | --- |
+| ![漫游](docs/img/roam-map.jpg) | ![离线包](docs/img/offline-package.jpg) |
 
-- **弧墙平滑**：圆弧墙角现在按真实圆弧渲染（每 2° 一段、法线连续），不再出现一条条竖向折面；地面和顶面也沿真实圆弧铺到墙脚。保存的数据格式不变，旧模板打开即生效。
-- **新增房间自动顶灯**：「向外新增房间」生成的每个房间按形状自动排布筒灯（默认 3 米间距，离墙至少 0.8 米），并配 1 盏实时补光。主厅保留原有灯光，需要时可在面板中勾选「主厅也补充筒灯」。
-- **光影画质面板**：编辑草稿时点顶部「光影画质」。可设置访客默认画质（清爽 / 真实 / 自动）、地面材质（白色大理石、深色大理石、水磨石）、地面反射、粗糙度、金属与烤漆反射，以及顶灯开关、亮度、色温（2700–6500 K）、灯距。设置随草稿保存、随发布生效；企业管理员也可以调整。
-- **真实画质**：地面使用带清漆层的石材材质，并通过反射探针实时反射展厅里的墙面、灯具和展品（已做箱体视差校正，倒影与墙体位置对得上）；金属件和白色烤漆同时反射真实环境。所有纹理都由程序生成，不增加下载量。反射分辨率按设备分级：电脑 256、平板 128、手机 64。「自动」模式在手机上默认用清爽画质；如果 3 秒内帧率低于 24，会自动降级。
-- **访客切换**：预览、已发布和历史版本页面的顶部栏都有「画质：清爽 / 真实」按钮，只影响当前浏览器，不会保存。
-- **格栅材质**：在「建筑平面 → 独立格栅」里可选择发光白（原样）、白色烤漆、浅橡木、胡桃木、哑光黑、石墨灰、拉丝铝或香槟金。格栅属于建筑结构，只有平台管理员能改。
-- **为什么灯光不放进「导览」**：导览面向访客浏览，不放编辑参数。灯光和画质放在「光影画质」面板；格栅等建筑结构留在「建筑平面」。
-- **已知限制**：浏览器端没有实时光线追踪和屏幕空间环境光遮蔽，所以效果接近 UE4 的观感，但不等同。反射只来自一个探针（位于建筑中心）；在离探针很远的房间，倒影位置的准确度会下降。修改布局约 0.6 秒后，反射会自动重新采集，也可以在面板里点「重新采集反射」。
+## 三、价值 / Why it matters
 
-### 平台管理员：在 CAD 里改房间
+- **对企业**：不用买 3D 引擎、不用做客户端。产品换图、换模型、换材质、换灯光都在浏览器里完成；一键“发布”即上线，还带**发布历史与回退**。
+- **对行业**：门户把分散的企业展厅聚成一条“云上展馆街”，匿名可逛、可搜、可按地区/分类筛选。
+- **对生态**：**素材市场**让外部 3D 提供者（独立注册的「素材提供者」会员）把模型、墙壁、人物、材质上架，企业按授权下载进自己的“背包”复用 —— **模型可以一直被共享与迭代**。
+- **对交付**：单文件 SQLite + 离线包，内网/展会现场无网也能跑；许可证与套餐（配额、功能开关）同源可查。
+- **对性能**：手机端 2× 分辨率 + MSAA、程序化材质（不增加下载体积）、按设备分级；单件展示只加载“地面 + 转台 + 展品”。
 
-1. 在 **平台模板 → 设计模板 → 建筑平面** 打开建筑设计图。拖动圆点改顶点，拖墙线平移整段墙。做凹形房间时，先在墙上选定位置点 **插入顶点**，再把新顶点往里拖；图中会更新地面面积（m²）。不要让边界自交或让房间重叠。
-2. 选墙、填写深度、点 **向外新增房间**，生成同一场景中的相邻房间及共墙门洞。也可在其他墙段上选择位置、设置门宽后点 **开门洞**；绿色虚线表示开口。门洞净宽至少 0.9 米。选错可点 **撤销**。
-3. 点 **完成 · 返回 3D** 检查效果，等「已自动保存」后点 **预览草稿**。可用 **进入漫游** 检查空间与门洞。满意后 **发布模板**，回工作台 **分配模板**。企业界面没有「建筑平面」入口；展台、展品和灯光仍在「场景编辑」里调整。
+## 四、使用说明 / Getting started
 
-**圆弧墙角**：选中墙角圆点，输入半径（米），点「向内弧」或「向外弧」。再选墙角可拖绿色半径控制点，或输入新半径后重新选方向。「恢复直角」移除该处圆弧。圆弧会同时改变地面、墙面及可行走区域；与门洞、共墙冲突或相邻墙段过短时，编辑器会保留原设计并提示原因。
+```bash
+# 1) 依赖：Python 3.10+（只需 Pillow，用于素材与图标处理）
+pip install pillow
 
-**独立格栅隔断**：输入长、高和方向（度），点「放置格栅」，再点房间中的落点。拖棕色格栅线移动，选中后拖绿色端点旋转，或改数值并点「应用尺寸和方向」。格栅随模板交付，不是展品；漫游不能从栅条之间穿过。可点「删除格栅」，也可撤销上一步。
+# 2) 启动（默认 http://127.0.0.1:8092）
+python workbench.py
 
-**弧墙海报与独立 Logo 墙**：打开「场景编辑 → CAD 平面图」，将 D2 壁挂海报框拖到足够宽的圆弧墙段，边框和图片一起沿弧面显示；拖回直墙会恢复平板。弧段短于海报宽度时，先缩小海报宽度或增大墙角半径。落地海报架与电视不随墙弯曲。选中 B2 Logo 形象墙，取消「吸附墙面」，即可在 CAD 中自由拖动，用角度按钮旋转；重新勾选会吸附到可容纳它的直墙。默认仍吸附，原有素材无需重新上传。
+# 3) 首次部署：创建平台管理员
+python maintenance.py create-platform-admin <登录名>
 
-这里的 CAD 指展厅内置的单层平面编辑器，不是 DWG/DXF 文件导入。不会因改墙自动搬迁原有展台；交付前请预览，必要时移动挡门的展台或装饰。
-
-### 素材与编辑
-
-- 企业工作台 → **打开企业素材库**：上传静态图片、MP4、WebM 或内嵌资源的 GLB 2.0，单文件不超过 64 MiB。按资源组、类型、大小或是否被引用筛选；展开可看引用位置，或预览素材。
-- 平台管理 → **企业空间配额**：默认每家 512 MiB。相同文件在同一企业仅计一次；放进多个组或展位不会重复扣空间。超额不会删除旧文件；释放空间前须解除草稿和已发布版的引用。
-- 展厅 → **布置素材**：选位置再选文件，例如把图片放上海报架、视频放上电视、GLB 放上展台。**场景编辑**用于调整布局、克隆件、海报比例、灯光、材质、HDRI 及导购。离开前等「已自动保存」；「预览草稿」不是发布。
-- **删除布展部件**：进入「场景编辑」，在 CAD 平面图、透视图或部件列表选中布展原件或克隆件，点「删除部件」并确认。只删除当前展厅草稿中的实例及其挂载内容，不删除模板、其他展厅或素材库文件。地面、墙体与顶面属于模板的建筑布局。发布后会员才会看到变化。
-- **展台缩放**：选中 C1–C4 展台，拖动「展台缩放」滑块（10%–300%，100% 为原尺寸）。展台和台上的展品等比缩放，不改变素材文件；克隆展台继承当前比例。
-- **只缩放展品**：放好 GLB 或图片后，选中对应展台并拖动「展品缩放」（10%–300%）。它只改变这件展品，不改变展台或同一素材在其他位置的尺寸；100% 回到当前适配尺寸。比例随草稿保存、随版本发布。
-- 视频优先选 H.264 MP4。系统 Chrome 已实际解码播放 H.264 MP4、VP8 WebM、VP9 WebM 测试样片；本次 VS Code 内置浏览器未能解码这两份 WebM。能上传不等于任意设备均可播放，发布前请用观众实际使用的浏览器预览。
-
-程序自带 RC5 渲染资源，不改动或依赖运行中的 RC5。配置、素材与发布引用都保存在本机 SQLite 数据库中。数据库不加密，请保护好 Windows 账号。「发布模板」用于向获授权企业交付设计，「发布给会员」只让本企业登录会员浏览展厅；两者都不生成匿名公开链接。默认仍只监听本机。
-
-### 发布历史与账号运维
-
-- 企业管理员在展厅卡片展开 **发布历史与回退**。可先只读预览某次快照，再把它恢复为线上版。会员下次打开看到恢复后的版本；当前草稿不会被覆盖。已打开的旧预览需刷新后才能发布。
-- 升级时保留原来的当前线上版；升级前已被替换的内容无法追溯。历史快照引用原素材，不复制文件；仍被历史引用的素材不能删除。要回收空间，先清理不再需要的非当前版本，再删除无引用素材。清理历史不可撤销。
-- **账号运维**：企业管理员只管理本企业普通会员。平台管理员可增补企业管理员，启停企业与企业账号、重置企业账号密码。停用或重置会注销原会话，不删除企业数据。已加载到浏览器的内容不能远程收回。近期操作记录列出操作者、对象和 UTC 时间，不记录密码。
-- 平台管理员忘记密码时，须在拥有数据库文件权限的工作台主机执行 `python maintenance.py reset-platform-password 平台登录名`，按提示输入新密码。该命令没有网页入口。
-
-### 备份与恢复
-
-第三阶段首次升级前，请**停止旧服务并复制整个数据目录**留作原版备份。以下命令用于第四阶段数据库，在项目目录的 PowerShell 中执行：
-
-```powershell
-python maintenance.py check
-$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$backup = "D:\ShowroomBackups\showroom-$stamp.sqlite3"
-$restore = "D:\ShowroomRestore\rehearsal-$stamp"
-python maintenance.py backup "$backup"
-python maintenance.py restore "$backup" "$restore"
-python maintenance.py check --database "$restore\workbench.sqlite3"
+# 4) 自检
+python -m unittest discover      # Python
+node --test                      # JS（需在 Windows 上跑，用到 runtime/scene.html）
 ```
 
-在线备份使用 SQLite 一致性快照，不是复制运行中的主文件。备份包含企业、账号密码哈希、素材、版本、配额和操作记录，不保留登录会话。会校验数据库、外键、素材长度和 SHA-256。请放在受限的 NTFS 目录，并另存一份受保护的异机备份。数据库备份不包含程序，请同时保留匹配的程序版本。
+常用参数：`--data-dir`（数据目录）、`--port` / `--host`、`--origin http://你的域名`（对外地址）、`--no-browser`（服务器上不弹浏览器）、`--https-origin`（反向代理下启用 Secure Cookie）。
 
-恢复只写**新目录或空目录**。核对恢复结果时先关闭原服务，运行 `python workbench.py --data-dir "$restore"`，重新登录，分别用管理员、会员检查草稿、线上版和媒体。关闭该进程后，双击 `Start.cmd` 仍使用原数据目录；若决定切换到恢复库，须持续使用 `--data-dir` 指向该目录。使用自定义数据目录后，备份时也要加 `--source "$restore\workbench.sqlite3"`。不要用文件覆盖运行中的数据库。
+部署要点：Nginx/宝塔反向代理 → 后端只监听 `127.0.0.1`；多域名时配置 `[server] base_domain`，则 `<企业简称>.<根域>` 是企业的独立站、`www.<根域>` 是行业门户、**`market.<根域>` 是素材市场**（`*.根域` 一条 DNS 记录即可覆盖）。完整配置见 [config/showroom.ini.example](config/showroom.ini.example) 与 [deploy/](deploy)。
 
-### 可选：企业 HTTPS 代理
+### 素材市场与社区共享 / Marketplace & community
 
-单机试用无须配置代理。内网试点时，由运维准备固定域名、DNS 和客户设备信任的 TLS 证书。例如，在安装代理的**同一台主机**启动：
+1. 外部设计者/工作室在 `market.<根域>/join` **自助注册「素材提供者」会员**（独立账号，不属于任何企业）；
+2. 平台在「市场后台」**审核通过**后，提供者即可上传素材、上架条目（**先审后公开**）；
+3. 企业登录后把条目**下载进自己的素材库/背包**（计入套餐空间配额、按企业隔离），直接用在自家展厅；
+4. 条目支持 **免费 / 需授权（白名单）** 两种授权；每个条目都有**独立的 3D 预览页**（可拖动、旋转舞台）；
+5. 后续版本将继续加：**授权白名单管理界面、编辑器内“一键放入展厅”、条目版本更新提醒、评分与搜索**。
 
-```powershell
-python workbench.py --https-origin https://showroom.example.com
+## 五、版本与迭代 / Versions
+
+- **V4.0（基线，tag `v4.0.0`）**：门户 / 多域名 / 企业展厅 / 材质与灯光 / 数字人导购 / 离线包 / 后台。
+- **V4.1（当前）**：素材市场（提供者注册+审核+上架、企业下载与背包、单件 3D 展示、套餐联动）。
+- **后续**：授权白名单、编辑器内取用、版本迭代提醒、社区评分与检索、更多设备与画质档位。
+
+> 迭代方式：每个版本打 tag + 重建离线包（`dist/`），并保持 **116+ 自动化测试全绿**。
+
+## 六、目录结构 / Layout
+
+```
+workbench.py  portal.py  market.py  scene.py  library.py   # 服务端（路由 / 门户 / 市场 / 3D 页面 / 素材）
+bases.py  plans.py  domains.py  tts.py  package.py          # 基础库 / 套餐 / 域名 / 在线语音 / 离线包
+ui.py  i18n.py  metrics.py  maintenance.py                  # 界面 / 中英切换 / 统计 / 运维
+runtime/scene.html  runtime/ktx2|hdri|rocketbox|fonts       # 3D 运行时与随包资源
+deploy/  config/                                            # 部署脚本与配置示例
+docs/img/                                                   # README 截图
 ```
 
-将示例域名换为实际域名（若 HTTPS 使用非标准端口需写明）。反向代理负责 TLS 终止，把请求转发到 `http://127.0.0.1:8092`，**保留外部 Host 和浏览器 Origin**，支持 Range 请求及不小于 64 MiB 的上传限制。应用不信任 `X-Forwarded-Host`，也不开放 8092 到局域网。代理模式只接受配置的来源；登录 Cookie 带 Secure、HttpOnly、SameSite=Strict。应在代理层限制登录速率、允许访问的网络及上传并发，不要直接向互联网发布开发服务。
+## 七、许可与贡献 / License & contribution
 
-上线前还需在目标网络验证证书链、实际手机/iPad 登录、视频拖动播放、业务模型帧率、异机恢复和服务重启策略。此次测试验证了本机真实 TLS 代理登录，以及 390px 和 820px 宽度的后台布局；不是客户真机或公网压测。
+- **代码许可：Apache License 2.0**（见 [LICENSE](LICENSE)）—— 可商用、可修改、可再分发，需保留版权与许可声明、标注修改，并提供相应专利授权。
+- **贡献者许可：CLA**（见 [CLA.md](CLA.md)）—— 提交 PR 前需签署，你**保留自己贡献的版权**，同时授予项目方使用、修改、再许可（含 Apache-2.0 分发）的权利，并提供专利授权。流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- **第三方**：three.js（MIT）、Microsoft Rocketbox 数字人模型与动作（MIT）、Khronos KTX2/Basis 解码器、文泉驿微米黑字体（Apache-2.0 等）。详见 [ATTRIBUTIONS.md](ATTRIBUTIONS.md)。
 
-没有域名、只能用公网 IP 访问时，把 `--https-origin` 换成 `--origin http://公网IP`（可带端口）。这是明文传输，务必在反向代理层限制登录速率和访问来源 IP，详见《部署到云服务器.md》。
+---
 
-运行验证：在本目录执行 `python -m unittest -v` 与 `node --test`（JS 测试用到 `runtime\scene.html` 路径，请在 Windows 上运行）。测试使用临时数据库，不会修改试用数据。
+## English
 
-### 素材市场（V4.1）
+**Showroom** is a self-hostable platform for **3D digital showrooms**, an **industry portal** and an **asset marketplace**, built with **nothing but the Python standard library plus Pillow**, one SQLite database and a browser-based 3D runtime.
 
-由**外部素材提供者**供货、企业消费的独立站点：
+**Value**
 
-- 入口：`market.<根域>`（比如 `market.abc.com`）。DNS 里加一条指向本机的记录即可（企业子域名已经要求 `*.根域` 解析到本机）。本机调试直接用 `http://127.0.0.1:8292/market`（端口按实际）。
-- 素材提供者：在 `/market/join` 自助注册（工作室名 + 登录名 + 密码），平台在「市场后台」审核通过后才能上传、上架；上架条目**先进待审核**，平台通过才公开。提供者用负的 company id 存储，天然不出现在企业列表/门户里，也不能进企业工作台。
-- 企业：匿名即可浏览与预览；登录后从市场**下载**素材进自己的素材库（背包），计入套餐空间配额；**企业不能上架**。下载能力由套餐功能 `market_download` 控制（专业版/旗舰版默认开启）。
-- 角色与套餐：提供者用独立的 `provider_free` / `provider_pro` 档位（空间即上传配额）；`plans.FEATURES` 里新增 `market_download` 与 `market_publish`。
-- 单件预览：每个条目有独立预览页 `/market/view/<id>`，GLB 模型直接在 3D 引擎里看，图片直接看原图。
-- 授权：MVP 支持「免费下载」与「需授权（平台/提供者指定白名单）」，暂未接入付费。
+- Tenants build and publish a walkable Web 3D showroom in the browser: layout, products, materials, lighting and a digital guide — with publish history and rollback, no client software.
+- The portal aggregates published showrooms into a browsable, searchable industry “exhibition street”.
+- The **marketplace** lets external, independently registered *asset providers* publish models (shapes, walls, characters, materials) that enterprises download into their own library/backpack under a licence — so **models can be shared and iterated across the community**.
+- Deployment is small: one SQLite file, optional multi-domain routing (`tenant.domain` = the tenant’s own site, `www.domain` = portal, `market.domain` = marketplace), plus an **offline package** for on-site use without a network.
 
-### 本机验收记录（2026-12-15）
+**Getting started**
 
-- 用企业管理员布置海报、视频、GLB 和导购胸牌，克隆带图片的海报并更改尺寸、角度与材质，保存机位后发布。关闭浏览器，再以全新浏览器配置登录会员；原件和克隆件均保留图片，克隆件为 16:9，模型恢复 45° 朝向，电视以裁切模式播放，新增机位、夜间灯光、石墨主题、点缀色及导购配置均恢复。
-- 随后只修改草稿，不发布。关闭服务和浏览器，从同一测试数据库重启：管理员看到暖光 HDRI、地面粗糙度 0.64、指定墙色及高 1.85 米的抠图展品；会员仍看到先前发布的版本。
-- 服务端五组回归覆盖企业隔离、配额并发、素材引用保护、草稿冲突及发布权限。以上为 Windows 本机桌面验收，不代表手机、iPad 或所有编码参数均已测试。
+```bash
+pip install pillow
+python workbench.py                          # http://127.0.0.1:8092
+python maintenance.py create-platform-admin <login>
+python -m unittest discover && node --test   # tests
+```
+
+Options: `--data-dir`, `--port/--host`, `--origin http://your-domain`, `--no-browser`, `--https-origin`. See [config/showroom.ini.example](config/showroom.ini.example) and [deploy/](deploy).
+
+**Marketplace & community**
+
+1. External creators self-register as **asset providers** at `market.<domain>/join` (a separate account type, not tied to any enterprise).
+2. After **platform review**, they upload files and publish items (review before public).
+3. Enterprises sign in and **download items into their own library/backpack** (quota accounted, tenant-isolated) to use in their showroom.
+4. Every item has its own **3D preview page** (drag to look around, rotating platform) and either a free or whitelist-authorised licence.
+5. Next: whitelist management UI, “put into showroom” from the editor, update reminders, ratings and search.
+
+**Versions** — V4.0 baseline (`v4.0.0`): portal, multi-domain, showrooms, materials/lighting, digital guide, offline package, admin. V4.1: the marketplace. Then: licences/whitelist, editor integration, version reminders, community ratings, more device tiers. Each release gets a tag, a rebuilt offline package and a green test suite.
+
+**License** — Apache-2.0 for the code; a **CLA** is required for contributions (you keep the copyright of your contribution while granting the project the rights it needs, including Apache-2.0 redistribution). Third-party notices: three.js (MIT), Microsoft Rocketbox avatars/animations (MIT), Khronos KTX2/Basis, WenQuanYi Micro Hei font — see [ATTRIBUTIONS.md](ATTRIBUTIONS.md).
