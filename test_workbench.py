@@ -1754,6 +1754,67 @@ class MarketTest(PilotServer):
         self.request("market/download", bravo, {"item": free_item}, 303)
 
 
+    def test_place_item_into_my_hall(self):
+        root = self.login("platform")
+        with w.database() as db:
+            db.execute("insert into companies(id,name,enabled) values(1,'Alpha',1)")
+            db.execute("insert into companies(id,name,enabled) values(2,'Bravo',1)")
+            w.add_user(db, "alpha", self.password, "admin", 1)
+            w.add_user(db, "bravo", self.password, "admin", 2)
+            db.execute("insert into templates(id,name,description,config) values(1,'T','t','{}')")
+            db.execute("insert into halls(id,company,template,name,draft) values(7,1,1,'Alpha Hall','{}')")
+            db.execute("insert into hall_state(hall,revision,live_revision,live_config) values(7,3,3,'{}')")
+        alpha, bravo = self.login("alpha"), self.login("bravo")
+        asset = self.upload(root, "place.glb", _glb(), "model/gltf-binary")
+        self.request("market/publish", root, {"category": "character", "title": "放入用模型", "asset": asset,
+                                              "cover": "0", "license": "free", "action": "live"}, 303)
+        with w.database() as db:
+            item = db.execute("select id from market_items where title='放入用模型'").fetchone()[0]
+        # 企业管理员在条目页能看到「放入我的展厅」，放入后草稿写入 + revision +1
+        self.assertIn("放入我的展厅", self.request(f"market/item/{item}", alpha)[1])
+        self.request("market/place", alpha, {"item": item, "hall": 7, "uid": "C1-1"}, 303)
+        with w.database() as db:
+            cfg = json.loads(db.execute("select draft from halls where id=7").fetchone()[0])
+            rev = db.execute("select revision from hall_state where hall=7").fetchone()[0]
+            pack = db.execute("select asset from market_downloads where item=? and company=1", (item,)).fetchone()
+        self.assertEqual(rev, 4)                                   # 编辑器的 If-Match 语义：+1
+        self.assertEqual(cfg["resources"]["C1-1"], pack["asset"])
+        # 别人的展厅 / 非法部件位 / 无权限 都被挡
+        self.request("market/place", alpha, {"item": item, "hall": 8, "uid": "C1-1"}, 404)
+        self.request("market/place", alpha, {"item": item, "hall": 7, "uid": "bad"}, 400)
+        self.request("market/place", bravo, {"item": item, "hall": 7, "uid": "C1-1"}, 404)
+        self.request("market/place", root, {"item": item, "hall": 7, "uid": "C1-1"}, 403)
+
+
+    def test_new_version_notice_in_the_pack(self):
+        root = self.login("platform")
+        with w.database() as db:
+            db.execute("insert into companies(id,name,enabled) values(1,'Alpha',1)")
+            w.add_user(db, "alpha", self.password, "admin", 1)
+        alpha = self.login("alpha")
+        asset = self.upload(root, "v.glb", _glb(), "model/gltf-binary")
+        self.request("market/publish", root, {"category": "wall", "title": "会迭代的模型", "asset": asset,
+                                              "cover": "0", "license": "free", "action": "live"}, 303)
+        with w.database() as db:
+            item = db.execute("select id from market_items where title='会迭代的模型'").fetchone()[0]
+            self.assertEqual(db.execute("select version from market_items where id=?", (item,)).fetchone()[0], 1)
+        self.request("market/download", alpha, {"item": item}, 303)
+        self.assertNotIn("有新版本", self.request("market/pack", alpha)[1])
+        # 发新版 → 背包出现提示与一键更新
+        self.request("market/item-action", root, {"item": item, "action": "bump"}, 303)
+        pack = self.request("market/pack", alpha)[1]
+        self.assertIn("有新版本 V2", pack)
+        self.assertIn("更新到最新版", pack)
+        # 一键更新后提示消失，下载记录里的版本跟上
+        self.request("market/download", alpha, {"item": item}, 303)
+        self.assertNotIn("有新版本", self.request("market/pack", alpha)[1])
+        with w.database() as db:
+            rev = db.execute("select rev from market_downloads where item=? and company=1", (item,)).fetchone()[0]
+        self.assertEqual(rev, 2)
+        # 非作者/非平台不能发新版
+        self.request("market/item-action", alpha, {"item": item, "action": "bump"}, 403)
+
+
 class TtsTest(PilotServer):
     """可选在线语音（edge-tts）：清单/开关/回落；缺依赖或未启用时都不报错。"""
 

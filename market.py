@@ -15,6 +15,7 @@
 入口：market.<根域> 独立站点；本机开发用规范地址下的 /market。
 """
 import hashlib
+import json
 import re
 import secrets
 from urllib.parse import unquote_plus
@@ -238,6 +239,18 @@ def pack_rows(db, company):
 
 
 # ------------------------------------------------------------------ 动作 -
+def acquire(db, user, item, company):
+    """（在已打开的事务内）把条目复制进企业素材库并登记背包，返回新资产 id。"""
+    asset = library.copy_asset(db, item["company"], item["asset"], company)
+    db.execute("""insert into market_downloads(item,company,asset,actor,rev,at)
+                  values(?,?,?,?,?,current_timestamp)
+                  on conflict(item,company) do update set asset=excluded.asset,
+                  actor=excluded.actor, rev=excluded.rev, at=current_timestamp""",
+               (item["id"], company, asset, user["login"], item["version"]))
+    db.execute("update market_items set downloads=downloads+1 where id=?", (item["id"],))
+    return asset
+
+
 def download(db, user, item_id):
     item = item_row(db, item_id)
     if not item or item["status"] != "live":
@@ -248,13 +261,50 @@ def download(db, user, item_id):
     company = company_of(user)
     db.execute("begin immediate")
     try:
-        asset = library.copy_asset(db, item["company"], item["asset"], company)
-        db.execute("""insert into market_downloads(item,company,asset,actor,rev,at)
-                      values(?,?,?,?,?,current_timestamp)
-                      on conflict(item,company) do update set asset=excluded.asset,
-                      actor=excluded.actor, rev=excluded.rev, at=current_timestamp""",
-                   (item["id"], company, asset, user["login"], item["version"]))
-        db.execute("update market_items set downloads=downloads+1 where id=?", (item["id"],))
+        asset = acquire(db, user, item, company)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return asset
+
+
+UID = re.compile(r"[A-F][1-4]-[1-9]\d{0,6}")
+
+
+def place_into_hall(db, user, item_id, hall_id, uid):
+    """企业管理员：把市场条目放入自家展厅的某个部件位（写入草稿并 +1 revision）。"""
+    if not user or user["role"] != "admin":
+        raise MarketError(403, "请用企业管理员账号放入展厅。")
+    company = company_of(user)
+    if company_kind(db, company) != "tenant":
+        raise MarketError(403, "请用企业账号放入展厅。")
+    item = item_row(db, item_id)
+    if not item or item["status"] != "live":
+        raise MarketError(404, "该条目不可下载。")
+    ok, why = may_download(db, user, item)
+    if not ok:
+        raise MarketError(403, why)
+    uid = (uid or "").strip().upper()
+    if not UID.fullmatch(uid):
+        raise MarketError(400, "请填写有效的部件位（如 C1-1 / D1-1 / A1-1）。")
+    row = db.execute("select id,draft from halls where id=? and company=?", (hall_id, company)).fetchone()
+    if not row:
+        raise MarketError(404, "展厅不存在，或不属于你的企业。")
+    try:
+        cfg = json.loads(row["draft"] or "{}")
+    except ValueError:
+        cfg = {}
+    if not isinstance(cfg, dict):
+        cfg = {}
+    db.execute("begin immediate")
+    try:
+        asset = acquire(db, user, item, company)
+        refs = cfg.get("resources") if isinstance(cfg.get("resources"), dict) else {}
+        refs[uid] = asset
+        cfg["resources"] = refs
+        db.execute("update halls set draft=? where id=?", (json.dumps(cfg, ensure_ascii=False), hall_id))
+        db.execute("update hall_state set revision=coalesce(revision,0)+1 where hall=?", (hall_id,))
         db.commit()
     except Exception:
         db.rollback()
@@ -321,6 +371,9 @@ def item_action(db, user, item_id, action, note=""):
     if action == "delete" and (is_platform(user) or owner):
         db.execute("delete from market_items where id=?", (item_id,))
         return "已删除条目。"
+    if action == "bump" and (is_platform(user) or owner):
+        db.execute("update market_items set version=version+1, updated=current_timestamp where id=?", (item_id,))
+        return "已发布新版本（版本号 +1）。"
     if is_platform(user):
         target = {"publish": "live", "unpublish": "draft", "reject": "rejected"}.get(action)
         if not target:
@@ -401,6 +454,23 @@ def grant_block(db, item, L):
                   f'<input type="hidden" name="action" value="remove">'
                   f'<select name="company">{ropts}</select> <button class="ghost">移除</button></form>')
     return block
+
+
+def pack_card(r, local):
+    """背包卡片：条目发过新版（version > 下载时的 rev）时给出提示与一键更新。"""
+    L = "/market" if local else ""
+    newer = int(r["version"]) > int(r["rev"])
+    return ui.card(_thumb(r, local) +
+                   f'<h3>{ui.escape(r["title"])}</h3>'
+                   f'<p>来源：{"平台官方" if r["company"] == 0 else "素材提供者"}</p>'
+                   f'<p>{LICENSE_NAMES[r["license"]]} · {fmt_size(r["size"])}</p>'
+                   f'<p>下载：{ui.escape(r["actor"])} · {ui.escape(r["at"])} UTC · 你下载的是 V{int(r["rev"])}'
+                   + (f' · <b>有新版本 V{int(r["version"])}</b>' if newer else "") + '</p>'
+                   + (f'<form method="post" action="{L}/download" class="mkInline">'
+                      f'<input type="hidden" name="item" value="{int(r["item"])}">'
+                      f'<button class="btn">更新到最新版 V{int(r["version"])}</button></form>' if newer else "")
+                   + f'<div><a class="btn ghost" href="/workbench">在编辑器里使用</a>'
+                     f' <a class="btn ghost" href="{L}/view/{int(r["item"])}">3D 预览</a></div>', cls="mkCard")
 
 
 # ------------------------------------------------------------------ 页面 -
@@ -534,6 +604,29 @@ def item_page(db, user, local, item_id):
                   f'src="{L}/view/{int(item["id"])}"></iframe>')
     else:
         viewer = _thumb(item, local, "mkThumb")
+    place = ""
+    if user and user["role"] == "admin" and company_kind(db, company_of(user)) == "tenant":
+        halls = db.execute("select id,name,draft from halls where company=? order by id",
+                           (company_of(user),)).fetchall()
+        uids = set()
+        for hh in halls:
+            try:
+                for it in (json.loads(hh["draft"] or "{}").get("layout") or []):
+                    if isinstance(it, dict) and it.get("instance"):
+                        uids.add(str(it["instance"]))
+            except ValueError:
+                pass
+        hopts = "".join(f'<option value="{int(hh["id"])}">{ui.escape(hh["name"])}</option>' for hh in halls)
+        dopts = "".join(f'<option value="{ui.escape(u)}"></option>' for u in sorted(uids))
+        place = (ui.section("放入我的展厅",
+                            ui.hint("选一个展厅与部件位（如 C1-1 圆形展台、D1-1 画面墙位），会写入该展厅草稿；"
+                                    "编辑器刷新后即可看到，再点「发布」就上线。")
+                            + f'<form method="post" action="{L}/place" class="mkForm">'
+                            + f'<input type="hidden" name="item" value="{int(item["id"])}">'
+                            + f'<label>展厅<select name="hall">{hopts}</select></label>'
+                            + f'<label>部件位<input name="uid" list="mkUids" required placeholder="C1-1"></label>'
+                            + f'<datalist id="mkUids">{dopts}</datalist>'
+                            + '<p class="actions"><button>放入展厅</button></p></form>'))
     info = ui.card(f'<h3>{ui.escape(item["title"])}</h3>'
                    + ui.pills([("分类", CATEGORY_NAMES[item["category"]]),
                                ("授权", LICENSE_NAMES[item["license"]]),
@@ -545,7 +638,7 @@ def item_page(db, user, local, item_id):
                    + ui.actions(preview, action), cls="mkCard")
     body = ('<div class="mkDetail">'
             + f'<div class="mkDetailView">{viewer}</div>'
-            + f'<div class="mkDetailInfo">{info}'
+            + f'<div class="mkDetailInfo">{info}{place}'
             + ui.section("包含文件",
                          f'<table class="table"><thead><tr><th>文件</th><th>类型</th><th>大小</th></tr></thead>'
                          f'<tbody>{rows}</tbody></table>')
@@ -559,14 +652,7 @@ def pack_page(db, user, local):
     L = "/market" if local else ""
     rows = pack_rows(db, company_of(user))
     used = sum(int(r["size"]) for r in rows)
-    cards = "".join(ui.card(_thumb(r, local) +
-                            f'<h3>{ui.escape(r["title"])}</h3>'
-                            f'<p>来源：{"平台官方" if r["company"] == 0 else "素材提供者"}</p>'
-                            f'<p>{LICENSE_NAMES[r["license"]]} · {fmt_size(r["size"])}</p>'
-                            f'<p>下载：{ui.escape(r["actor"])} · {ui.escape(r["at"])} UTC</p>'
-                            f'<div><a class="btn ghost" href="/workbench">在编辑器里使用</a>'
-                            f' <a class="btn ghost" href="{L}/view/{int(r["item"])}">3D 预览</a></div>', cls="mkCard")
-                    for r in rows)
+    cards = "".join(pack_card(r, local) for r in rows)
     body = (ui.pills([("已下载", str(len(rows))), ("占用", fmt_size(used))])
             + ui.section("我的背包",
                          ui.hint("从市场下载的素材已进入你的素材库（与上传的素材共用同一份空间配额），可在编辑器里直接使用。")
@@ -589,7 +675,7 @@ def provider_page(db, user, local):
                            f'{STATUS_NAMES.get(i["status"], i["status"])} · {int(i["downloads"])} 次下载</p>'
                            f'<form method="post" action="{L}/item-action" class="mkInline">'
                            f'<input type="hidden" name="item" value="{int(i["id"])}">'
-                           f'<button name="action" value="submit">提交审核</button>'
+                           f'<button name="action" value="submit">提交审核</button><button name="action" value="bump">发新版</button>'
                            f'<button name="action" value="withdraw" class="ghost">下架</button>'
                            f'<button name="action" value="delete" class="ghost">删除</button></form>', cls="mkCard")
                    for i in items)
@@ -634,7 +720,7 @@ def admin_page(db, user, local):
                              f'{LICENSE_NAMES[i["license"]]} · {STATUS_NAMES.get(i["status"], i["status"])} · {fmt_size(i["size"])}</p>'
                              f'<form method="post" action="{L}/item-action" class="mkInline">'
                              f'<input type="hidden" name="item" value="{int(i["id"])}">'
-                             f'<button name="action" value="publish">上架</button>'
+                             f'<button name="action" value="publish">上架</button><button name="action" value="bump">发新版</button>'
                              f'<button name="action" value="unpublish" class="ghost">下架</button>'
                              f'<button name="action" value="delete" class="ghost">删除</button></form>'
                              + grant_block(db, i, L), cls="mkCard")
@@ -782,6 +868,10 @@ def post(h, db, user, data, local):
         item_action(db, user, _int(data.get("item")), data.get("action") or "", data.get("note") or "")
         db.commit()
         return h.redirect(L + ("/admin" if is_platform(user) else "/me"), 303)
+    if path == "/place":
+        hall = _int(data.get("hall"))
+        place_into_hall(db, user, _int(data.get("item")), hall, data.get("uid") or "")
+        return h.redirect("/scene/%d-edit" % hall, 303)
     if path == "/grant":
         set_grant(db, user, _int(data.get("item")), _int(data.get("company")), data.get("action") or "")
         db.commit()
