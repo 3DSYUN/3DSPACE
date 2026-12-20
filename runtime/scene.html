@@ -16936,6 +16936,8 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     let stageSpin = { on: false, last: 0, speed: Math.PI / 12 };   // 15°/秒
 
     let previewCam = { on: false, p: null, t: null, fov: null };
+    let previewUser = false;          // 用户一旦拖动/缩放就彻底交还控制权
+    let previewOrbit = { ang: 0, dist: null };   // 按钮控制的方位角与距离（null=用当前相机距离）
 
     (function previewTick(now) {
 
@@ -16962,7 +16964,9 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
           if (t && previewExhibit(t) && t !== Rt) { try { Rt = t; } catch (e) {} }
           if (Qt) Qt.visible = false;        // 不要蓝色选中线框
           if (stampShots < 12 && t) { stampShots++; try { previewIsolate(t); } catch (e) {} }   // 只留地板+转台
-          if (Sn) Sn.hidden = true;          // 不要「C1 圆形展台」那张提示卡
+          if (Sn) Sn.hidden = true;
+          if (Ge) { Ge.enabled = true; Ge.enableRotate = true; Ge.enableZoom = true; Ge.enablePan = true; }
+          if (previewUser && Ge && Ge.update) Ge.update();   // 交还后每帧驱动 OrbitControls，鼠标旋转/缩放才生效          // 不要「C1 圆形展台」那张提示卡
         }
 
 
@@ -16999,18 +17003,10 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
     })(performance.now());
 
-    (function releasePreviewCam() {            // 用户一拖视角就放开锁定，不再抢镜头
-
-      const release = () => { previewCam.on = false; };
-
-      const root = (typeof jn !== "undefined" && jn) || document;
-
-      root.addEventListener("pointerdown", release, true);
-
-      root.addEventListener("wheel", release, { capture: true, passive: true });
-
-      root.addEventListener("touchstart", release, { capture: true, passive: true });
-
+    (function releasePreviewCam() {            // 用户一动手就交还控制权，不再抢镜头
+      const release = () => { previewUser = true; previewCam.on = false; };
+      ["pointerdown", "mousedown", "wheel", "touchstart", "keydown"].forEach(ev =>
+        window.addEventListener(ev, release, { capture: true, passive: true }));
     })();
 
     window.ShowroomModelView = {
@@ -17114,7 +17110,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
         previewCam.fov = Be.fov;
 
-        previewCam.on = true;
+        previewCam.on = !previewUser;
 
         stageSpin.on = spin !== false;
 
@@ -17123,6 +17119,30 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       },
 
       heading(deg) { if (!Rt) return false; Rt.rotation.y = (deg || 0) * Math.PI / 180; return true; },
+      applyOrbit() {                          // 按当前方位角/距离摆放相机（按钮驱动，稳定）
+        const o = previewTarget();
+        const box = o ? previewPartBox(o, previewExhibit(o)) : null;
+        if (!box) return false;
+        const c = box.getCenter(new T());
+        const rad = previewOrbit.ang * Math.PI / 180;
+        const dir = new T(Math.sin(rad) * 0.9, 0.20, Math.cos(rad)).normalize();
+        const dist = previewOrbit.dist || Math.max(2.5, Be.position.distanceTo(Ge.target));
+        Be.position.copy(c).add(dir.multiplyScalar(dist));
+        Ge.target.copy(c);
+        Ge.update && Ge.update();
+        previewCam.p = Be.position.clone(); previewCam.t = c.clone(); previewCam.fov = Be.fov; previewCam.on = true;
+        return true;
+      },
+      turn(deg) {
+        previewOrbit.dist = previewOrbit.dist || Math.max(2.5, Be.position.distanceTo(Ge.target));
+        previewOrbit.ang += (deg || 12);
+        return this.applyOrbit();
+      },
+      zoom(factor) {
+        previewOrbit.dist = Math.max(2.5, Math.min(40, (previewOrbit.dist || Be.position.distanceTo(Ge.target)) * (factor || 1)));
+        return this.applyOrbit();
+      },
+      spinToggle() { stageSpin.on = !stageSpin.on; return stageSpin.on; },
 
       project() {                              // 把展品范围投影成屏幕像素高度，用来核对取景是否真的生效
 
@@ -17194,7 +17214,26 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
       // 展示时不需要导购等元件：这些小按钮一律不显示
       const previewHide = document.createElement("style");
-      previewHide.textContent = "#gdFab,#gdTag,#gdBubble,#gdPanel,#visToolsBtn,#visTools,#card{display:none!important}";
+      (function previewBar() {
+        const mk = (label, fn) => {
+          const b = document.createElement("button");
+          b.type = "button"; b.textContent = label;
+          b.setAttribute("style", "border:1px solid #e3e3e9;border-radius:10px;background:#fff;color:#1d1d1f;min-height:34px;padding:0 12px;cursor:pointer;font:inherit");
+          b.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); try { fn(); } catch (err) {} });
+          return b;
+        };
+        const bar = document.createElement("div");
+        bar.id = "pvBar";
+        bar.setAttribute("style", "position:fixed;z-index:3100;left:50%;transform:translateX(-50%);bottom:16px;display:flex;gap:8px;flex-wrap:wrap;justify-content:center;background:#ffffffd9;backdrop-filter:blur(12px);border:1px solid #ffffffcc;border-radius:14px;padding:6px 10px;font:13px/1.2 -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;max-width:92vw");
+        bar.appendChild(mk("\u25C0 \u5DE6\u8F6C", () => { previewOrbit.dist = null; window.ShowroomModelView.turn(-15); }));
+        bar.appendChild(mk("\u53F3\u8F6C \u25B6", () => { previewOrbit.dist = null; window.ShowroomModelView.turn(15); }));
+        bar.appendChild(mk("\uFF0B \u653E\u5927", () => window.ShowroomModelView.zoom(0.82)));
+        bar.appendChild(mk("\uFF0D \u7F29\u5C0F", () => window.ShowroomModelView.zoom(1.22)));
+        bar.appendChild(mk("\u27F3 \u81EA\u52A8\u65CB\u8F6C", () => window.ShowroomModelView.spinToggle()));
+        bar.appendChild(mk("\u27F2 \u590D\u4F4D", () => { previewOrbit.ang = 0; previewOrbit.dist = null; window.ShowroomModelView.frame(1.12, true); }));
+        document.body.appendChild(bar);
+      })();
+      previewHide.textContent = "#gdFab,#gdTag,#gdBubble,#gdPanel,#visToolsBtn,#visTools,#card,#v2bar,#saveStatus,#panel,#rpanel,#views,#qinfo,#modeTip,#labels,#style,#cadBar,#cadTitle{display:none!important}";
       document.head.appendChild(previewHide);
 
       // 模型异步加载：范围稳定前一直重算（此时不转），稳定后再开转台。
@@ -17213,7 +17252,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
           if (b) len = b.getSize(new T()).length();
 
-          window.ShowroomModelView.frame(1.12, false);
+          if (!previewUser) window.ShowroomModelView.frame(1.12, false);
 
         } catch (e) {}
 
@@ -17223,7 +17262,12 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
         if (stable < 5 && tries < 40) setTimeout(autoPreview, 300);
 
-        else { try { window.ShowroomModelView.frame(1.12, true); } catch (e) {} }
+        else {
+          if (!previewUser) {
+            try { window.ShowroomModelView.frame(1.12, true); } catch (e) {}
+            setTimeout(() => { previewCam.on = false; }, 1200);
+          }
+        }
 
       })();
 

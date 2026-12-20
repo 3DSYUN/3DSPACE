@@ -330,8 +330,9 @@ def asset_preview(h, db, aid, name=None, guest=False):
     g = cfg.get("guide") if isinstance(cfg.get("guide"), dict) else {}
     g["show"] = False                          # 展示时不显示展厅自带导购
     cfg["guide"] = g
+    # 不用访客模式：访客页会关掉鼠标旋转/缩放；单件展示要保持可自由查看。
     scene_page(h, {"id": 0, "name": name or a["name"], "draft": json.dumps(cfg), "revision": 0, "logo": None},
-               "model", [dict(a)], guest=guest)
+               "model", [dict(a)], guest=False)
 
 
 def model_preview(h, db, user, aid):
