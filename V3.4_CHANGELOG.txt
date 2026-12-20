@@ -1,8 +1,0 @@
-Showroom V3.4 incremental build
-- Preserves V3.3 project, 12 cm wall thickness and 1-degree arc sampling.
-- Adds six optional material presets (glass, steel, aluminum, plastic, paint, matte) in v3_render.js.
-- Runtime API: window.ShowroomV3.materialPresets(), .applyMaterial(mesh, preset), .restoreMaterial(mesh).
-- Materials are cloned per mesh and are not automatically applied to exhibits.
-- Existing real mode uses a cube reflection probe. It is not screen-space reflections, planar reflection or ray tracing.
-- Not yet implemented: nearest-camera wall transparency; UV repeat/scale editor; contact shadows or device-cast shadows; material UI binding.
-- Validation: JS syntax check and deployment resource check passed. Browser visual/performance test not run.

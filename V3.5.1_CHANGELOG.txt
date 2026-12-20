@@ -1,1 +1,0 @@
-Wall fade: enter 1.5m, exit 2m, switch margin 0.15m. Adds four hysteresis regression cases. Direction/occlusion acceptance test remains failing; browser validation not performed.

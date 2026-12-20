@@ -1,6 +1,6 @@
 # ============================================================
-# 版本控制忽略清单（Showroom 企业展厅）
-# 原则：程序与运行资源入库；数据、备份、密钥、临时产物不入库。
+# 版本控制忽略清单（Showroom 企业展厅 / 3DSPACE）
+# 原则：程序与运行资源入库；数据、备份、密钥、临时与个人产物不入库。
 # ============================================================
 
 # ---- Python ----
@@ -14,7 +14,6 @@ env/
 .pytest_cache/
 
 # ---- 本机数据与备份（永远不进版本库）----
-# 真实数据库存放在 %LOCALAPPDATA%\ShowroomV2 或服务器 /var/lib/showroom
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm
@@ -30,8 +29,6 @@ showroom-backup-*.sqlite3
 *.env
 !showroom.env.example
 showroom.env
-
-# 每个部署自己的单点配置（只跟踪示例文件）
 config/showroom.ini
 
 # ---- 开发临时产物：测试日志与打包分卷 ----
@@ -59,7 +56,7 @@ sync/_tmp/
 sync/out/
 sync/in/
 
-# ---- 设计样张（只为讨论用，不进版本库）----
+# ---- 设计样张（只为讨论用）----
 cover-samples/
 
 # ---- 许可证与密钥（绝不入库）----
@@ -77,10 +74,18 @@ vendor-private.key
 Thumbs.db
 Desktop.ini
 
-# �����������ݿⱸ�ݣ�����⣩
+# ---- 打包产物 ----
 dist/
 
+# ---- 个人 / 内部文件：只保留在本机，不进公开仓库 ----
+/admin密码.txt
+/*密码*.txt
+/打包*.bat
+/sync/
+/性能测试报告*.md
+/*_CHANGELOG.txt
+/*_STATUS.txt
+/开发与同步.md
 
 # ---- Node ----
 node_modules/
-

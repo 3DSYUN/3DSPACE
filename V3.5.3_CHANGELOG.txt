@@ -1,1 +1,0 @@
-V3.5.3: target-directed finite ray, frustum check with real camera, guide target set/cleared by guided tour. No-target center ray and hysteresis retained. All 32 existing mock-based wall fade tests passed. Deployment check: 20 resources. Arbitrary peripheral exhibit selection, browser rendering and performance not validated.

@@ -1,3 +1,0 @@
- 登录名：wuxi
-- 新密码：wkIf6ePc_a9ywI1qgTTB
-- 登录地址（宝塔反代配好后）：http://www.3ds.yun/workbench
