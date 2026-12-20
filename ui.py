@@ -12,10 +12,24 @@
 """
 import html
 import json
+import threading
+
+
+LOCK_OPEN = "\x01"
+LOCK_CLOSE = "\x02"
 
 
 def escape(value):
     return html.escape(str(value), quote=True)
+
+
+def user_text(value):
+    """企业 / 提供者自己产出的文字（公司名、简介、条目名…）：转义后加锁标记。
+
+    整页翻译（i18n.render）会**跳过**被锁住的内容：界面词照翻，企业自己的文字原样保留，
+    不会被词典串改（例如「电子行业」不会被替换成「电子Industry」）。
+    """
+    return LOCK_OPEN + escape(value) + LOCK_CLOSE
 
 
 # --------------------------------------------------------------------------
@@ -51,6 +65,8 @@ h1,h2,h3{line-height:1.25}
 h1{font-size:clamp(20px,4vw,26px);margin:0;display:flex;align-items:center;gap:10px;color:#22345f}
 h2{font-size:clamp(17px,3vw,20px);margin:0 0 8px;color:#263a69}
 h1 img{border-radius:8px}
+h1 .brand-mark{height:34px;width:auto;max-width:min(38vw,220px);object-fit:contain;border-radius:6px;flex:none;background:transparent}
+body.portal header.page.has-logo h1::before,body:not(.portal) header.page.has-logo h1::before{display:none}
 
 /* 顶部栏 */
 header.page{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:6px 0}
@@ -159,7 +175,7 @@ body.portal{min-height:100vh;background:
   #e6ecfa;
   background-repeat:no-repeat;background-attachment:fixed;
 }
-body.portal main{max-width:1220px}
+body.portal main{max-width:2400px}
 body.portal header.page{padding:10px 2px 4px}
 body.portal header.page h1{letter-spacing:.5px}
 body.portal header.page h1::before{
@@ -314,7 +330,8 @@ body.portal .dock-link:hover,body.portal .cat-tour:hover{color:#fff}
 }
 .wall-item:hover img{filter:none;opacity:1}
 .wall-item img{
-  width:88px;height:88px;aspect-ratio:1/1;object-fit:contain;border-radius:16px;
+  height:88px;width:auto;min-width:88px;max-width:min(100%,200px);aspect-ratio:auto;
+  object-fit:contain;border-radius:16px;
   background:#f6f8fd;border:1px solid #e8edf8;padding:8px;
   filter:grayscale(1) contrast(.96);opacity:.92;
   transition:filter .22s ease,opacity .22s ease,transform .16s ease;
@@ -324,7 +341,7 @@ body.portal .dock-link:hover,body.portal .cat-tour:hover{color:#fff}
 @media(max-width:560px){
   .wall{grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:9px}
   .wall-item{padding:10px 8px;gap:6px;border-radius:14px}
-  .wall-item img{width:62px;height:62px;padding:5px}
+  .wall-item img{height:62px;width:auto;min-width:62px;max-width:min(100%,150px);padding:5px}
   .wall-item b{font-size:14px}
   .wall-item small{font-size:11px}
 }
@@ -361,7 +378,7 @@ body.portal .dock-link:hover,body.portal .cat-tour:hover{color:#fff}
   display:block;width:7px;height:28px;border-radius:3px;flex:none;
   background:linear-gradient(160deg,#6f8bff,#a46bff);transform:skewX(-14deg);
 }
-.hero-brand.logo img{display:block;height:64px;width:auto;max-width:min(62vw,560px);object-fit:contain}
+.hero-brand.logo img{display:block;height:78px;width:auto;max-width:min(62vw,560px);object-fit:contain}
 .portal-brand-preview{display:block;height:44px;width:auto;max-width:100%;margin:0}
 .hero-pills{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;pointer-events:auto}
 .hero-pill{
@@ -582,7 +599,7 @@ body.tour-entry main{max-width:none;margin:0;padding:0}
   .hero-top{left:14px;right:14px;top:13px}
   .hero-brand{font-size:18px;gap:8px;letter-spacing:1px}
   .hero-brand i{height:21px;width:6px}
-  .hero-brand.logo img{height:44px}
+  .hero-brand.logo img{height:54px}
   .hero-pill{padding:8px 12px;font-size:13px;min-height:36px;gap:6px}
   .hero-pill svg{width:15px;height:15px}
   .hero-hint{display:none}
@@ -794,7 +811,7 @@ body.login-entry .login-card{
   backdrop-filter:blur(22px) saturate(1.25);
   -webkit-backdrop-filter:blur(22px) saturate(1.25);
 }
-body.login-entry .login-logo{display:block;height:58px;width:auto;max-width:100%;margin:0 auto}
+body.login-entry .login-logo{display:block;height:70px;width:auto;max-width:100%;margin:0 auto}
 body.login-entry .login-wordmark{
   display:flex;align-items:center;justify-content:center;gap:10px;
   font-size:23px;font-weight:700;letter-spacing:1px;color:#0c0c10;
@@ -811,7 +828,7 @@ body.login-entry .login-card input{margin-top:6px}
 body.login-entry .login-card form button{width:100%;margin-top:18px;border-radius:12px}
 @media(max-width:560px){
   body.login-entry .login-card{padding:26px 20px 22px;border-radius:20px}
-  body.login-entry .login-logo{height:46px}
+  body.login-entry .login-logo{height:56px}
 }
 
 /* ======================================================================
@@ -942,8 +959,33 @@ def sheet(theme_color):
 # --------------------------------------------------------------------------
 # 组件
 # --------------------------------------------------------------------------
-def page_header(title, actions="", logo=""):
-    return f'<header class="page"><h1>{logo}{escape(title)}</h1>{actions}</header>'
+_BRAND = threading.local()
+
+
+def set_brand(src="", alt=""):
+    """设置**本次请求**页面头部的品牌图。
+
+    平台 / 门户 / 素材市场 / 访客 -> 平台总 Logo；企业会员进入自己的后台 -> 企业自己的 Logo。
+    每个请求开始前先清空，避免线程被复用后把上一页的品牌带过来。
+    """
+    _BRAND.src = src or ""
+    _BRAND.alt = alt or ""
+
+
+def brand_image():
+    src = getattr(_BRAND, "src", "")
+    if not src:
+        return ""
+    return ('<img class="brand-mark" src="' + escape(src) + '" alt="'
+            + escape(getattr(_BRAND, "alt", "") or "") + '">')
+
+
+def page_header(title, actions="", logo=None):
+    """页面标题栏：左侧品牌图（显式传入优先，否则用本次请求的品牌），右侧操作按钮。"""
+    mark = brand_image() if logo is None else logo
+    cls = "page has-logo" if mark else "page"
+    return f'<header class="{cls}"><h1>{mark}{escape(title)}</h1>{actions}</header>'
+
 
 
 def section(title, content, cls=""):

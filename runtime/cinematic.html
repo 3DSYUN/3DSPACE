@@ -72,15 +72,17 @@
     display: flex; align-items: center; justify-content: center; text-align: center;
     padding: calc(var(--bar) + 24px) calc(24px + var(--safe-r)) calc(var(--bar-b) + 24px + 6vh) calc(24px + var(--safe-l));
   }
-  .title { display: flex; flex-direction: column; align-items: center; gap: clamp(20px, 4vh, 40px); max-width: 100%; }
+  .title { display: flex; flex-direction: column; align-items: center; gap: clamp(16px, 3.2vh, 30px); max-width: 100%; }
   .is-playing .title { animation: push 16s 5.4s ease-in-out infinite alternate; }
 
-  .logo { position: relative; width: min(72vw, 520px); }
-  .logo img { display: block; width: 100%; height: auto; }
+  /* 品牌行：图标式 logo + 公司名 排在同一行；logo 按高度定尺寸、宽度自适应（object-fit:contain），绝不拉伸变形 */
+  .brandrow { display: flex; align-items: center; justify-content: center; gap: clamp(10px, 2vw, 18px); max-width: 100%; }
+  .logo { position: relative; flex: 0 0 auto; height: clamp(40px, 7.4vh, 64px); }
+  .logo img { display: block; height: 100%; width: auto; max-width: min(42vw, 280px); object-fit: contain; }
   .logo canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
   .is-playing .logo { animation: logoIn 1.6s 1.5s cubic-bezier(.2, .7, .2, 1) both; }
 
-  .name { margin: 0; font-size: clamp(24px, 2.6vw + 12px, 56px); font-weight: 600; letter-spacing: .18em; text-indent: .18em; color: var(--fg); text-shadow: 0 0 30px rgba(var(--brand-rgb), var(--glow)); text-wrap: balance; }
+  .name { margin: 0; font-size: clamp(22px, 2vw + 12px, 44px); font-weight: 600; letter-spacing: .18em; text-indent: .18em; color: var(--fg); text-shadow: 0 0 30px rgba(var(--brand-rgb), var(--glow)); text-wrap: balance; }
   .is-playing .name { animation: rise 1s 1.5s cubic-bezier(.2,.7,.2,1) both; }
   .rule {
     width: min(46vw, 220px); height: 1px; opacity: .45;
@@ -164,12 +166,13 @@
 
   /* ---------- 多端适配 ---------- */
   @media (orientation: portrait) {
-    .logo { width: min(80vw, 400px); }
+    .logo { height: clamp(36px, 6.6vh, 56px); }
     .hud.right { display: none; }
   }
   @media (max-height: 480px) {
     .hero { padding-bottom: calc(var(--bar-b) + 16px + 11vh); }
-    .logo { width: min(40vw, 280px); }
+    .logo { height: clamp(26px, 7vh, 34px); }
+    .name { font-size: clamp(20px, 2vw + 8px, 32px); }
     .title { gap: 12px; }
     .cta { padding: .7em 1.8em; }
     .hud { display: none; }
@@ -193,8 +196,10 @@
 
 <main class="hero">
   <div class="title">
-    <div class="logo" id="logoBox"><img id="logo" src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=" alt="3D Space"></div>
-    <h1 class="name" id="name" hidden>__NAME__</h1>
+    <div class="brandrow">
+      <div class="logo" id="logoBox"><img id="logo" src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=" alt="3D Space"></div>
+      <h1 class="name" id="name">__NAME__</h1>
+    </div>
     <span class="rule" aria-hidden="true"></span>
     <p class="motto" id="motto">为您的企业，造一座永不落幕的展厅</p>
     <a class="cta" id="cta" href="#">
@@ -653,7 +658,10 @@
 </script>
 <script nonce="__NONCE__">(function(){
   var s = window.SITE || {}, ms = __AUTO_MS__, NAME = __NAME_JSON__;
-  if (!s.logoOnDark) { var lb=document.getElementById('logoBox'); if(lb) lb.hidden=true; var n=document.getElementById('name'); if(n){ n.textContent=NAME; n.hidden=false; } }
+  /* 有 logo：图标与公司名排同一行（公司名始终显示）；没有 logo：隐藏图标位，只显示公司名 */
+  var lb = document.getElementById('logoBox'), nm = document.getElementById('name');
+  if (!s.logoOnDark && lb) lb.hidden = true;
+  if (nm) { nm.textContent = NAME; nm.hidden = false; }
   var hall = __HREF_JSON__, entered = false, minAt = performance.now() + ms;
   function go(){ if(entered) return; var w = minAt - performance.now(); if (w > 0) { setTimeout(go, w); return; } entered=true; location.href=hall; }
   var a = document.getElementById('cta'); if(a) a.addEventListener('click', function(e){ e.preventDefault(); go(); });

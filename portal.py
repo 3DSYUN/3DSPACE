@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import hosts
 import i18n
+import terms
 import metrics
 import plans
 import scene
@@ -75,29 +76,34 @@ def company_canonical(db, company, base="", root=""):
 SCHEMA = """
 create table if not exists industries(
  id integer primary key autoincrement, name text unique not null,
+ name_en text not null default '',
  sort integer not null default 0, enabled integer not null default 1);
 create table if not exists categories(
  id integer primary key autoincrement, industry integer not null references industries on delete cascade,
- name text not null, slug text unique not null, theme text not null default '#155679',
+ name text not null, name_en text not null default '', slug text unique not null,
+ theme text not null default '#155679',
  sort integer not null default 0, enabled integer not null default 1, unique(industry,name));
 create table if not exists scenarios(
- id integer primary key autoincrement, name text unique not null,
+ id integer primary key autoincrement, name text unique not null, name_en text not null default '',
  sort integer not null default 0, enabled integer not null default 1);
 create table if not exists solutions(
- id integer primary key autoincrement, name text unique not null,
+ id integer primary key autoincrement, name text unique not null, name_en text not null default '',
  sort integer not null default 0, enabled integer not null default 1);
 create table if not exists company_solutions(
  company integer not null references companies on delete cascade,
  solution integer not null references solutions on delete cascade, primary key(company,solution));
 create table if not exists regions(
  id integer primary key autoincrement, parent integer references regions on delete cascade,
- name text not null, level integer not null check(level between 1 and 3),
+ name text not null, name_en text not null default '',
+ level integer not null check(level between 1 and 3),
  sort integer not null default 0, unique(parent,name));
 create table if not exists company_profiles(
  company integer primary key references companies on delete cascade,
  industry integer references industries, category integer references categories,
- region integer references regions, summary text not null default '', site text not null default '',
- phone text not null default '', portal integer not null default 0);
+ region integer references regions, summary text not null default '',
+ summary_en text not null default '', site text not null default '',
+ phone text not null default '', contact text not null default '',
+ portal integer not null default 0);
 create table if not exists company_scenarios(
  company integer not null references companies on delete cascade,
  scenario integer not null references scenarios on delete cascade, primary key(company,scenario));
@@ -105,14 +111,14 @@ create table if not exists hall_portal(
  hall integer primary key references halls on delete cascade,
  published integer not null default 0, sort integer not null default 0);
 create table if not exists portal_sections(
- key text primary key, title text not null,
+ key text primary key, title text not null, title_en text not null default '',
  sort integer not null default 0, enabled integer not null default 1);
 create table if not exists portal_brand(
  slot text primary key, mime text not null, data blob not null,
  updated text not null default current_timestamp);
 create table if not exists company_intro(
  company integer primary key references companies on delete cascade,
- motto text not null default '', color text not null default '',
+ motto text not null default '', motto_en text not null default '', color text not null default '',
  seconds integer not null default 5, enabled integer not null default 1,
  updated text not null default current_timestamp);
 """
@@ -169,9 +175,29 @@ class PortalError(Exception):
 
 # ---------------------------------------------------------------- 迁移 -
 
+L10N_COLUMNS = (
+    ("companies", "name_en", "text not null default ''"),
+    ("industries", "name_en", "text not null default ''"),
+    ("categories", "name_en", "text not null default ''"),
+    ("scenarios", "name_en", "text not null default ''"),
+    ("solutions", "name_en", "text not null default ''"),
+    ("regions", "name_en", "text not null default ''"),
+    ("company_profiles", "summary_en", "text not null default ''"),
+    ("company_intro", "motto_en", "text not null default ''"),
+    ("portal_sections", "title_en", "text not null default ''"),
+    ("company_profiles", "contact", "text not null default ''"),
+)
+
+
 def migrate(db):
     db.executescript(SCHEMA)
+    # 多语言：老库补英文列（DDL 放在显式事务之前）
+    for table, column, spec in L10N_COLUMNS:
+        if column not in {r[1] for r in db.execute("pragma table_info(%s)" % table)}:
+            db.execute("alter table %s add column %s %s" % (table, column, spec))
     db.execute("begin immediate")
+    # 再用内置词表把已有中文数据补上英文（只填空，不覆盖后台改过的；必须在事务内写）
+    terms.seed(db)
     if "link" not in {r[1] for r in db.execute("pragma table_info(categories)")}:
         db.execute("alter table categories add column link text not null default ''")
     if "sort" not in {r[1] for r in db.execute("pragma table_info(regions)")}:
@@ -205,6 +231,29 @@ def default_industry(db):
     return row[0] if row else None
 
 
+def localized(row, *fields):
+    """英文模式下把有值的 *_en 字段换成英文；中文模式原样返回（sqlite3.Row / dict 都能用）。"""
+    if row is None or i18n.lang() != "en":
+        return row
+    data = dict(row)
+    for field in fields:
+        en = (data.get(field + "_en") or "").strip()
+        if en:
+            data[field] = en
+    return data
+
+
+def en_col(table, column):
+    """英文模式下取 *_en（为空回退中文）；SQL 里用，例如拼接标签。"""
+    if i18n.lang() == "en":
+        return "coalesce(nullif(%s.%s_en,''), %s.%s)" % (table, column, table, column)
+    return "%s.%s" % (table, column)
+
+
+def localized_rows(rows, *fields):
+    return [localized(row, *fields) for row in rows]
+
+
 def categories(db, industry=None, only_enabled=False):
     where, params = [], []
     if industry:
@@ -216,48 +265,62 @@ def categories(db, industry=None, only_enabled=False):
     sql = ("select c.*,i.name as industry_name from categories c join industries i on i.id=c.industry"
            + (" where " + " and ".join(where) if where else "")
            + " order by i.sort, i.name, c.sort, c.name")
-    return db.execute(sql, params).fetchall()
+    return localized_rows(db.execute(sql, params).fetchall(), "name", "industry_name")
 
 
 def category_by_slug(db, slug):
-    return db.execute("""select c.*,i.name as industry_name from categories c
-                         join industries i on i.id=c.industry where c.slug=?""", (slug,)).fetchone()
+    return localized(db.execute("""select c.*,i.name as industry_name from categories c
+                         join industries i on i.id=c.industry where c.slug=?""", (slug,)).fetchone(),
+                     "name", "industry_name")
 
 
 def scenarios(db, only_enabled=False):
     sql = "select * from scenarios" + (" where enabled=1" if only_enabled else "") + " order by sort, name"
-    return db.execute(sql).fetchall()
+    return localized_rows(db.execute(sql).fetchall(), "name")
 
 
 def solutions(db, only_enabled=False):
     sql = "select * from solutions" + (" where enabled=1" if only_enabled else "") + " order by sort, name"
-    return db.execute(sql).fetchall()
+    return localized_rows(db.execute(sql).fetchall(), "name")
 
 
-def save_solution(db, name, sort=0, enabled=True, ident=None):
+def save_solution(db, name, sort=0, enabled=True, ident=None, name_en=None):
+    if name_en is None:
+        name_en = terms.lookup(name)   # 未填英文时按内置词表自动补（词表没有就不动）
     if ident:
-        db.execute("update solutions set name=?,sort=?,enabled=? where id=?", (name, sort, int(enabled), ident))
+        if name_en is None:
+            db.execute("update solutions set name=?,sort=?,enabled=? where id=?",
+                       (name, sort, int(enabled), ident))
+        else:
+            db.execute("update solutions set name=?,name_en=?,sort=?,enabled=? where id=?",
+                       (name, name_en, sort, int(enabled), ident))
         return ident
-    return db.execute("insert into solutions(name,sort,enabled) values(?,?,?)",
-                      (name, sort, int(enabled))).lastrowid
+    return db.execute("insert into solutions(name,name_en,sort,enabled) values(?,?,?,?)",
+                      (name, (name_en or ""), sort, int(enabled))).lastrowid
 
 
 def section_map(db):
     """首页栏目配置：数据库值优先，缺失的键回落到默认值（按 sort, key 排序）。"""
     out = {}
-    for row in db.execute("select key,title,sort,enabled from portal_sections order by sort,key"):
+    for row in localized_rows(db.execute("select key,title,title_en,sort,enabled from portal_sections "
+                                         "order by sort,key").fetchall(), "title"):
         out[row["key"]] = {"key": row["key"], "title": row["title"],
+                           "title_en": row["title_en"] or "",
                            "sort": int(row["sort"]), "enabled": bool(row["enabled"])}
     for key, title, sort, enabled in SECTION_DEFAULTS:
-        out.setdefault(key, {"key": key, "title": title, "sort": sort, "enabled": bool(enabled)})
+        out.setdefault(key, {"key": key, "title": title, "title_en": "",
+                             "sort": sort, "enabled": bool(enabled)})
     return out
 
 
 def sections(db):
+    """首页栏目标题：英文模式取 title_en（为空回退中文）。"""
     return sorted(section_map(db).values(), key=lambda s: (s["sort"], s["key"]))
 
 
-def save_section(db, key, title, sort, enabled):
+def save_section(db, key, title, sort, enabled, title_en=None):
+    if title_en is None:
+        title_en = terms.lookup(title)
     if key not in SECTION_KEYS:
         raise PortalError(400, "栏目不存在。")
     cur = db.execute("update portal_sections set title=?,sort=?,enabled=? where key=?",
@@ -363,6 +426,43 @@ def upload_brand(h, db, user, slot="logo"):
         save_portal_logo(db, scene.png_logo(data), "image/png", slot)
 
 
+def bilingual_of(db, company):
+    """企业当前的（中/英）资料，用于表单预填。"""
+    return db.execute("""select c.name as name, coalesce(c.name_en,'') as name_en,
+                                coalesce(p.summary,'') as summary, coalesce(p.summary_en,'') as summary_en,
+                                coalesce(i.motto,'') as motto, coalesce(i.motto_en,'') as motto_en
+                         from companies c
+                         left join company_profiles p on p.company=c.id
+                         left join company_intro i on i.company=c.id
+                         where c.id=? and c.id>0""", (company,)).fetchone()
+
+
+def save_bilingual(db, company, name_en="", summary_en="", motto_en="", *, only_if_given=False):
+    """保存企业英文资料（英文名 / 英文简介 / 片头英文口号）。留空则英文模式回退中文。
+
+    `only_if_given=True`：平台后台的批量表单用——只写提交了的，空着保持原值。
+    """
+    if not db.execute("select 1 from companies where id=? and id>0", (company,)).fetchone():
+        raise PortalError(404, "企业不存在。")
+    name_en, summary_en, motto_en = name_en.strip(), summary_en.strip(), motto_en.strip()
+    if len(name_en) > 120:
+        raise PortalError(400, "英文名称请控制在 120 字以内。")
+    if len(summary_en) > 600:
+        raise PortalError(400, "英文简介请控制在 600 字以内。")
+    if len(motto_en) > 60:
+        raise PortalError(400, "英文口号请控制在 60 字以内。")
+    if name_en or not only_if_given:
+        db.execute("update companies set name_en=? where id=?", (name_en, company))
+    if summary_en or not only_if_given:
+        db.execute("""insert into company_profiles(company,summary_en) values(?,?)
+                      on conflict(company) do update set summary_en=excluded.summary_en""",
+                   (company, summary_en))
+    if motto_en or not only_if_given:
+        db.execute("""insert into company_intro(company,motto_en,updated) values(?,?,current_timestamp)
+                      on conflict(company) do update set motto_en=excluded.motto_en,
+                      updated=current_timestamp""", (company, motto_en))
+
+
 def set_solutions(db, company, ids):
     db.execute("delete from company_solutions where company=?", (company,))
     for sid in sorted({int(i) for i in ids}):
@@ -438,8 +538,8 @@ def brand_logo(db, company):
     只缓存生成出来的首字方块（按「首字 + 颜色」做内容寻址），上传的 Logo 每次现查，
     这样企业换了 Logo 立刻生效。
     """
-    row = db.execute("select name from companies where id=?", (company,)).fetchone()
-    name = row[0] if row else ""
+    row = db.execute("select name,name_en from companies where id=?", (company,)).fetchone()
+    name = localized(row, "name")[0] if row else ""
     data = logo_bytes(db, company)
     if data:
         return data, "image/png"
@@ -464,7 +564,7 @@ def regions(db, level=None, parent=None):
     sql = ("select * from regions"
            + (" where " + " and ".join(where) if where else "")
            + " order by sort, name")
-    return db.execute(sql, params).fetchall()
+    return localized_rows(db.execute(sql, params).fetchall(), "name")
 
 
 def region_tree(db):
@@ -482,7 +582,9 @@ def region_tree(db):
         for row in db.execute("select * from regions where parent is ? order by sort, name",
                               (parent,)):
             if row["id"] not in pinned:
-                out.append({"id": row["id"], "label": ("　" * depth) + row["name"], "level": row["level"]})
+                out.append({"id": row["id"],
+                            "label": ("　" * depth) + localized(row, "name")["name"],
+                            "level": row["level"]})
             walk(row["id"], depth + 1)
 
     walk(None, 0)
@@ -492,10 +594,10 @@ def region_tree(db):
 def region_label(db, rid):
     names = []
     while rid:
-        row = db.execute("select parent,name from regions where id=?", (rid,)).fetchone()
+        row = db.execute("select parent,name,name_en from regions where id=?", (rid,)).fetchone()
         if not row:
             break
-        names.append(row["name"])
+        names.append(localized(row, "name")["name"])
         rid = row["parent"]
     return " / ".join(reversed(names))
 
@@ -512,7 +614,8 @@ def descendant_ids(db, rid):
 
 
 def profile(db, company):
-    return db.execute("select * from company_profiles where company=?", (company,)).fetchone()
+    return localized(db.execute("select * from company_profiles where company=?", (company,)).fetchone(),
+                     "summary")
 
 
 def company_scenarios(db, company):
@@ -561,11 +664,12 @@ def search(db, q="", industry="", category="", scenario="", solution="", region=
         ids = descendant_ids(db, region) or [-1]
         clauses.append("p.region in (" + ",".join("?" * len(ids)) + ")")
         params += ids
-    sql = ("select c.id,c.name,p.summary,p.site,p.phone,p.industry,p.category,p.region,"
+    sql = ("select c.id,c.name,c.name_en,p.summary,p.summary_en,p.site,p.phone,p.industry,p.category,p.region,"
            "(select theme from categories where id=p.category) as theme,"
-           "(select group_concat(s.name,'、') from company_scenarios cs join scenarios s on s.id=cs.scenario"
-           " where cs.company=c.id) as scenario_names,"
-           "(select group_concat(s.name,'、') from company_solutions cs join solutions s on s.id=cs.solution"
+           "(select group_concat(" + en_col("s", "name") + ",'、') from company_scenarios cs "
+           "join scenarios s on s.id=cs.scenario where cs.company=c.id) as scenario_names,"
+           "(select group_concat(" + en_col("s", "name") + ",'、') from company_solutions cs "
+           "join solutions s on s.id=cs.solution"
            " where cs.company=c.id) as solution_names,"
            "(select count(*) from company_scenarios cs where cs.company=c.id and cs.scenario=?) as hits,"
            "(select count(*) from halls h join hall_portal hp on hp.hall=h.id join hall_state st on st.hall=h.id"
@@ -573,7 +677,7 @@ def search(db, q="", industry="", category="", scenario="", solution="", region=
            "from companies c join company_profiles p on p.company=c.id where "
            + " and ".join(clauses) + " order by hits desc, c.name limit ?")
     params.append(max(1, min(int(limit), 200)))
-    return db.execute(sql, params).fetchall()
+    return localized_rows(db.execute(sql, params).fetchall(), "name", "summary")
 
 
 def tour_booths(db, category):
@@ -600,16 +704,25 @@ def tour_slugs(db):
 
 # ---------------------------------------------------------------- 写入 -
 
-def save_industry(db, name, sort=0, enabled=True, ident=None):
+def save_industry(db, name, sort=0, enabled=True, ident=None, name_en=None):
+    if name_en is None:
+        name_en = terms.lookup(name)   # 未填英文时按内置词表自动补（词表没有就不动）
     if ident:
-        db.execute("update industries set name=?,sort=?,enabled=? where id=?",
-                   (name, sort, int(enabled), ident))
+        if name_en is None:
+            db.execute("update industries set name=?,sort=?,enabled=? where id=?",
+                       (name, sort, int(enabled), ident))
+        else:
+            db.execute("update industries set name=?,name_en=?,sort=?,enabled=? where id=?",
+                       (name, name_en, sort, int(enabled), ident))
         return ident
-    return db.execute("insert into industries(name,sort,enabled) values(?,?,?)",
-                      (name, sort, int(enabled))).lastrowid
+    return db.execute("insert into industries(name,name_en,sort,enabled) values(?,?,?,?)",
+                      (name, (name_en or ""), sort, int(enabled))).lastrowid
 
 
-def save_category(db, industry, name, slug, theme, sort=0, enabled=True, ident=None, link=""):
+def save_category(db, industry, name, slug, theme, sort=0, enabled=True, ident=None, link="",
+                  name_en=None):
+    if name_en is None:
+        name_en = terms.lookup(name)   # 未填英文时按内置词表自动补（词表没有就不动）
     if not industry:
         # 单行业门户：界面不再选行业，分类默认挂在门户主行业上。
         industry = default_industry(db)
@@ -619,21 +732,35 @@ def save_category(db, industry, name, slug, theme, sort=0, enabled=True, ident=N
         db.execute("""update categories set industry=?,name=?,slug=?,theme=?,sort=?,enabled=?,link=?
                       where id=?""",
                    (industry, name, slug, theme, sort, int(enabled), link, ident))
+        if name_en is not None:
+            db.execute("update categories set name_en=? where id=?", (name_en, ident))
         return ident
-    return db.execute("""insert into categories(industry,name,slug,theme,sort,enabled,link)
-                         values(?,?,?,?,?,?,?)""",
-                      (industry, name, slug, theme, sort, int(enabled), link)).lastrowid
+    ident = db.execute("""insert into categories(industry,name,slug,theme,sort,enabled,link)
+                          values(?,?,?,?,?,?,?)""",
+                       (industry, name, slug, theme, sort, int(enabled), link)).lastrowid
+    if name_en is not None:
+        db.execute("update categories set name_en=? where id=?", (name_en, ident))
+    return ident
 
 
-def save_scenario(db, name, sort=0, enabled=True, ident=None):
+def save_scenario(db, name, sort=0, enabled=True, ident=None, name_en=None):
+    if name_en is None:
+        name_en = terms.lookup(name)   # 未填英文时按内置词表自动补（词表没有就不动）
     if ident:
-        db.execute("update scenarios set name=?,sort=?,enabled=? where id=?", (name, sort, int(enabled), ident))
+        if name_en is None:
+            db.execute("update scenarios set name=?,sort=?,enabled=? where id=?",
+                       (name, sort, int(enabled), ident))
+        else:
+            db.execute("update scenarios set name=?,name_en=?,sort=?,enabled=? where id=?",
+                       (name, name_en, sort, int(enabled), ident))
         return ident
-    return db.execute("insert into scenarios(name,sort,enabled) values(?,?,?)",
-                      (name, sort, int(enabled))).lastrowid
+    return db.execute("insert into scenarios(name,name_en,sort,enabled) values(?,?,?,?)",
+                      (name, (name_en or ""), sort, int(enabled))).lastrowid
 
 
-def add_region(db, name, parent=None, sort=0):
+def add_region(db, name, parent=None, sort=0, name_en=None):
+    if name_en is None:
+        name_en = terms.lookup(name)
     if parent:
         row = db.execute("select level from regions where id=?", (parent,)).fetchone()
         if not row:
@@ -643,11 +770,12 @@ def add_region(db, name, parent=None, sort=0):
             raise PortalError(400, "地区最多三级。")
     else:
         level = 1
-    return db.execute("insert into regions(parent,name,level,sort) values(?,?,?,?)",
-                      (parent, name, level, int(sort))).lastrowid
+    return db.execute("insert into regions(parent,name,name_en,level,sort) values(?,?,?,?,?)",
+                      (parent, name, (name_en or ""), level, int(sort))).lastrowid
 
 
-def save_profile(db, company, industry, category, region, summary, site, phone, portal):
+def save_profile(db, company, industry, category, region, summary, site, phone, portal,
+                 contact=None):
     """Never let a company point at another company's category/industry."""
     if not db.execute("select 1 from companies where id=? and id>0", (company,)).fetchone():
         raise PortalError(404, "企业不存在。")
@@ -661,6 +789,8 @@ def save_profile(db, company, industry, category, region, summary, site, phone, 
     for label, value in (("站点", site), ("电话", phone)):
         if len(value) > 120:
             raise PortalError(400, f"{label}过长。")
+    if contact is not None and len((contact or "").strip()) > 40:
+        raise PortalError(400, "联系人请控制在 40 字以内。")
     if len(summary) > 600:
         raise PortalError(400, "企业简介请控制在 600 字以内。")
     db.execute("""insert into company_profiles(company,industry,category,region,summary,site,phone,portal)
@@ -668,6 +798,10 @@ def save_profile(db, company, industry, category, region, summary, site, phone, 
                   category=excluded.category,region=excluded.region,summary=excluded.summary,
                   site=excluded.site,phone=excluded.phone,portal=excluded.portal""",
                (company, industry or None, category or None, region or None, summary, site, phone, int(portal)))
+    if contact is not None:
+        # 联系人：企业自产内容（不参与翻译），平台可在「企业资料」里补全
+        db.execute("update company_profiles set contact=? where company=?",
+                   ((contact or "").strip(), company))
 
 
 def set_scenarios(db, company, ids):
@@ -813,8 +947,8 @@ def _company_cards(db, rows):
         level = ui.pill("已发布展厅") if row["halls"] else ""
         cards.append(ui.card(
             f'<div class="card-head">{_monogram(row["name"], row["theme"] if "theme" in row.keys() else "")}'
-            f'<div><b>{escape(row["name"])}</b> {level}</div></div>'
-            + (f'<p>{escape(row["summary"])}</p>' if row["summary"] else "")
+            f'<div><b>{ui.user_text(row["name"])}</b> {level}</div></div>'
+            + (f'<p>{ui.user_text(row["summary"])}</p>' if row["summary"] else "")
             + (f'<p class="muted">{" · ".join(bits)}</p>' if bits else "")
             + ui.actions(ui.btn("查看企业", f'/portal/company/{row["id"]}', ghost=True))))
     return cards
@@ -867,9 +1001,10 @@ def _company_view(db, row, prof, user=None, back="/portal", base="", root="", st
                          where cs.company=? order by s.sort,s.name""", (row["id"],)).fetchall()
     cat = None
     if prof and prof["category"]:
-        cat = db.execute("select name,slug from categories where id=?", (prof["category"],)).fetchone()
+        cat = localized(db.execute("select name,name_en,slug from categories where id=?",
+                                   (prof["category"],)).fetchone(), "name")
     halls = live_halls(db, row["id"]) if standalone else published_halls(db, row["id"])
-    summary = (f'<p>{escape(prof["summary"])}</p>' if prof and prof["summary"]
+    summary = (f'<p>{ui.user_text(prof["summary"])}</p>' if prof and prof["summary"]
                else ui.hint("这家企业还没有填写简介。"))
     tags = ""
     if names:
@@ -891,7 +1026,7 @@ def _company_view(db, row, prof, user=None, back="/portal", base="", root="", st
                          + tags + cat_action,
                          cls="lead")
             + ui.section("展厅",
-                         ui.grid([ui.card(f'<b>{escape(h["name"])}</b>'
+                         ui.grid([ui.card(f'<b>{ui.user_text(h["name"])}</b>'
                                           + ui.actions(ui.btn("进入 3D 展厅", f'/portal/intro/{h["id"]}'),
                                                        ui.btn("跳过片头", f'/portal/hall/{h["id"]}', ghost=True)))
                                   for h in halls], 3) if halls
@@ -920,7 +1055,8 @@ def _company_view(db, row, prof, user=None, back="/portal", base="", root="", st
 
 
 def company_page(db, company, user=None, base="", root=""):
-    row = db.execute("select id,name,enabled from companies where id=?", (company,)).fetchone()
+    row = localized(db.execute("select id,name,name_en,enabled from companies where id=?", (company,)).fetchone(),
+                    "name")
     prof = profile(db, company)
     if not row or not prof or not prof["portal"] or not row["enabled"]:
         raise PortalError(404, "企业未公开或不存在。")
@@ -935,7 +1071,8 @@ def tenant_page(db, company, user=None, base="", root=""):
     不要求先「发布到门户」。企业自己的已发布展厅也直接列出，门户发布开关只决定
     它是否出现在行业门户里。
     """
-    row = db.execute("select id,name,enabled from companies where id=?", (company,)).fetchone()
+    row = localized(db.execute("select id,name,name_en,enabled from companies where id=?", (company,)).fetchone(),
+                    "name")
     if not row or not row["enabled"]:
         raise PortalError(404, "企业不存在或已停用。")
     return _company_view(db, row, profile(db, company), user, base=base, root=root, standalone=True)
@@ -945,16 +1082,17 @@ def _wall_items(db, rows):
     """Logo 墙的每一格：整格可点，方形 Logo + 企业名 + 分类/地区 + 标签。"""
     items = []
     for row in rows:
-        cat = db.execute("select name from categories where id=?", (row["category"],)).fetchone() \
+        cat = localized(db.execute("select name,name_en from categories where id=?",
+                                   (row["category"],)).fetchone(), "name") \
             if row["category"] else None
-        bits = [b for b in ((cat[0] if cat else ""),
+        bits = [b for b in ((cat["name"] if cat else ""),
                             region_label(db, row["region"]) if row["region"] else "") if b]
         tags = "、".join(t for t in (row["scenario_names"], row["solution_names"]) if t)
         items.append(
             f'<a class="wall-item" href="/portal/company/{row["id"]}">'
             f'<img src="/portal/logo/{row["id"]}.png" alt="{escape(row["name"])}" loading="lazy"'
             f' width="256" height="256">'
-            f'<b>{escape(row["name"])}</b>'
+            f'<b>{ui.user_text(row["name"])}</b>'
             + (f'<small>{escape(" · ".join(bits))}</small>' if bits else "")
             + (f'<small>{escape(tags)}</small>' if tags else "")
             + "</a>")
@@ -1156,7 +1294,7 @@ _HERO_ICON = {
 
 
 def intro_of(db, company):
-    return db.execute("select * from company_intro where company=?", (company,)).fetchone()
+    return localized(db.execute("select * from company_intro where company=?", (company,)).fetchone(), "motto")
 
 
 def save_intro(db, company, motto, color, seconds, enabled):
@@ -1183,14 +1321,16 @@ def intro_color(db, company):
 def cinematic_html(db, company, hall, base=""):
     """企业片头页：logo + 口号 + 主色，约 N 秒后自动进入 3D 展厅。"""
     template = (ROOT / "runtime" / "cinematic.html").read_text("utf-8")
-    name = db.execute("select name from companies where id=?", (company,)).fetchone()
-    name = name["name"] if name else BRAND["product_name"]
+    name = db.execute("select name,name_en from companies where id=?", (company,)).fetchone()
+    name = localized(name, "name")["name"] if name else BRAND["product_name"]
     prof = profile(db, company)
     row = intro_of(db, company)
     motto = ((row["motto"] if row else "") or "").strip()
     if not motto and prof and prof["summary"]:
         motto = prof["summary"].strip().splitlines()[0]
-    motto = (motto or "为您的企业，造一座永不落幕的展厅")[:60]
+    en = i18n.lang() == "en"
+    motto = (motto or ("A showroom that never closes, for your company" if en
+                       else "为您的企业，造一座永不落幕的展厅"))[:60]
     seconds = int(row["seconds"]) if row and 1 <= int(row["seconds"]) <= 60 else 5
     raw_logo = logo_bytes(db, company)
     if raw_logo:
@@ -1199,9 +1339,9 @@ def cinematic_html(db, company, hall, base=""):
     else:
         logo_uri, name_text = "", name
     nonce = secrets.token_urlsafe(18)
-    site = {"title": f"{name} · 企业展厅", "logoOnDark": logo_uri, "logoOnLight": logo_uri,
+    site = {"title": f'{name} · {"Showroom" if en else "企业展厅"}', "logoOnDark": logo_uri, "logoOnLight": logo_uri,
             "logoAlt": name, "motto": motto, "brand": intro_color(db, company),
-            "theme": "dark", "cta": {"text": "进入展厅", "href": f"/portal/hall/{hall}"},
+            "theme": "dark", "cta": {"text": "Enter showroom" if en else "进入展厅", "href": f"/portal/hall/{hall}"},
             "controls": False}
     html = (template
             .replace("__SITE_JSON__", json.dumps(site, ensure_ascii=False).replace("<", "\\u003c"))
@@ -1256,6 +1396,26 @@ def entrance_page(db, user=None, base=""):
         "slogan": ({"enabled": True, "text": sec["slogan"]["title"]}
                    if hero_on and sec["slogan"]["enabled"] else {"enabled": False}),
     }
+    if i18n.lang() == "en":
+        # 3D 园区里由 portal.mjs 拼出来的文案（画布标签、信息面板）随语言走
+        data["text"] = {
+            "overviewDefault": "Overview",
+            "sloganDefault": "Every company deserves to be seen",
+            "close": "Close",
+            "viewAria": "View the {cat} pavilion",
+            "count": "{n} public companies",
+            "countPavilions": "{n} pavilions · click to enter",
+            "pavilion": "Pavilion",
+            "tour": "3D tour",
+            "tourLong": "3D pavilion tour",
+            "enterCard": "Enter the {cat} pavilion",
+            "zone": "Zone {i} / {n}",
+            "desc": "{cat} pavilion, home to {n} publicly listed companies.",
+            "descTour": " A 3D pavilion tour is available — walk into the booths in first person.",
+            "descNoTour": " Open the pavilion to filter companies and jump to their 3D showrooms.",
+            "empty": "No public companies yet — open the pavilion for details.",
+            "go": "Enter the {cat} pavilion →",
+        }
     if rows:
         note = "无法启用 3D 园区（浏览器未开放 WebGL），请使用下方栏目进入。"
     else:
@@ -1436,7 +1596,8 @@ def category_page(db, slug, query, user=None, base="", root=""):
 
 def solution_page(db, ident, query, user=None, base="", root=""):
     """解决方案专题页：固定在一个解决方案下，可再用分类/场景/地区/关键词收窄。"""
-    row = db.execute("select id,name,sort,enabled from solutions where id=?", (int(ident),)).fetchone()
+    row = localized(db.execute("select id,name,name_en,sort,enabled from solutions where id=?",
+                                (int(ident),)).fetchone(), "name")
     if not row or not row["enabled"]:
         raise PortalError(404, "解决方案不存在。")
     state = {"q": query.get("q", ""),
@@ -1521,6 +1682,17 @@ def tour_page(db, slug, user=None, base="", root=""):
                    for r in shown],
         "total": len(rows),
     }
+    if i18n.lang() == "en":
+        # 3D 画布上的文字由 JS 绘制，无法靠整页词典替换：把英文文案模板传给它
+        payload["text"] = {
+            "hint": "Click to enter →",
+            "sign": "{category} · 3D pavilion tour",
+            "count": "{n} booths · click a booth to open the company page",
+            "wall": "{category} · Industry portal",
+            "keys": "W A S D / arrow keys · drag to turn · auto tour",
+            "auto": "Auto tour",
+            "autoPause": "Pause tour",
+        }
     hero = ('<div class="tour-stage" id="tourStage">'
             '<div id="tour3d" class="tour-canvas" role="img" '
             'aria-label="3D 展馆漫游：拖动转向，或使用按钮参观企业展位"></div>'
@@ -1743,6 +1915,7 @@ def _category_form(db, row=None):
     # 单行业门户：不再选行业，分类自动挂在门户主行业上（多行业留作白标能力）。
     return (f'<input type="hidden" name="id" value="{row["id"] if row else ""}">'
             + ui.input_box("name", "分类名称", limit=60)
+            + ui.input_box("name_en", "英文名称（留空=中文名）", limit=80, required=False)
             + ui.input_box("slug", "地址标识（小写字母/数字/横线）", limit=48)
             + ui.input_box("theme", "主题色 #RRGGBB", limit=9)
             + ui.input_box("link", "外部展馆链接（留空=站内分类页）", limit=200)
@@ -1754,7 +1927,9 @@ def _category_form(db, row=None):
 
 def _scenario_form(row=None):
     return (f'<input type="hidden" name="id" value="{row["id"] if row else ""}">'
-            + ui.input_box("name", "场景名称", limit=40) + ui.input_box("sort", "排序", "number")
+            + ui.input_box("name", "场景名称", limit=40)
+            + ui.input_box("name_en", "英文名称（留空=中文名）", limit=80, required=False)
+            + ui.input_box("sort", "排序", "number")
             + f'<label class="check"><input type="checkbox" name="enabled" value="1"'
               f'{" checked" if not row or row["enabled"] else ""}> 启用</label>'
             + ui.form("portal-scenario", "", "保存场景"))
@@ -1762,7 +1937,9 @@ def _scenario_form(row=None):
 
 def _solution_form(row=None):
     return (f'<input type="hidden" name="id" value="{row["id"] if row else ""}">'
-            + ui.input_box("name", "解决方案名称", limit=40) + ui.input_box("sort", "排序", "number")
+            + ui.input_box("name", "解决方案名称", limit=40)
+            + ui.input_box("name_en", "英文名称（留空=中文名）", limit=80, required=False)
+            + ui.input_box("sort", "排序", "number")
             + f'<label class="check"><input type="checkbox" name="enabled" value="1"'
               f'{" checked" if not row or row["enabled"] else ""}> 启用</label>'
             + ui.form("portal-solution", "", "保存解决方案"))
@@ -1772,6 +1949,7 @@ def _region_form(db):
     return (ui.select("parent", "上级地区（留空 = 新增一级）",
                       _options(region_tree(db), "label", blank="（作为一级地区）"), required=False)
             + ui.input_box("name", "地区名称", limit=40)
+            + ui.input_box("name_en", "英文名称（留空=中文名）", limit=80, required=False)
             + ui.input_box("sort", "置顶排序（填负数＝排在地区列表最前，留空＝普通）",
                            "number", limit=9, required=False)
             + ui.form("portal-region", "", "新增地区"))
@@ -1791,7 +1969,11 @@ def _profile_form(db):
                                  blank="（不限）"), required=False)
             + ui.select("region", "地区", _options(region_tree(db), "label", blank="（不限）"), required=False)
             + ui.textarea("summary", "企业简介（≤600 字）")
+            + ui.input_box("name_en", "英文名称（≤120 字，留空=用中文名）", limit=120, required=False)
+            + ui.textarea("summary_en", "英文简介（≤600 字，留空=用中文简介）")
+            + ui.input_box("motto_en", "片头英文口号（≤60 字，留空=用中文口号）", limit=60, required=False)
             + ui.input_box("site", "网址", limit=120) + ui.input_box("phone", "电话", limit=120)
+            + ui.input_box("contact", "联系人", limit=40, required=False)
             + ui.fieldset("应用场景", sc_boxes)
             + ui.fieldset("解决方案", so_boxes)
             + ui.input_box("intro_motto", "进入片头口号（≤60 字，留空用简介首行）", limit=60)
@@ -1826,6 +2008,8 @@ def _section_form(row):
     fields = (f'<input type="hidden" name="key" value="{escape(key)}">'
               + f'<label>{escape(label)} · 标题 / 文案'
                 f'<input required name="title" maxlength="200" value="{escape(row["title"])}"></label>'
+              + f'<label>英文标题 / 文案（留空=中文）'
+                f'<input name="title_en" maxlength="200" value="{escape(row["title_en"])}"></label>'
               + f'<label>排序<input required name="sort" type="number" min="0" max="9999"'
                 f' value="{row["sort"]}"></label>'
               + f'<label class="check"><input type="checkbox" name="enabled" value="1"{checked}> 显示</label>')
@@ -1878,6 +2062,70 @@ def _domain_admin(db, company, base=""):
                         + ui.input_box("domain", "独立域名，例如 showroom.acme.com", limit=253),
                         "添加独立域名"))
     return ui.card("".join(bits))
+
+
+def company_profile_forms(db):
+    """逐个企业的资料补全表单：预填现有值，可直接改分类/地区/简介/联系人/英文资料/场景/方案/发布。"""
+    companies = db.execute("""select id,name,coalesce(name_en,'') as name_en from companies
+                              where id>0 order by name""").fetchall()
+    if not companies:
+        return ui.hint("还没有企业。可在首页「开通企业」，或等企业申请通过。")
+    cat_opts = categories(db, only_enabled=True)
+    scs = scenarios(db, True)
+    sols = solutions(db, True)
+
+    def inp(name, label, value, limit=120, kind="text"):
+        return (f'<label>{escape(label)}<input type="{kind}" name="{name}" maxlength="{limit}" '
+                f'value="{escape(value or "")}"></label>')
+
+    cards = []
+    for co in companies:
+        prof = profile(db, co["id"])
+        cur_scens = set(company_scenarios(db, co["id"]))
+        cur_sols = set(company_solutions(db, co["id"]))
+        intro = intro_of(db, co["id"])
+        cat_html = "".join(
+            f'<option value="{int(c["id"])}"'
+            f'{" selected" if prof and c["id"] == prof["category"] else ""}>{escape(c["name"])}</option>'
+            for c in cat_opts)
+        region_html = '<option value="">（不限）</option>' + "".join(
+            f'<option value="{int(r["id"])}"'
+            f'{" selected" if prof and r["id"] == prof["region"] else ""}>{escape(r["label"])}</option>'
+            for r in region_tree(db))
+        sc_html = "".join(
+            f'<label class="check"><input type="checkbox" name="sc{int(x["id"])}" value="1"'
+            f'{" checked" if x["id"] in cur_scens else ""}> {escape(x["name"])}</label>' for x in scs)
+        so_html = "".join(
+            f'<label class="check"><input type="checkbox" name="so{int(x["id"])}" value="1"'
+            f'{" checked" if x["id"] in cur_sols else ""}> {escape(x["name"])}</label>' for x in sols)
+        fields = (f'<input type="hidden" name="company" value="{int(co["id"])}">'
+                  + ui.select("category", "主分类", cat_html, required=False)
+                  + ui.select("region", "地区", region_html, required=False)
+                  + f'<label>企业简介（≤600 字）<textarea name="summary" rows="2" maxlength="600">'
+                    f'{escape(prof["summary"] if prof else "")}</textarea></label>'
+                  + inp("contact", "联系人", prof["contact"] if prof else "", 40)
+                  + inp("site", "网址", prof["site"] if prof else "", 120)
+                  + inp("phone", "电话", prof["phone"] if prof else "", 120)
+                  + inp("name_en", "英文名称（留空=中文名）", co["name_en"], 120)
+                  + f'<label>英文简介（≤600 字，留空=用中文）<textarea name="summary_en" rows="2" '
+                    f'maxlength="600">{escape(prof["summary_en"] if prof else "")}</textarea></label>'
+                  + inp("intro_motto", "片头口号（≤60 字）", intro["motto"] if intro else "", 60)
+                  + inp("intro_color", "片头主色 #RRGGBB", intro["color"] if intro else "", 9)
+                  + inp("intro_seconds", "片头秒数（1–60）", str(intro["seconds"]) if intro else "5", 2,
+                        "number")
+                  + inp("motto_en", "片头英文口号（留空=用中文）", intro["motto_en"] if intro else "", 60)
+                  + (f'<label class="check"><input type="checkbox" name="intro" value="1"'
+                     f'{" checked" if intro and intro["enabled"] else ""}> 启用进入片头</label>')
+                  + (f'<label class="check"><input type="checkbox" name="portal" value="1"'
+                     f'{" checked" if prof and prof["portal"] else ""}> 发布到门户（公开可见）</label>')
+                  + ui.fieldset("应用场景（可多选）", sc_html or ui.hint("还没有场景。"))
+                  + ui.fieldset("解决方案（可多选）", so_html or ui.hint("还没有解决方案。")))
+        cards.append(ui.details(f'{escape(co["name"])}（企业 #{int(co["id"])}）'
+                                + ("" if prof and prof["portal"] else " · 未公开"),
+                                ui.form("portal-profile", fields, "保存企业资料")))
+    return (ui.hint("一个企业一张卡片，值已预填——只改需要补的字段再保存即可。"
+                    "「发布到门户」勾上后，该企业才会出现在门户与 Logo 墙。")
+            + "".join(cards))
 
 
 def admin_page(db, base=""):
@@ -1953,7 +2201,8 @@ def admin_page(db, base=""):
     body += ui.details("新增 / 修改解决方案", _solution_form())
     body += ui.details("地区（三级）", _region_form(db))
     body += ui.advanced("更多（企业归类、展厅公开、示例数据）", [
-        ui.details("企业归类与公开", _profile_form(db)),
+        ui.details("企业归类与公开（新增用）", _profile_form(db)),
+        ui.details("企业资料（逐个补全）", company_profile_forms(db)),
         ui.details("展厅发布到门户", _hall_form(db)),
         ui.details("载入示例行业与分类", ui.hint("仅用于试用 3D 效果；可逐个删除。")
                    + ui.form("portal-demo", "", "载入示例数据")),

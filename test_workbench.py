@@ -387,6 +387,74 @@ class PilotTest(PilotServer):
             draft = json.loads(db.execute("select draft from halls where company=1").fetchone()[0])
         self.assertEqual((draft.get("v3") or {}).get("glass"), "frosted")
 
+    def test_company_application_approved_and_rejected(self):
+        """匿名提交企业申请；平台审核通过会开通企业并写入资料、创建管理员账号。"""
+        root = self.login("platform")
+        with w.database() as db:           # 门户最小种子：分类/场景/解决方案各一个
+            portal.save_industry(db, "测试行业", 0)
+            portal.save_category(db, 1, "测试展馆", "test-hall", "#155679", 0)
+            portal.save_scenario(db, "测试场景", 0)
+            portal.save_solution(db, "测试方案", 0)
+        # 1) 匿名提交（带多选的分类 / 场景 / 解决方案）
+        self.request("join", "", {"name": "申请人公司", "contact": "张工", "phone": "13800000000",
+                                  "summary": "做工业水处理的", "pc1": "1", "ps1": "1", "po1": "1"}, 200)
+        with w.database() as db:
+            app = db.execute("select id,name,contact,categories,scenarios,solutions from applications").fetchone()
+        self.assertEqual(app["contact"], "张工")
+        self.assertEqual(app["categories"], "[1]")
+        # 2) 后台能看到；匿名不能审核；重复提交 409；邮箱格式校验
+        self.assertIn("申请人公司", self.request("workbench", root)[1])
+        self.request("company-apply", "", {"id": str(app["id"]), "action": "approve", "login": "x"}, 403)
+        self.request("join", "", {"name": "申请人公司", "contact": "张工"}, 409)
+        self.request("join", "", {"name": "别家公司", "contact": "李工", "email": "bad"}, 400)
+        # 3) 通过：建企业 + 管理员 + 资料（联系人来自申请，未发布到门户）
+        out = self.request("company-apply", root, {"id": str(app["id"]), "action": "approve",
+                                                   "name": "申请人公司", "login": "applicant",
+                                                   "password": self.password, "category": "1",
+                                                   "summary": "审核时补充的简介"}, 200)[1]
+        self.assertIn("已开通", out)
+        with w.database() as db:
+            cid = db.execute("select id from companies where name='申请人公司'").fetchone()[0]
+            prof = db.execute("""select category,summary,contact,portal from company_profiles
+                                 where company=?""", (cid,)).fetchone()
+            self.assertEqual((prof["category"], prof["summary"], prof["contact"], prof["portal"]),
+                             (1, "审核时补充的简介", "张工", 0))
+            self.assertIsNotNone(db.execute("select 1 from users where login='applicant' and company=?",
+                                            (cid,)).fetchone())
+            st = db.execute("select status,company from applications where id=?", (app["id"],)).fetchone()
+            self.assertEqual((st["status"], st["company"]), ("approved", cid))
+        applicant = self.login("applicant")
+        self.assertIn("申请人公司", self.request("workbench", applicant)[1])
+        # 4) 自动生成密码：只在审核结果里显示一次，可用它登录
+        self.request("join", "", {"name": "自动密码公司", "contact": "王工"}, 200)
+        with w.database() as db:
+            aid2 = db.execute("select id from applications where name='自动密码公司'").fetchone()[0]
+        out2 = self.request("company-apply", root, {"id": str(aid2), "action": "approve",
+                                                    "name": "自动密码公司", "login": "autopwd",
+                                                    "password": "", "category": ""}, 200)[1]
+        pwd = re.search(r"密码：([^\s<]+)", out2)
+        self.assertIsNotNone(pwd, out2)
+        cookie, _body = self.request("login", data={"login": "autopwd",
+                                                    "password": pwd.group(1)}, status=303)
+        self.request("workbench", cookie, status=200)
+        # 5) 驳回：企业不会被创建
+        self.request("join", "", {"name": "驳回公司", "contact": "李工"}, 200)
+        with w.database() as db:
+            aid3 = db.execute("select id from applications where name='驳回公司'").fetchone()[0]
+        out3 = self.request("company-apply", root, {"id": str(aid3), "action": "reject",
+                                                    "note": "资料不全"}, 200)[1]
+        self.assertIn("已驳回", out3)
+        with w.database() as db:
+            self.assertIsNone(db.execute("select id from companies where name='驳回公司'").fetchone())
+            self.assertEqual(db.execute("select status from applications where id=?", (aid3,)).fetchone()[0],
+                             "rejected")
+        # 6) 平台可在「企业资料」里补全老企业的联系人
+        self.request("portal-profile", root, {"company": "1", "category": "1", "summary": "补全测试",
+                                              "contact": "补全联系人", "portal": "0"}, 303)
+        with w.database() as db:
+            self.assertEqual(db.execute("select contact from company_profiles where company=1").fetchone()[0],
+                             "补全联系人")
+
     def test_failed_creation_and_session_boundary(self):
         root = self.login("platform")
         data = {"name":"Trial","login":"platform","password":self.password}
@@ -936,6 +1004,41 @@ class PortalSeedMixin:
             w.add_user(db, "boss", self.password, "admin", 1)
         return 9
 
+
+    def test_tenant_fills_english_profile_and_portal_switches(self):
+        """企业后台填英文名/简介/口号 → 英文模式门户显示英文；留空回退中文。"""
+        self.seed_portal()                      # 已建好 boss(企业管理员) 与 acme(普通会员)
+        boss = self.login("boss")
+        # 企业管理员在自己后台填英文（平台后台也能补，各自独立）
+        self.request("profile-en", boss, {"name_en": "Acme Robotics", "summary_en": "Robot lines",
+                                          "motto_en": "Never closes"}, 303)
+        with w.database() as db:
+            self.assertEqual(db.execute("select name_en from companies where id=1").fetchone()[0],
+                             "Acme Robotics")
+            self.assertEqual(db.execute("select summary_en from company_profiles where company=1").fetchone()[0],
+                             "Robot lines")
+            self.assertEqual(db.execute("select motto_en from company_intro where company=1").fetchone()[0],
+                             "Never closes")
+        # 英文模式：墙面显示英文企业名；栏目页显示英文企业名 + 英文简介；中文模式仍中文
+        _, en = self.request("portal/wall", "", headers={"Cookie": "lang=en"})
+        self.assertIn("Acme Robotics", en)
+        _, en_cat = self.request("portal/c/robot", "", headers={"Cookie": "lang=en"})
+        self.assertIn("Acme Robotics", en_cat)
+        self.assertIn("Robot lines", en_cat)
+        _, zh = self.request("portal/c/robot", "")
+        self.assertIn("做机器人的", zh)
+        self.assertNotIn("Robot lines", zh)
+        # 片头页：英文口号（中文模式回退中文简介首行）
+        _, en_intro = self.request("portal/intro/9", "", headers={"Cookie": "lang=en"})
+        self.assertIn("Never closes", en_intro)
+        # 校验与权限：超长被拒；普通会员不能填；清空后回退中文
+        member = self.login("acme")
+        self.request("profile-en", member, {"name_en": "X"}, 403)              # 普通会员不能填
+        self.request("profile-en", boss, {"name_en": "x" * 130}, 400)          # 超长被拒
+        self.request("profile-en", "", status=403)                             # 匿名被拒
+        self.request("profile-en", boss, {"name_en": "", "summary_en": "", "motto_en": ""}, 303)
+        _, zh2 = self.request("portal/wall", "")
+        self.assertIn("Acme", zh2)
 
 class PortalTest(PortalSeedMixin, PilotServer):
     """行业门户：匿名可读、展厅匿名可进、资源白名单、后台配置。"""
@@ -1892,6 +1995,33 @@ class MarketTest(PilotServer):
         self.assertIn("1.5", home)
         self.assertIn("最新上架", self.request("market?s=new")[1])
         self.assertIn("标题", self.request("market?s=name")[1])
+
+
+    def test_market_item_english_fields(self):
+        """市场条目支持英文字段：英文模式显示英文，中文模式显示中文。"""
+        root = self.login("platform")
+        asset = self.upload(root, "en.glb", _glb(), "model/gltf-binary")
+        self.request("market/publish", root, {"category": "style", "title": "双语条目",
+                                              "title_en": "Bilingual item", "summary": "中文简介",
+                                              "summary_en": "English summary", "tags": "测试",
+                                              "tags_en": "test", "asset": asset, "cover": "0",
+                                              "license": "free", "action": "live"}, 303)
+        with w.database() as db:
+            row = db.execute("""select id,title,title_en,summary,summary_en,tags,tags_en
+                                 from market_items order by id desc limit 1""").fetchone()
+        self.assertEqual(row["title_en"], "Bilingual item")
+        self.assertEqual(row["summary_en"], "English summary")
+        self.assertEqual(row["tags_en"], "test")
+        # 英文模式取英文、中文模式取中文
+        self.assertIn("Bilingual item", self.request("market", "", headers={"Cookie": "lang=en"})[1])
+        self.assertNotIn("Bilingual item", self.request("market")[1])
+        self.assertIn("双语条目", self.request("market")[1])
+        en_item = self.request(f"market/item/{row['id']}", "", headers={"Cookie": "lang=en"})[1]
+        self.assertIn("English summary", en_item)
+        self.assertNotIn("中文简介", en_item)
+        zh_item = self.request(f"market/item/{row['id']}")[1]
+        self.assertIn("中文简介", zh_item)
+        self.assertNotIn("English summary", zh_item)
 
 
 class TtsTest(PilotServer):

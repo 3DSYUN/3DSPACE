@@ -76,7 +76,7 @@ DB = DATA_DIR / "workbench.sqlite3"
 TTS_CACHE = DATA_DIR / "tts-cache"
 HOST = _SETTINGS["server"]["host"] or "127.0.0.1"
 PORT = port_default()
-BUILD_ID = "showroom-v4.1.1-20261220"
+BUILD_ID = "showroom-v4.2.0-20261220"
 URL = f"http://127.0.0.1:{PORT}"
 
 def log(message):
@@ -93,7 +93,8 @@ def tts_options():
     return on, mib << 20
 
 SCHEMA = """
-create table if not exists companies(id integer primary key,name text unique not null);
+create table if not exists companies(id integer primary key,name text unique not null,
+  name_en text not null default '');
 create table if not exists users(id integer primary key,login text unique collate nocase not null,
  password text not null, role text not null, company integer references companies,
  check((role='platform' and company is null) or (role in ('admin','member') and company is not null)));
@@ -102,6 +103,24 @@ create table if not exists templates(id integer primary key,name text unique not
 create table if not exists grants(company integer references companies,template integer references templates,primary key(company,template));
 create table if not exists halls(id integer primary key,company integer references companies not null,
  template integer references templates not null,name text not null,draft text not null,unique(company,name));
+create table if not exists applications(
+ id integer primary key autoincrement,
+ name text not null,
+ contact text not null default '',
+ phone text not null default '',
+ email text not null default '',
+ region integer,
+ summary text not null default '',
+ categories text not null default '',
+ scenarios text not null default '',
+ solutions text not null default '',
+ status text not null default 'pending',
+ note text not null default '',
+ company integer,
+ actor text not null default '',
+ created text not null default current_timestamp,
+ decided text);
+create index if not exists applications_status on applications(status, id);
 """
 
 @contextlib.contextmanager
@@ -117,6 +136,12 @@ def initialize():
     with database() as db:
         db.execute("pragma journal_mode=wal")
         db.executescript(SCHEMA)
+        # 待审核的公司名唯一：防并发重复提交（历史数据已有重复时忽略，不影响启动）
+        try:
+            db.execute("create unique index if not exists applications_pending_name "
+                       "on applications(name) where status='pending'")
+        except (sqlite3.IntegrityError, sqlite3.OperationalError):
+            pass
         db.executescript(scene.STATE)
         library.migrate(db)
         releases.migrate(db)
@@ -395,17 +420,21 @@ def portal_manage(db, user, path, data):
             raise Notice(400, "外部链接需为 http(s):// 或 / 开头的地址。")
         # 单行业门户：表单不再选行业，未指定时由 portal.save_category 落到门户主行业。
         portal.save_category(db, chosen("industry"), field(data, "name", 60), slug, theme.lower(),
-                             integer(data, "sort", 0, 9999, "排序"), bool(data.get("enabled")), ident, link)
+                             integer(data, "sort", 0, 9999, "排序"), bool(data.get("enabled")), ident, link,
+                             name_en=(data.get("name_en") or "").strip())
     elif path == "/portal-scenario":
         portal.save_scenario(db, field(data, "name", 40), integer(data, "sort", 0, 9999, "排序"),
-                             bool(data.get("enabled")), ident)
+                             bool(data.get("enabled")), ident,
+                             name_en=(data.get("name_en") or "").strip())
     elif path == "/portal-solution":
         portal.save_solution(db, field(data, "name", 40), integer(data, "sort", 0, 9999, "排序"),
-                             bool(data.get("enabled")), ident)
+                             bool(data.get("enabled")), ident,
+                             name_en=(data.get("name_en") or "").strip())
     elif path == "/portal-region":
         raw_sort = (data.get("sort") or "").strip()
         sort = int(raw_sort) if re.fullmatch(r"-?\d{1,4}", raw_sort) else 0
-        portal.add_region(db, field(data, "name", 40), chosen("parent") or None, sort)
+        portal.add_region(db, field(data, "name", 40), chosen("parent") or None, sort,
+                          name_en=(data.get("name_en") or "").strip())
     elif path == "/portal-logo-remove":
         portal.clear_portal_logo(db, "logo")
     elif path == "/portal-logo-remove-dark":
@@ -455,12 +484,18 @@ def portal_manage(db, user, path, data):
         title = (data.get("title") or data.get("name") or "").strip()
         if not 1 <= len(title) <= 200:
             raise Notice(400, "请填写有效内容（1–200 字）。")
-        portal.save_section(db, key, title, integer(data, "sort", 0, 9999, "排序"), enabled)
+        portal.save_section(db, key, title, integer(data, "sort", 0, 9999, "排序"), enabled,
+                            title_en=(data.get("title_en") or "").strip())
     elif path == "/portal-profile":
         company = number(data, "company")
         portal.save_profile(db, company, chosen("industry"), chosen("category"), chosen("region"),
                             (data.get("summary") or "").strip(), (data.get("site") or "").strip(),
-                            (data.get("phone") or "").strip(), bool(data.get("portal")))
+                            (data.get("phone") or "").strip(), bool(data.get("portal")),
+                            # 表单里没带联系人字段（老表单）时不覆盖原有联系人
+                            contact=((data.get("contact") or "").strip() if "contact" in data else None))
+        # 英文资料：空着保持原值（平台批量表单不清掉企业自己填过的英文）
+        portal.save_bilingual(db, company, data.get("name_en", ""), data.get("summary_en", ""),
+                              data.get("motto_en", ""), only_if_given=True)
         portal.set_scenarios(db, company,
                              [int(k[2:]) for k in data if k.startswith("sc") and k[2:].isdigit() and data[k]])
         portal.set_solutions(db, company,
@@ -597,6 +632,33 @@ def domains_page(db, user):
     return body
 
 
+def profile_en_page(db, user):
+    """企业管理员：填写英文资料（英文模式下展示；留空回退中文）。"""
+    row = portal.bilingual_of(db, user["company"])
+    if not row:
+        raise Notice(404, "企业不存在。")
+
+    def area(name, label, value, limit):
+        return (f'<label>{escape(label)}<textarea name="{name}" rows="4" maxlength="{limit}">'
+                f'{escape(value)}</textarea></label>')
+
+    return (ui.section("英文资料（英文模式下显示）",
+                       ui.hint("中文名、中文简介与中文口号由平台维护；这里只填英文。"
+                               "英文模式下优先显示英文，留空自动回退中文。")
+                       + ui.form("profile-en",
+                                 f'<label>英文名称（≤120 字）<input name="name_en" maxlength="120" '
+                                 f'value="{escape(row["name_en"])}"></label>'
+                                 + area("summary_en", "英文简介（≤600 字）", row["summary_en"], 600)
+                                 + f'<label>片头英文口号（≤60 字）<input name="motto_en" maxlength="60" '
+                                   f'value="{escape(row["motto_en"])}"></label>',
+                                 "保存英文资料"))
+            + ui.section("当前中文（对照）",
+                         f'<p class="muted">中文名：{escape(row["name"])}</p>'
+                         f'<p class="muted">中文简介：{escape(row["summary"]) or "（暂无）"}</p>'
+                         f'<p class="muted">中文口号：{escape(row["motto"]) or "（暂无，片头会用简介首行）"}</p>'
+                         + ui.actions(ui.btn("返回工作台", "/workbench", ghost=True))))
+
+
 def stats_page(db, user):
     """企业管理员：自己企业在门户上的流量。"""
     company = user["company"]
@@ -662,6 +724,8 @@ def login_page(db):
             + ui.hint(f'{BRAND["workbench_name"]}：请使用企业账号登录。')
             + form("login", input_box("login", "账号", limit=48)
                    + input_box("password", "密码", "password", 128), "登录")
+            + '<p class="muted" style="margin-top:14px">还没有账号？'
+              '<a href="/join">企业申请加入</a> · 平台审核通过后即可登录</p>'
             + '</div>')
 
 
@@ -793,6 +857,8 @@ def home(db, user):
                                   + input_box("description", "模板简介", limit=240)
                                   + '<input type="hidden" name="source" value="standard">', "创建模板草稿"))
 
+        body += applications_section(db, user)
+
         # 企业与授权：企业、模板授权、套餐、空间用量合并成一行一家
         granted = db.execute("""select c.id,c.name,group_concat(t.name,'、') as names from companies c
             left join grants g on g.company=c.id left join templates t on t.id=g.template
@@ -885,6 +951,9 @@ def home(db, user):
     body += ui.advanced("更多（会员与账号运维）", [
         ui.details("企业会员", "<p>" + ("、".join(escape(r["login"]) for r in members) or "暂无普通会员") + "</p>"
                    + form("member", account_fields(), "添加普通会员")),
+        ui.details("企业资料（中英文）",
+                   ui.hint("英文模式下显示企业的英文名、英文简介与片头英文口号；留空自动用中文。")
+                   + ui.actions(ui.btn("填写英文资料", "/profile-en"))),
         ui.details("门户域名与流量", ui.hint("设置企业二级域名、绑定自己的独立域名，并查看门户访问量。")
                    + ui.actions(ui.btn("管理门户域名", "/domain"), ui.btn("查看门户流量", "/stats", ghost=True))),
         ui.details("数字人导购（胸牌）", ui.hint("给每个展厅配置导购姓名、性别、胸牌职位、底色、大小与胸牌图片；挂带颜色跟随展厅主点缀色。")
@@ -1198,6 +1267,251 @@ def guide_page(db, user):
                       + '<script src="/guide.js" defer></script>')
 
 
+# ------------------------------------------------------------ 企业申请加入 -
+APPLY_PENDING, APPLY_APPROVED, APPLY_REJECTED = "pending", "approved", "rejected"
+APPLY_NAMES = {APPLY_PENDING: "待审核", APPLY_APPROVED: "已开通", APPLY_REJECTED: "已驳回"}
+
+
+def optional_id(data, key):
+    """可选的下拉/隐藏字段：空值或非法值都当 0（不限/未填）。"""
+    raw = (data.get(key) or "").strip()
+    return int(raw) if re.fullmatch(r"[1-9][0-9]{0,15}", raw) else 0
+
+
+def picked_ids(db, data, prefix, table):
+    """表单多选（pc12 / ps3 / po5 …）：只收真实存在的 id。"""
+    ids = set()
+    for key in list(data):
+        if not key.startswith(prefix):
+            continue
+        tail = key[len(prefix):]
+        if tail.isdigit() and data.get(key) and \
+                db.execute("select 1 from %s where id=?" % table, (int(tail),)).fetchone():
+            ids.add(int(tail))
+    return sorted(ids)
+
+
+def id_names(db, table, raw):
+    """把申请表里存的 id 列表还原成名字（按排序）。"""
+    try:
+        ids = [int(i) for i in json.loads(raw or "[]")]
+    except (TypeError, ValueError):
+        return []
+    if not ids:
+        return []
+    marks = ",".join("?" * len(ids))
+    return [r[0] for r in db.execute("select name from %s where id in (%s) order by sort,name"
+                                     % (table, marks), ids)]
+
+
+def apply_submit(db, data):
+    """访客提交「企业申请加入」：公司名称 + 联系人必填，地区与详细资料可选。"""
+    name = field(data, "name", 60)
+    contact = field(data, "contact", 40)
+    phone = (data.get("phone") or "").strip()[:40]
+    email = (data.get("email") or "").strip()[:80]
+    if email and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+        raise Notice(400, "邮箱格式不正确（可留空）。")
+    summary = (data.get("summary") or "").strip()[:600]
+    region = optional_id(data, "region")
+    if region and not db.execute("select 1 from regions where id=?", (region,)).fetchone():
+        raise Notice(400, "请选择有效地区。")
+    cats = picked_ids(db, data, "pc", "categories")
+    scens = picked_ids(db, data, "ps", "scenarios")
+    sols = picked_ids(db, data, "po", "solutions")
+    if db.execute("select 1 from applications where status=? and name=?",
+                  (APPLY_PENDING, name)).fetchone():
+        raise Notice(409, "这家公司已提交过申请，请等待平台审核。")
+    aid = db.execute("""insert into applications(name,contact,phone,email,region,summary,
+                        categories,scenarios,solutions) values(?,?,?,?,?,?,?,?,?)""",
+                     (name, contact, phone, email, region or None, summary,
+                      json.dumps(cats), json.dumps(scens), json.dumps(sols))).lastrowid
+    releases.audit(db, None, "(申请)", "企业申请加入", name)
+    return aid
+
+
+def applications(db, status=None, limit=200):
+    sql = "select * from applications"
+    args = []
+    if status:
+        sql += " where status=?"
+        args.append(status)
+    sql += " order by id desc limit ?"
+    args.append(max(1, min(int(limit), 500)))
+    return db.execute(sql, args).fetchall()
+
+
+def decide_application(db, user, aid, action, data):
+    """平台：通过申请（开通企业 + 写入企业资料 + 建管理员账号）或驳回。"""
+    if not user or user["role"] != "platform":
+        raise Notice(403, "仅平台管理员可审核企业申请。")
+    row = db.execute("select * from applications where id=?", (aid,)).fetchone()
+    if not row or row["status"] != APPLY_PENDING:
+        raise Notice(404, "申请不存在或已处理。")
+    if action == "reject":
+        db.execute("update applications set status=?,note=?,actor=?,decided=current_timestamp where id=?",
+                   (APPLY_REJECTED, (data.get("note") or "").strip()[:200], user["login"], aid))
+        releases.audit(db, None, user["login"], "驳回企业申请", row["name"])
+        return f'已驳回：{row["name"]}（申请人可联系平台补充资料后重新提交）。'
+    if action != "approve":
+        raise Notice(400, "未知操作。")
+    state = licence(db)
+    if state["state"] == "expired":
+        raise Notice(403, "许可证已过期，暂不能新增企业；请联系发证方续期。")
+    if state["state"] == "valid" and state["max_companies"] is not None:
+        count = db.execute("select count(*) from companies where id>0").fetchone()[0]
+        if count >= state["max_companies"]:
+            raise Notice(409, f'已达许可证的企业上限（{state["max_companies"]} 家）。')
+    name = (data.get("name") or row["name"]).strip()[:60]
+    if not name:
+        raise Notice(400, "请填写公司名称。")
+    if db.execute("select 1 from companies where name=?", (name,)).fetchone():
+        raise Notice(409, "已有同名企业，请改名后重试。")
+    login = field(data, "login", 48)
+    password = (data.get("password") or "").strip()
+    if not password:
+        password = secrets.token_urlsafe(12)      # 自动生成，只在这一次显示
+    cid = db.execute("insert into companies(name,enabled) values(?,1)", (name,)).lastrowid
+    add_user(db, login, password, "admin", cid)
+    slug = (data.get("slug") or "").strip()
+    if slug:
+        if not BASE_DOMAIN:
+            raise Notice(400, "平台未开启企业二级域名（config [server] base_domain）。")
+        try:
+            domains.set_slug(db, cid, slug, BASE_DOMAIN)
+        except domains.DomainError as exc:
+            raise Notice(exc.status, str(exc))
+    summary = (data.get("summary") or row["summary"] or "").strip()[:600]
+    category = optional_id(data, "category")
+    if not category:                      # 审核时没选主分类 → 用申请里多选的第一个
+        try:
+            first = json.loads(row["categories"] or "[]")
+        except (TypeError, ValueError):
+            first = []
+        category = int(first[0]) if first else 0
+    region = optional_id(data, "region") or (row["region"] or 0)
+    portal.save_profile(db, cid, portal.default_industry(db) or 0, category or 0, region or None,
+                        summary, "", row["phone"] or "", False, contact=row["contact"])
+    portal.set_scenarios(db, cid, json.loads(row["scenarios"] or "[]"))
+    portal.set_solutions(db, cid, json.loads(row["solutions"] or "[]"))
+    db.execute("update applications set status=?,company=?,actor=?,decided=current_timestamp where id=?",
+               (APPLY_APPROVED, cid, user["login"], aid))
+    releases.audit(db, cid, user["login"], "审核开通企业", name)
+    return (f'已开通：{name}（企业 #{cid}）\n'
+            f'管理员登录名：{login}\n密码：{password}\n'
+            "请把登录名与密码转给企业管理员（密码只在这一次显示，请先复制保存）。"
+            "企业登录后可在「门户域名」设置二级域名，在「企业资料」补英文。")
+
+
+def join_form(db):
+    """申请表单：必填（公司名称 / 联系人）+ 可选（联系方式 / 地区 / 简介 / 分类 / 场景 / 方案）。"""
+    region_opts = "".join(f'<option value="{int(r["id"])}">{escape(r["label"])}</option>'
+                          for r in portal.region_tree(db))
+    regions = ui.select("region", "所在地区",
+                        '<option value="" selected>（可不填）</option>' + region_opts, required=False)
+    cats = portal.categories(db, only_enabled=True)
+    scens = portal.scenarios(db, True)
+    sols = portal.solutions(db, True)
+    return form("join",
+                ui.input_box("name", "公司名称", limit=60)
+                + ui.input_box("contact", "联系人", limit=40)
+                + ui.input_box("phone", "手机 / 电话（可不填）", limit=40, required=False)
+                + ui.input_box("email", "邮箱（可不填）", limit=80, required=False)
+                + regions
+                + ui.textarea("summary", "企业简介（可不填，≤600 字）")
+                + ui.fieldset("展馆分类（可多选；审核通过时以「主分类」为准）",
+                              "".join(ui.checkbox("pc%d" % c["id"], c["name"]) for c in cats)
+                              or ui.hint("还没有分类。"))
+                + ui.fieldset("应用场景（可多选）",
+                              "".join(ui.checkbox("ps%d" % s["id"], s["name"]) for s in scens)
+                              or ui.hint("还没有场景。"))
+                + ui.fieldset("解决方案（可多选）",
+                              "".join(ui.checkbox("po%d" % s["id"], s["name"]) for s in sols)
+                              or ui.hint("还没有解决方案。")),
+                "提交申请")
+
+
+def join_page(db):
+    return (ui.page_header("企业申请加入", ui.btn("返回登录", "/workbench", ghost=True))
+            + ui.section("申请加入",
+                         ui.hint("填好后由平台审核；通过后平台会把管理员登录名与密码发给你。"
+                                 "带 * 的为必填，详细资料可选（填了会一起写入企业资料）。")
+                         + join_form(db), cls="lead"))
+
+
+def join_done_page(db):
+    return ui.section("申请已提交",
+                      ui.hint("平台收到你的申请后会尽快审核；通过后会开通企业账号并通知你。"
+                              "若资料不全，平台可能联系你补充。")
+                      + ui.actions(ui.btn("返回登录", "/workbench")))
+
+
+def application_card(db, row, user):
+    """一张申请表：资料 + （待审核时）通过/驳回操作。"""
+    cats = id_names(db, "categories", row["categories"])
+    scens = id_names(db, "scenarios", row["scenarios"])
+    sols = id_names(db, "solutions", row["solutions"])
+    region = portal.region_label(db, row["region"]) if row["region"] else "（未填）"
+    bits = [f'{APPLY_NAMES.get(row["status"], row["status"])}', f'提交 {row["created"]} UTC']
+    if row["company"]:
+        bits.append(f'企业 #{int(row["company"])}')
+    if row["decided"]:
+        bits.append(f'审核 {row["decided"]} UTC · {row["actor"]}')
+    detail = (f'<p><b>{escape(row["name"])}</b></p>'
+              f'<p class="muted">{escape(" · ".join(bits))}</p>'
+              f'<p>联系人：{escape(row["contact"])}'
+              + (f' · {escape(row["phone"])}' if row["phone"] else "")
+              + (f' · {escape(row["email"])}' if row["email"] else "") + '</p>'
+              f'<p>地区：{escape(region)}</p>'
+              f'<p>分类：{escape("、".join(cats)) or "（未填）"}</p>'
+              f'<p>场景：{escape("、".join(scens)) or "（未填）"}</p>'
+              f'<p>方案：{escape("、".join(sols)) or "（未填）"}</p>'
+              f'<p>简介：{escape(row["summary"]) or "（未填）"}</p>')
+    if row["status"] != APPLY_PENDING:
+        note = f'<p class="muted">备注：{escape(row["note"])}</p>' if row["note"] else ""
+        return ui.card(detail + note, cls="mkCard")
+    default_cat = 0
+    try:
+        first = json.loads(row["categories"] or "[]")
+        default_cat = int(first[0]) if first else 0
+    except (TypeError, ValueError):
+        pass
+    cat_opts = "".join(f'<option value="{int(c["id"])}"'
+                       f'{" selected" if c["id"] == default_cat else ""}>{escape(c["name"])}</option>'
+                       for c in portal.categories(db, only_enabled=True))
+    hidden = f'<input type="hidden" name="id" value="{int(row["id"])}">'
+    approve = form("company-apply",
+                   hidden + '<input type="hidden" name="action" value="approve">'
+                   + f'<label>公司名称<input name="name" maxlength="60" required value="{escape(row["name"])}"></label>'
+                   + ui.input_box("login", "企业管理员登录名", limit=48)
+                   + ui.input_box("password", "密码（留空自动生成并显示）", "password", 128, required=False)
+                   + ui.input_box("slug", "企业简称（可选，二级域名）", limit=32, required=False)
+                   + ui.select("category", "主分类", cat_opts, required=False)
+                   + f'<label>企业简介<textarea name="summary" rows="3" maxlength="600">'
+                     f'{escape(row["summary"])}</textarea></label>',
+                   "通过并开通")
+    reject = form("company-apply",
+                  hidden + '<input type="hidden" name="action" value="reject">'
+                  + ui.input_box("note", "驳回原因（可选）", limit=200, required=False),
+                  "驳回")
+    return ui.card(detail + '<div class="mkForms">' + approve + reject + '</div>', cls="mkCard")
+
+
+def applications_section(db, user):
+    pending = applications(db, APPLY_PENDING)
+    cards = "".join(application_card(db, r, user) for r in pending)
+    done = applications(db, None, 50)
+    history = "".join(
+        f'<p>{escape(r["name"])} · {APPLY_NAMES.get(r["status"], r["status"])}'
+        + (f' · 企业 #{int(r["company"])}' if r["company"] else "")
+        + f' · {escape(r["actor"]) or "访客"} · {escape(r["created"])} UTC</p>' for r in done)
+    return (ui.section("企业申请（待审核）",
+                       (ui.grid(cards, 2) if cards else ui.hint("暂无待审核的企业申请。"))
+                       + ui.hint("通过后会立即开通企业（把申请里的分类/地区/简介/场景/方案一并写入）"
+                                 "并创建管理员账号，密码只在这一次显示。"))
+            + ui.details("申请记录（最近 50 条）", history or ui.hint("还没有申请记录。")))
+
+
 def create_record(db, user, action, data):
     required = {"company": "platform", "template": "platform", "grant": "platform", "member": "admin", "hall": "admin"}
     if action not in required:
@@ -1502,6 +1816,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_request(self, post):
         i18n.set_lang(i18n.pick(self))
+        ui.set_brand("")      # 先清空：线程会被复用，别把上一个请求的品牌带过来
         external = getattr(self.server, "external_origin", None)
         port = self.server.server_port
         host = self.headers.get("Host", "")
@@ -1561,6 +1876,10 @@ class Handler(BaseHTTPRequestHandler):
         if not post and (self.path in ("/portal.js", "/portal/tour.js", "/portal/theme.js")
                          or self.path.startswith(("/portal/assets/", "/portal/asset/"))):
             return portal.static(self, self.path)
+        if not post and self.path == "/i18n.js":
+            # 浏览器端的同一套词典：给 3D 运行时（面板/弹窗是运行时拼的）用
+            return scene.send(self, i18n.client_script().encode(), "text/javascript",
+                              cache="private, no-cache")
         if not post and self.path == "/app.css":
             css = stylesheet()
             return scene.send(self, css, "text/css; charset=utf-8", cache="private, no-cache",
@@ -1578,6 +1897,36 @@ class Handler(BaseHTTPRequestHandler):
                 if not tenant:
                     raise Notice(404, "这个地址还没有对应的企业：请检查二级域名拼写，或回到行业门户浏览。")
                 self.tenant = tenant
+            # 页面头部品牌：企业自己的站（二级域名 / 已验证独立域名）与企业会员自己的后台
+            # 都用「企业自己的 Logo」；门户 / 素材市场 / 访客 / 平台用「平台总 Logo」。
+            tenant_id = 0
+            if user and user["company"] is not None:
+                try:
+                    tenant_id = int(user["company"])
+                except (TypeError, ValueError):
+                    tenant_id = 0
+            host_tenant = 0
+            if self.tenant:
+                try:
+                    host_tenant = int(self.tenant)
+                except (TypeError, ValueError):
+                    host_tenant = 0
+            in_portal = self.path == "/portal" or self.path.startswith("/portal/")
+            brand_company = host_tenant if host_tenant > 0 else (tenant_id if not in_portal else 0)
+            if brand_company > 0:
+                row = db.execute("select name from companies where id=?", (brand_company,)).fetchone()
+                ui.set_brand("/company-logo.png", row["name"] if row else "")
+            else:
+                ui.set_brand(portal.brand_url(db, "logo") or portal.brand_url(db, "logo-dark"),
+                             BRAND["product_name"])
+            if not post and self.path == "/company-logo.png":
+                # 企业自己的 Logo：企业会员只能取本企业的；访客在企业自己的域名/子域名上也能取
+                # （那是该企业的公开站点）。其它情况一律不暴露，避免枚举私有企业。
+                cid = tenant_id or host_tenant
+                if cid <= 0:
+                    raise Notice(404, "没有企业 Logo。")
+                data, mime = portal.brand_logo(db, cid)
+                return scene.send(self, data, mime, None, cache="private, max-age=600")
             if self.host_kind == "market" and (self.path == "/portal" or self.path.startswith("/portal/")):
                 return self.redirect("/")           # 市场站点不晒行业门户（门户资源在前面已处理）
             if self.path == "/portal" or self.path.startswith("/portal/"):
@@ -1616,6 +1965,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise Notice(403, "仅企业管理员或平台管理员可配置数字人导购。")
                 return self.reply(200, ui.page_header("数字人导购", form("logout", "", "退出"))
                                   + guide_page(db, user),
+                                  seo={"robots": "noindex,nofollow"})
+            if not post and self.path == "/profile-en":
+                if not user or user["role"] != "admin":
+                    raise Notice(403, "仅企业管理员可填写英文资料。")
+                return self.reply(200, ui.page_header("英文资料", form("logout", "", "退出"))
+                                  + profile_en_page(db, user),
                                   seo={"robots": "noindex,nofollow"})
             if not post and self.path == "/domain":
                 if not user or user["role"] != "admin":
@@ -1665,17 +2020,23 @@ class Handler(BaseHTTPRequestHandler):
                 raise Notice(404,"页面不存在。")
             if post and self.path=="/library/upload":
                 aid=library.upload(self,db,studio.media_actor(user))
+                db.commit()          # 先落库再回复：紧接着的请求才读得到
                 return scene.send(self,json.dumps({"id":aid}).encode(),"application/json")
             if post and self.path=="/portal-logo":
                 portal.upload_brand(self,db,user,"logo")
+                db.commit()
                 return self.reply(303,"",location="/portal-admin")
             if post and self.path=="/portal-logo-dark":
                 portal.upload_brand(self,db,user,"logo-dark")
+                db.commit()
                 return self.reply(303,"",location="/portal-admin")
             if not post and market.is_market_request(self.host_kind, self.path):
                 return market.get(self, db, user, local=(self.host_kind != "market"))
             if not post:
                 route = self.path.split("?", 1)[0]
+                if route == "/join":
+                    return self.reply(200, join_page(db),
+                                      seo={"title": f'企业申请加入 · {BRAND["product_name"]}'})
                 if route not in ("/", "/workbench"):
                     raise Notice(404, "页面不存在。")
                 if route == "/workbench":
@@ -1688,8 +2049,8 @@ class Handler(BaseHTTPRequestHandler):
                     titles = {"platform": BRAND["platform_name"], "admin": BRAND["workbench_name"],
                               "member": BRAND["hall_name"]}
                     title = titles[user["role"]]
-                    return self.reply(200, ui.page_header(title, form("logout", "", "退出") + i18n.button(),
-                                                         brand_logo()) + home(db, user),
+                    return self.reply(200, ui.page_header(title, form("logout", "", "退出") + i18n.button())
+                                      + home(db, user),
                                       seo={"title": f"{title} · {BRAND['product_name']}",
                                            "robots": "noindex,nofollow"})
                 if self.tenant:
@@ -1743,6 +2104,26 @@ class Handler(BaseHTTPRequestHandler):
                 operate(db,user,self.path,data)
             elif self.path in ("/license","/plan","/assign-plan"):
                 administrate(db,user,self.path,data)
+            elif self.path == "/join":
+                apply_submit(db, data)
+                db.commit()          # 先落库再回复（否则紧接着的重复提交可能读不到）
+                return self.reply(200, join_done_page(db),
+                                  seo={"title": "已提交申请 · 企业申请加入", "robots": "noindex,nofollow"})
+            elif self.path == "/company-apply":
+                notice = decide_application(db, user, optional_id(data, "id"),
+                                            data.get("action") or "", data)
+                db.commit()
+                return self.reply(200, ui.page_header("企业申请",
+                                                     form("logout", "", "退出") + i18n.button())
+                                  + ui.section("审核结果", notice.replace("\n", "<br>"))
+                                  + applications_section(db, user),
+                                  seo={"robots": "noindex,nofollow"})
+            elif self.path == "/profile-en":
+                if not user or user["role"] != "admin":
+                    raise Notice(403, "仅企业管理员可填写英文资料。")
+                portal.save_bilingual(db, user["company"], data.get("name_en", ""),
+                                      data.get("summary_en", ""), data.get("motto_en", ""))
+                releases.audit(db, user["company"], user["login"], "更新英文资料", "")
             elif self.path.startswith("/portal-"):
                 portal_manage(db,user,self.path,data)
             elif self.path.startswith("/company-"):

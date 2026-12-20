@@ -25,6 +25,12 @@ const STYLE = {
 const FONT = '"Microsoft YaHei","PingFang SC","Noto Sans SC","WenQuanYi Micro Hei",system-ui,sans-serif';
 const HINT_TEXT = "点击进入企业 →";
 
+/* 界面文案：英文模式下由页面（portal.py）通过 tourData.text 传入；缺省用上面的中文 */
+let TEXT = {};
+const T = (key, fallback) => (TEXT && TEXT[key]) || fallback;
+const fmt = (tpl, vars) => (tpl || "").replace(/\{(\w+)\}/g,
+  (m, k) => (vars && vars[k] != null ? String(vars[k]) : m));
+
 const host = document.getElementById("tour3d");
 const note = document.getElementById("tourNote");
 const hint = document.getElementById("tourHint");
@@ -36,6 +42,7 @@ const payloadEl = document.getElementById("tourData");
 let data = null;
 try {
   data = JSON.parse((payloadEl && payloadEl.textContent) || "{}");
+  TEXT = (data && data.text) || {};
 } catch (error) {
   data = null;
 }
@@ -217,13 +224,14 @@ function start() {
         ctx.textAlign = "left";
         ctx.fillStyle = accent;
         ctx.font = `700 32px ${FONT}`;
-        ctx.fillText(`${data.category.name} · 3D 展馆漫游`, 40, 62);
+        ctx.fillText(fmt(T("sign", "{category} · 3D 展馆漫游"), { category: data.category.name }), 40, 62);
         ctx.fillStyle = "#26385f";
         fitFont(ctx, data.category.name, 700, 82, 44, 944);
         ctx.fillText(data.category.name, 40, 132, 944);
         ctx.fillStyle = "#5a6c90";
         ctx.font = `500 25px ${FONT}`;
-        ctx.fillText(`共 ${data.total || booths.length} 家企业展位 · 点击展位进入企业主页`, 40, 194, 944);
+        ctx.fillText(fmt(T("count", "共 {n} 家企业展位 · 点击展位进入企业主页"),
+    { n: data.total || booths.length }), 40, 194, 944);
       }),
       toneMapped: false,
     }));
@@ -312,7 +320,7 @@ function start() {
       }
       ctx.fillStyle = ink;
       ctx.font = `700 28px ${FONT}`;
-      ctx.fillText(HINT_TEXT, 312, 270, 400);
+      ctx.fillText(T("hint", HINT_TEXT), 312, 270, 400);
     }
 
     draw();
@@ -407,16 +415,17 @@ function start() {
         ctx.textAlign = "left";
         ctx.fillStyle = accent;
         ctx.font = `700 28px ${FONT}`;
-        ctx.fillText(`${data.category.name} · 行业门户`, 64, 60);
+        ctx.fillText(fmt(T("wall", "{category} · 行业门户"), { category: data.category.name }), 64, 60);
         ctx.fillStyle = "#26385f";
         fitFont(ctx, data.category.name, 700, 82, 44, 800);
         ctx.fillText(data.category.name, 64, 148, 800);
         ctx.fillStyle = "#3f5688";
         ctx.font = `500 29px ${FONT}`;
-        ctx.fillText(`共 ${data.total || booths.length} 家企业展位 · 点击展位进入企业主页`, 64, 228, 880);
+        ctx.fillText(fmt(T("count", "共 {n} 家企业展位 · 点击展位进入企业主页"),
+    { n: data.total || booths.length }), 64, 228, 880);
         ctx.fillStyle = "#7a8bb3";
         ctx.font = `500 23px ${FONT}`;
-        ctx.fillText("W A S D / 方向键 · 拖动转向 · 自动漫游", 64, 284, 880);
+        ctx.fillText(T("keys", "W A S D / 方向键 · 拖动转向 · 自动漫游"), 64, 284, 880);
       }),
       toneMapped: false,
     }));
@@ -457,9 +466,9 @@ function start() {
     if (autoBtn) {
       autoBtn.classList.toggle("on", on);
       autoBtn.setAttribute("aria-pressed", on ? "true" : "false");
-      autoBtn.setAttribute("aria-label", on ? "暂停漫游" : "自动漫游");
+      autoBtn.setAttribute("aria-label", on ? T("autoPause", "暂停漫游") : T("auto", "自动漫游"));
       const label = autoBtn.querySelector(".tour-btn-label");
-      if (label) label.textContent = on ? "暂停漫游" : "自动漫游";
+      if (label) label.textContent = on ? T("autoPause", "暂停漫游") : T("auto", "自动漫游");
     }
   }
 

@@ -70,8 +70,14 @@ try {
 }
 const categories = data && Array.isArray(data.categories) ? data.categories : [];
 const shown = categories.slice(0, LAYOUT.length);
-const overviewCfg = (data && data.overview) || { enabled: true, title: "展区总览" };
-const sloganCfg = (data && data.slogan) || { enabled: true, text: "每一家企业，都值得被看见" };
+/* 英文模式下由页面（portal.py）通过 portalData.text 传入；缺省用下面的中文 */
+const L10N = (data && data.text) || {};
+const tx = (key, fallback) => (L10N && L10N[key]) || fallback;
+const txf = (tpl, vars) => (tpl || "").replace(/\{(\w+)\}/g,
+  (m, k) => (vars && vars[k] != null ? String(vars[k]) : m));
+
+const overviewCfg = (data && data.overview) || { enabled: true, title: tx("overviewDefault", "展区总览") };
+const sloganCfg = (data && data.slogan) || { enabled: true, text: tx("sloganDefault", "每一家企业，都值得被看见") };
 
 if (!hero || !host || !shown.length || !webgl()) {
   fail();
@@ -1266,7 +1272,7 @@ function start() {
     e.className = "zlabel";
     e.setAttribute("role", "button");
     e.setAttribute("tabindex", "0");
-    e.setAttribute("aria-label", `查看${Z.cat.name}展馆`);
+    e.setAttribute("aria-label", txf(tx("viewAria", "查看{cat}展馆"), { cat: Z.cat.name }));
     e.innerHTML = '<div class="zl-card"><i></i><span></span></div><div class="zl-stem"></div><div class="zl-dot"></div>';
     e.querySelector("span").textContent = Z.cat.name;
     e.style.transform = "translate(-999px,-999px)";
@@ -1303,16 +1309,16 @@ function start() {
     const head = document.createElement("div");
     head.className = "hero-ov-head";
     const title = document.createElement("b");
-    title.textContent = overviewCfg.title || "展区总览";
+    title.textContent = overviewCfg.title || tx("overviewDefault", "展区总览");
     const close = document.createElement("button");
     close.type = "button";
     close.className = "hero-x";
-    close.setAttribute("aria-label", "关闭");
+    close.setAttribute("aria-label", tx("close", "关闭"));
     close.textContent = "✕";
     head.append(title, close);
     const sub = document.createElement("p");
     sub.className = "hero-ov-sub";
-    sub.textContent = `共 ${categories.length} 个分类展馆 · 点击进入`;
+    sub.textContent = txf(tx("countPavilions", "共 {n} 个分类展馆 · 点击进入"), { n: categories.length });
     const list = document.createElement("div");
     list.className = "hero-ov-list";
     categories.forEach((cat, idx) => {
@@ -1324,18 +1330,18 @@ function start() {
       const nm = document.createElement("b");
       nm.textContent = cat.name;
       const meta = document.createElement("small");
-      meta.textContent = `${cat.count || 0} 家公开企业`;
+      meta.textContent = txf(tx("count", "{n} 家公开企业"), { n: cat.count || 0 });
       txt.append(nm, meta);
       const links = document.createElement("span");
       links.className = "hero-ov-links";
       const a = document.createElement("a");
       a.href = cat.url;
-      a.textContent = "展览馆";
+      a.textContent = tx("pavilion", "展览馆");
       links.appendChild(a);
       if (cat.tour_url) {
         const t = document.createElement("a");
         t.href = cat.tour_url;
-        t.textContent = "3D 漫游";
+        t.textContent = tx("tour", "3D 漫游");
         links.appendChild(t);
       }
       row.append(dot, txt, links);
@@ -1389,17 +1395,20 @@ function start() {
       return;
     }
     const cat = zones[idx].cat;
-    cardTitle.textContent = `进入${cat.name}展馆`;
-    cardSub.textContent = `${cat.count || 0} 家公开企业`;
+    cardTitle.textContent = txf(tx("enterCard", "进入{cat}展馆"), { cat: cat.name });
+    cardSub.textContent = txf(tx("count", "{n} 家公开企业"), { n: cat.count || 0 });
     zcard.dataset.idx = String(idx);
     zcard.classList.remove("off");
   }
   function fillInfo(i) {
     const cat = zones[i].cat;
-    infoEye.textContent = `展区 ${String(i + 1).padStart(2, "0")} / ${String(zones.length).padStart(2, "0")}`;
+    infoEye.textContent = txf(tx("zone", "展区 {i} / {n}"),
+  { i: String(i + 1).padStart(2, "0"), n: String(zones.length).padStart(2, "0") });
     infoName.textContent = cat.name;
-    infoDesc.textContent = `${cat.name} 展馆，汇聚 ${cat.count || 0} 家已公开发布的企业。` +
-      (cat.tour_url ? "已开通 3D 展馆漫游，可第一人称走进企业展位。" : "可进入分类展览馆筛选企业、直达线上展厅。");
+    infoDesc.textContent = txf(tx("desc", "{cat} 展馆，汇聚 {n} 家已公开发布的企业。"),
+  { cat: cat.name, n: cat.count || 0 }) +
+      (cat.tour_url ? tx("descTour", "已开通 3D 展馆漫游，可第一人称走进企业展位。")
+                : tx("descNoTour", "可进入分类展览馆筛选企业、直达线上展厅。"));
     infoList.innerHTML = "";
     if (Array.isArray(cat.companies) && cat.companies.length) {
       cat.companies.forEach((c) => {
@@ -1416,20 +1425,20 @@ function start() {
     } else {
       const p = document.createElement("p");
       p.className = "hero-empty";
-      p.textContent = "暂时还没有公开企业，进入展览馆查看详情。";
+      p.textContent = tx("empty", "暂时还没有公开企业，进入展览馆查看详情。");
       infoList.appendChild(p);
     }
     infoGo.innerHTML = "";
     const go = document.createElement("a");
     go.className = "hero-go";
     go.href = cat.url;
-    go.textContent = `进入${cat.name}展览馆 →`;
+    go.textContent = txf(tx("go", "进入{cat}展览馆 →"), { cat: cat.name });
     infoGo.appendChild(go);
     if (cat.tour_url) {
       const tour = document.createElement("a");
       tour.className = "hero-go ghost";
       tour.href = cat.tour_url;
-      tour.textContent = "3D 展馆漫游";
+      tour.textContent = tx("tourLong", "3D 展馆漫游");
       infoGo.appendChild(tour);
     }
   }

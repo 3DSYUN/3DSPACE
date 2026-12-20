@@ -3,7 +3,10 @@
 (function () {
   var KEY = "portal-theme";
   var order = ["light", "dark", "auto"];
-  var labels = { light: "浅色", dark: "深色", auto: "跟随系统" };
+  var EN = (document.documentElement.lang || "").toLowerCase().indexOf("en") === 0;
+  var labels = EN
+    ? { light: "Light", dark: "Dark", auto: "Follow system" }
+    : { light: "浅色", dark: "深色", auto: "跟随系统" };
   var media = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 
   function stored() {
@@ -27,8 +30,9 @@
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", real === "dark" ? "#0b0b0f" : "#f3f3f6");
     document.querySelectorAll("[data-theme-toggle]").forEach(function (btn) {
-      btn.setAttribute("aria-label", "主题：" + labels[mode] + "（点击切换）");
-      btn.setAttribute("title", "主题：" + labels[mode]);
+      btn.setAttribute("aria-label", EN ? ("Theme: " + labels[mode] + " (click to switch)")
+        : ("主题：" + labels[mode] + "（点击切换）"));
+      btn.setAttribute("title", EN ? ("Theme: " + labels[mode]) : ("主题：" + labels[mode]));
       var label = btn.querySelector(".theme-label");
       if (label) label.textContent = labels[mode];
     });

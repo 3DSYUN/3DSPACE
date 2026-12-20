@@ -20,6 +20,7 @@ import re
 import secrets
 from urllib.parse import unquote_plus
 
+import i18n
 import library
 import plans
 import ui
@@ -46,7 +47,10 @@ create table if not exists market_items(
  category text not null default 'other',
  title text not null,
  summary text not null default '',
+ summary_en text not null default '',
  tags text not null default '',
+ tags_en text not null default '',
+ title_en text not null default '', 
  license text not null default 'free',
  status text not null default 'pending',
  asset integer not null references media,
@@ -98,9 +102,36 @@ class MarketError(Exception):
 
 def migrate(db):
     db.executescript(SCHEMA)
+    # 多语言：老库补英文列（只加列，不动数据）
+    for column, spec in (("title_en", "text not null default ''"),
+                         ("summary_en", "text not null default ''"),
+                         ("tags_en", "text not null default ''")):
+        if column not in {r[1] for r in db.execute("pragma table_info(market_items)")}:
+            db.execute("alter table market_items add column %s %s" % (column, spec))
 
 
 # ------------------------------------------------------------------ 工具 -
+def localized(item, *fields):
+    """英文模式下把有值的 *_en 换成英文（空回退中文）。"""
+    if item is None or i18n.lang() != "en":
+        return item
+    data = dict(item)
+    for field in fields:
+        en = (data.get(field + "_en") or "").strip()
+        if en:
+            data[field] = en
+    return data
+
+
+def localized_rows(rows, *fields):
+    return [localized(row, *fields) for row in rows]
+
+
+def author_text(author):
+    """署名：空着或写着「平台官方」时，那是平台角色标签（随语言翻译）；否则是作者自己的署名（原文保留）。"""
+    return "平台官方" if (author or "").strip() in ("", "平台官方") else ui.user_text(author)
+
+
 def fmt_size(n):
     n = float(n or 0)
     for unit in ("B", "KB", "MB", "GB"):
@@ -208,9 +239,9 @@ def downloaded(db, company, item_id):
 
 
 def item_row(db, item_id):
-    return db.execute("""select i.*, m.size, m.mime, m.kind as file_kind, m.name as file_name
+    return localized(db.execute("""select i.*, m.size, m.mime, m.kind as file_kind, m.name as file_name
                          from market_items i join media m on m.id=i.asset where i.id=?""",
-                      (item_id,)).fetchone()
+                      (item_id,)).fetchone(), "title", "summary", "tags")
 
 
 SORTS = (("popular", "热门（下载最多）"), ("rating", "评分最高"), ("new", "最新上架"), ("name", "标题"))
@@ -232,27 +263,29 @@ def visible_items(db, user, category="", search="", sort="popular"):
         like = f"%{search}%"
         args += [like, like, like, like]
     order = _ORDER.get(sort or "popular", _ORDER["popular"])
-    return db.execute("""select i.*, m.size, m.mime, m.kind as file_kind, m.name as file_name,
+    return localized_rows(db.execute("""select i.*, m.size, m.mime, m.kind as file_kind, m.name as file_name,
                                 (select count(*) from market_ratings r where r.item=i.id) as ratings,
                                 (select coalesce(avg(r.stars),0) from market_ratings r where r.item=i.id) as rating
                          from market_items i join media m on m.id=i.asset
-                         where """ + " and ".join(where) + " order by " + order, args).fetchall()
+                         where """ + " and ".join(where) + " order by " + order, args).fetchall(),
+                          "title", "summary", "tags")
 
 
 def own_items(db, company):
-    return db.execute("""select i.*, m.size, m.name as file_name from market_items i
+    return localized_rows(db.execute("""select i.*, m.size, m.name as file_name from market_items i
                          join media m on m.id=i.asset where i.company=? order by i.id desc""",
-                      (company,)).fetchall()
+                      (company,)).fetchall(), "title", "summary", "tags")
 
 
 def pack_rows(db, company):
-    return db.execute("""select d.item,d.asset,d.actor,d.rev,d.at,
-                                i.title,i.category,i.company,i.license,i.version,i.cover,
+    return localized_rows(db.execute("""select d.item,d.asset,d.actor,d.rev,d.at,
+                                i.title,i.title_en,i.category,i.company,i.license,i.version,i.cover,
                                 m.size,m.kind
                          from market_downloads d
                          join market_items i on i.id=d.item
                          join media m on m.id=d.asset
-                         where d.company=? order by d.at desc, d.item desc""", (company,)).fetchall()
+                         where d.company=? order by d.at desc, d.item desc""",
+                      (company,)).fetchall(), "title")
 
 
 # ------------------------------------------------------------------ 动作 -
@@ -371,10 +404,15 @@ def create_item(db, user, data):
         cover = 0
     category = data.get("category") if data.get("category") in CATEGORY_NAMES else "other"
     license_ = data.get("license") if data.get("license") in LICENSE_NAMES else "free"
-    item = db.execute("""insert into market_items(company,author,category,title,summary,tags,
-                         license,status,asset,cover) values(?,?,?,?,?,?,?,?,?,?)""",
+    item = db.execute("""insert into market_items(company,author,category,title,title_en,summary,
+                         summary_en,tags,tags_en,license,status,asset,cover)
+                         values(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                       (source, author, category, clean(data.get("title"), MAX_TITLE),
-                       clean(data.get("summary"), MAX_SUMMARY, False), clean(data.get("tags"), MAX_TAGS, False),
+                       clean(data.get("title_en"), MAX_TITLE, False),
+                       clean(data.get("summary"), MAX_SUMMARY, False),
+                       clean(data.get("summary_en"), MAX_SUMMARY, False),
+                       clean(data.get("tags"), MAX_TAGS, False),
+                       clean(data.get("tags_en"), MAX_TAGS, False),
                        license_, status, asset, cover or None)).lastrowid
     db.execute("insert into market_files(item,asset) values(?,?) on conflict do nothing", (item, asset))
     return item
@@ -542,7 +580,7 @@ def pack_card(r, local):
     L = "/market" if local else ""
     newer = int(r["version"]) > int(r["rev"])
     return ui.card(_thumb(r, local) +
-                   f'<h3>{ui.escape(r["title"])}</h3>'
+                   f'<h3>{ui.user_text(r["title"])}</h3>'
                    f'<p>来源：{"平台官方" if r["company"] == 0 else "素材提供者"}</p>'
                    f'<p>{LICENSE_NAMES[r["license"]]} · {fmt_size(r["size"])}</p>'
                    f'<p>下载：{ui.escape(r["actor"])} · {ui.escape(r["at"])} UTC · 你下载的是 V{int(r["rev"])}'
@@ -602,9 +640,9 @@ def card_for(db, user, item, local):
     action = ('<span class="pill">已下载</span>' if have else
               f'<a class="btn" href="{L}/item/{int(item["id"])}">查看 / 下载</a>')
     return ui.card(_thumb(item, local) +
-                   f'<h3>{ui.escape(item["title"])}</h3>'
+                   f'<h3>{ui.user_text(item["title"])}</h3>'
                    f'<div>{ui.pill(CATEGORY_NAMES[item["category"]])} {ui.pill(LICENSE_NAMES[item["license"]])} {_tags(item["tags"])}</div>'
-                   f'<p>{ui.escape(item["author"] or "平台官方")} · {fmt_size(item["size"])} · {int(item["downloads"])} 次下载</p>'
+                   f'<p>{author_text(item["author"])} · {fmt_size(item["size"])} · {int(item["downloads"])} 次下载</p>'
                    f'<p>{rating_text(float(item["rating"] or 0), int(item["ratings"] or 0))}</p>'
                    f'<div>{action}</div>', cls="mkCard")
 
@@ -629,6 +667,9 @@ def publish_form(db, user, local, note=""):
             f'<label>标题<input name="title" maxlength="{MAX_TITLE}" required></label>'
             f'<label>作者署名<input name="author" maxlength="{MAX_TITLE}" value="{ui.escape(author_name(db, user))}"></label>'
             f'<label>标签（空格分隔）<input name="tags" maxlength="{MAX_TAGS}"></label>'
+            f'<label>英文标题（留空=中文标题）<input name="title_en" maxlength="{MAX_TITLE}"></label>'
+            f'<label>英文标签（空格分隔，留空=中文标签）<input name="tags_en" maxlength="{MAX_TAGS}"></label>'
+            f'<label>英文简介（留空=中文简介）<textarea name="summary_en" rows="2"></textarea></label>'
             f'<label>授权<select name="license">{lic_html}</select></label>'
             f'<label>源文件<select name="asset">{asset_options(db, company, pick="先在素材库上传文件")}</select></label>'
             f'<label>封面（图片）<select name="cover">{asset_options(db, company, True, "可留空")}</select></label>'
@@ -713,14 +754,14 @@ def item_page(db, user, local, item_id):
                             + f'<label>部件位<input name="uid" list="mkUids" required placeholder="C1-1"></label>'
                             + f'<datalist id="mkUids">{dopts}</datalist>'
                             + '<p class="actions"><button>放入展厅</button></p></form>'))
-    info = ui.card(f'<h3>{ui.escape(item["title"])}</h3>'
+    info = ui.card(f'<h3>{ui.user_text(item["title"])}</h3>'
                    + ui.pills([("分类", CATEGORY_NAMES[item["category"]]),
                                ("授权", LICENSE_NAMES[item["license"]]),
-                               ("作者", item["author"] or "平台官方"),
+                               ("作者", author_text(item["author"])),
                                ("下载", str(int(item["downloads"]))),
                                ("评分", rating_text(*rating_of(db, item["id"]))),
                                ("版本", f'V{int(item["version"])}')])
-                   + f'<p>{ui.escape(item["summary"]) or "（暂无简介）"}</p>'
+                   + f'<p>{ui.user_text(item["summary"]) or "（暂无简介）"}</p>'
                    + f'<div>{_tags(item["tags"])}</div>'
                    + ui.actions(preview, action), cls="mkCard")
     body = ('<div class="mkDetail">'
