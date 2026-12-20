@@ -658,6 +658,15 @@ def is_market_request(host_kind, path):
 def get(h, db, user, local):
     import scene
     path, _ = host_path(h.path)
+    if path.startswith("/assets/"):
+        # 本机预览页是 /market/view/<id>（深一层），引擎的 ../assets/ 会解析到 /market/assets/…：
+        # 统一转给 scene 的资源路由，别让 KTX2/贴图 404。
+        saved = h.path
+        h.path = path
+        try:
+            return scene.handle(h, db, user, False)
+        finally:
+            h.path = saved
     if path in ("/", ""):
         return h.reply(200, home_page(db, user, local, param(h.path, "c", 20), param(h.path, "q", 40)),
                        body_class="market", seo={"title": "素材市场 · 3D 数字展厅"})
