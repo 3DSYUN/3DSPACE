@@ -15774,7 +15774,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       if (avatar) { anchor.remove(avatar); releaseAvatarTree(avatar); }
       avatar = build(CFG.gender); anchor.add(avatar); anchor.visible = !!CFG.show; place();
       lastAccent = accentHex();
-      loadReal(generation,CFG.gender);
+      if (!window.__PV_NO_GUIDE) loadReal(generation,CFG.gender);   // 单件展示不必下载数字人（省 ~3.8MB）
       typeof mi === "function" && setTimeout(() => { try { mi(); } catch {} }, 60);
     }
     // 胸牌挂带：两条带子 + 夹子，颜色跟随企业主色（userData.accent ⇒ 主题色变化时自动更新）
@@ -16747,6 +16747,29 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
     // ---------- 启动 ----------
     loadCustomLogo(); rebuild(); setAccentVar(); requestAnimationFrame(frame);
+    // 展示模式隔离：只显示「地板（又大又扁、贴地）+ 目标展台」，其余展厅道具/墙体一律隐藏。
+    function previewFloorLike(o) {
+      const b = new Ht().setFromObject(o);
+      if (b.isEmpty()) return false;
+      const sz = b.getSize(new T());
+      return sz.y < 0.6 && sz.x > 16 && sz.z > 16 && b.max.y < 1.4;
+    }
+    function previewIsolate(target) {
+      if (typeof hn === "undefined" || !hn || !hn.children) return false;
+      const keep = [];
+      if (target) { keep.push(target); let q = target.parent; while (q && q !== hn) { keep.push(q); q = q.parent; } }
+      const walk = node => {
+        for (const ch of node.children) {
+          if (keep.includes(ch)) continue;
+          if (previewFloorLike(ch)) { ch.visible = true; continue; }
+          let hasFloor = false;
+          try { ch.traverse(o => { if (!hasFloor && o.isMesh && o.geometry && previewFloorLike(o)) hasFloor = true; }); } catch (e) {}
+          if (hasFloor) { walk(ch); } else { ch.visible = false; }
+        }
+      };
+      try { walk(hn); } catch (e) {}
+      return true;
+    }
     // 单件预览（素材库 / 素材市场）：镜头不动，让中间的圆台（转盘）自己转，展品坐在台面上跟着转。
 
     function previewExhibit(o) {
@@ -16909,6 +16932,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
     }
 
+    let stampShots = 0;
     let stageSpin = { on: false, last: 0, speed: Math.PI / 12 };   // 15°/秒
 
     let previewCam = { on: false, p: null, t: null, fov: null };
@@ -16937,6 +16961,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
           const t = previewTarget();
           if (t && previewExhibit(t) && t !== Rt) { try { Rt = t; } catch (e) {} }
           if (Qt) Qt.visible = false;        // 不要蓝色选中线框
+          if (stampShots < 12 && t) { stampShots++; try { previewIsolate(t); } catch (e) {} }   // 只留地板+转台
           if (Sn) Sn.hidden = true;          // 不要「C1 圆形展台」那张提示卡
         }
 
@@ -17166,6 +17191,11 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     };
 
     if (window.__SCENE_MODE === "model") {
+
+      // 展示时不需要导购等元件：这些小按钮一律不显示
+      const previewHide = document.createElement("style");
+      previewHide.textContent = "#gdFab,#gdTag,#gdBubble,#gdPanel,#visToolsBtn,#visTools,#card{display:none!important}";
+      document.head.appendChild(previewHide);
 
       // 模型异步加载：范围稳定前一直重算（此时不转），稳定后再开转台。
 

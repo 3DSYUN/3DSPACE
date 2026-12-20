@@ -252,7 +252,7 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
 
     bar += '<script src="/lang.js"></script>'
     data = (before + bar + f'<script type="application/json" id="hallState">{payload}</script>'
-            + f'<script nonce="{nonce}" id="__main">window.__PRESET={{locked:{str(mode!="edit").lower()}{bootmode}}};window.__SCENE_MODE={json.dumps(mode)};\n'
+            + f'<script nonce="{nonce}" id="__main">window.__PRESET={{locked:{str(mode!="edit").lower()}{bootmode}}};window.__SCENE_MODE={json.dumps(mode)};window.__PV_NO_GUIDE={"true" if "previewSpot" in config else "false"};\n'
             + 'const v2Local={data:new Map(),getItem(k){return this.data.get(k)??null},setItem(k,v){this.data.set(k,v)}};\n'
             + 'const startRoam=JSON.parse(document.getElementById("hallState").textContent).config.roam;if(startRoam)v2Local.setItem("roam_settings",JSON.stringify(startRoam));\n'
             + 'const startGuide=JSON.parse(document.getElementById("hallState").textContent).config.guide;if(startGuide)v2Local.setItem("guide_cfg_v1",JSON.stringify(startGuide));\n'
@@ -314,19 +314,21 @@ def public_hall(h, db, hid, *, company=None, nav=None):
 
 
 def asset_preview(h, db, aid, name=None, guest=False):
-    """单件素材预览（素材库 / 素材市场共用）：标准配置里把该素材挂到**中间那个圆形转台**（C4-1）。"""
+    """单件素材预览（素材库 / 素材市场共用）：只留"地面 + 正中旋转舞台"，展示时干净、不挡视线、加载更快。"""
     a = db.execute("select id,name,size,kind from media where id=?", (aid,)).fetchone()
     if not a:
         raise SceneError(404, "素材不存在。")
     cfg = json.loads((ROOT / "standard.json").read_text("utf-8"))
-    cfg["resources"] = {"C4-1": aid}          # 展厅正中的圆形展台：不被弧形墙挡住，预览一眼可见
-    # 预览台位坐标随配置下发：页面一进入就把镜头锁在这里，别让引擎先滑到旁边那个空盘。
-    for item in cfg.get("layout") or []:
-        if isinstance(item, dict) and item.get("instance") == "C4-1":
+    keep = {"C4-1"}                            # 只留正中的圆形展台（其余部件一律去掉）
+    cfg["layout"] = [it for it in (cfg.get("layout") or [])
+                     if isinstance(it, dict) and str(it.get("instance", "")) in keep]
+    cfg["resources"] = {"C4-1": aid}           # 展品挂在中间那个会转的圆台上
+    for item in cfg["layout"]:
+        if item.get("instance") == "C4-1":
             cfg["previewSpot"] = [item.get("x", 0), item.get("z", 0)]
             break
     g = cfg.get("guide") if isinstance(cfg.get("guide"), dict) else {}
-    g["show"] = False                         # 单件预览里不显示展厅自带的数字导购，免得和"展品本人"混在一起
+    g["show"] = False                          # 展示时不显示展厅自带导购
     cfg["guide"] = g
     scene_page(h, {"id": 0, "name": name or a["name"], "draft": json.dumps(cfg), "revision": 0, "logo": None},
                "model", [dict(a)], guest=guest)
