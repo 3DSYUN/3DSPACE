@@ -380,15 +380,15 @@ def style():
             '.mkCard p{margin:2px 0;color:#6e6e73;font-size:13px}'
             '.mkForm{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}'
             '.mkForm label{min-width:170px}'
-            '.mkFrame{width:100%;height:min(70vh,560px);border:0;border-radius:12px;background:#0f1116;display:block}'
+            '.mkThumbHalf{max-width:52%;margin:0 auto 6px}\n            .mkFrame{width:100%;height:min(70vh,560px);border:0;border-radius:12px;background:#0f1116;display:block}'
             '.mkInline{display:inline}.mkInline button{cursor:pointer}'
             '</style>')
 
 
-def _thumb(item, local):
+def _thumb(item, local, cls="mkThumb"):
     L = "/market" if local else ""
     if item["cover"]:
-        return f'<img class="mkThumb" loading="lazy" alt="" src="{L}/asset/{int(item["cover"])}">'
+        return f'<img class="{cls}" loading="lazy" alt="" src="{L}/asset/{int(item["cover"])}">'
     return ('<div class="mkThumb" style="display:flex;align-items:center;justify-content:center;'
             'color:#94a3b8;font-size:14px">暂无封面</div>')
 
@@ -454,7 +454,7 @@ def home_page(db, user, local, category="", search=""):
                       ("身份", "平台" if is_platform(user) else
                        ("素材提供者" if is_provider(db, user) else ("企业" if user else "访客")))])
             + ui.section("挑选素材",
-                         filters + (ui.grid(cards, cols=3, cls="mkCards") if cards else
+                         filters + (ui.grid(cards, cols=4, cls="mkCards") if cards else
                                     ui.hint("还没有已上架的条目。素材提供者可先注册账号，再到「我的作品」上架。")))
             + ui.actions(ui.btn("成为素材提供者", L + "/join", ghost=True) if not user else ""))
     return header(user, local, db) + style() + body
@@ -482,7 +482,7 @@ def item_page(db, user, local, item_id):
                    f'<td>{fmt_size(f["size"])}</td></tr>' for f in files)
     frame = ('<iframe class="mkFrame" title="3D 预览" loading="lazy" '
              f'src="{L}/view/{int(item["id"])}"></iframe>') if item["file_kind"] == "model" else ""
-    body = (ui.card(_thumb(item, local) + f'<h3>{ui.escape(item["title"])}</h3>'
+    body = (ui.card(_thumb(item, local, "mkThumb mkThumbHalf") + f'<h3>{ui.escape(item["title"])}</h3>'
                     + ui.pills([("分类", CATEGORY_NAMES[item["category"]]),
                                 ("授权", LICENSE_NAMES[item["license"]]),
                                 ("作者", item["author"] or "平台官方"),
@@ -516,7 +516,7 @@ def pack_page(db, user, local):
     body = (ui.pills([("已下载", str(len(rows))), ("占用", fmt_size(used))])
             + ui.section("我的背包",
                          ui.hint("从市场下载的素材已进入你的素材库（与上传的素材共用同一份空间配额），可在编辑器里直接使用。")
-                         + (ui.grid(cards, cols=3, cls="mkCards") if cards else ui.hint("背包是空的，去市场挑一件吧。")))
+                         + (ui.grid(cards, cols=4, cls="mkCards") if cards else ui.hint("背包是空的，去市场挑一件吧。")))
             + ui.actions(ui.btn("回市场继续挑", L + "/")))
     return header(user, local, db, title="我的背包") + style() + body
 

@@ -79,6 +79,7 @@ article.card>p{margin:0}
   .grid.cols-3{grid-template-columns:repeat(3,1fr)}
 }
 @media(min-width:1000px){.grid.cols-4{grid-template-columns:repeat(4,1fr)}}
+@media(min-width:820px) and (max-width:999px){.grid.cols-4{grid-template-columns:1fr 1fr}}   /* 平板：4 列网格降成 2 列 */
 
 /* 表单：控件高度不小于 44px，便于触控 */
 label{display:block;margin:10px 0;font-weight:600;color:#31456f}
