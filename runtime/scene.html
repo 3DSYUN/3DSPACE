@@ -16917,6 +16917,23 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
       try {
         if (window.__SCENE_MODE === "model") {
+          if (typeof Zt !== "undefined" && Zt) { try { Zt = null; } catch (e) {} }   // 取消引擎的镜头滑入
+          if (!previewCam.on) {
+            // 模型还没挂上去之前，先把镜头对着 previewSpot（旋转台），进入画面不会先跑到旁边的空盘上
+            let spot = null;
+            try { spot = JSON.parse(document.getElementById("hallState").textContent).config.previewSpot; } catch (e) {}
+            if (spot && Be && Ge) {
+              const c = new T(spot[0], 1.0, spot[1]);
+              const dir = new T(0.12, 0.20, 1).normalize();
+              Be.position.copy(c).add(dir.multiplyScalar(9));
+              Ge.target.copy(c);
+              Ge.update && Ge.update();
+              previewCam.p = Be.position.clone(); previewCam.t = c.clone(); previewCam.fov = Be.fov; previewCam.on = true;
+            }
+          }
+        }
+
+        if (window.__SCENE_MODE === "model") {
           const t = previewTarget();
           if (t && previewExhibit(t) && t !== Rt) { try { Rt = t; } catch (e) {} }
           if (Qt) Qt.visible = false;        // 不要蓝色选中线框
