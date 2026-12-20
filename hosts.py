@@ -1,8 +1,9 @@
 """按 Host 判断请求归属，支持「一个部署多个域名」。
 
-三种线上身份：
+四种线上身份：
   platform —— 配置里的规范地址（工作台：平台管理与企业登录）
   portal   —— 裸域与 www（行业门户）
+  market   —— market.<根域>（素材市场，独立站点）
   slug / domain —— 企业二级域名（acme.abc.com）或已验证的独立域名（showroom.acme.com）
 
 多域名是可选的：`base_domain` 为空时只有规范地址可用，行为与旧版完全一致。
@@ -20,7 +21,11 @@ RESERVED = {
     "ns2", "dns", "cdn", "static", "assets", "asset", "media", "img", "js", "css", "login",
     "logout", "health", "help", "support", "status", "blog", "shop", "store", "test", "dev",
     "staging", "demo", "docs", "library", "scene", "showroom", "account", "user", "m", "wap",
+    "market", "supplier", "studio",
 }
+
+# 素材市场的固定标签：market.<根域> 由平台自己用，不能被企业注册成二级域名。
+MARKET = "market"
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,30}[a-z0-9]")             # 2–32 位
 DOMAIN = re.compile(r"(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
@@ -71,6 +76,8 @@ def shape(host, external_origin="", base=""):
         return ("platform", None)
     base = base_domain(base)
     if base:
+        if name == MARKET + "." + base:
+            return ("market", None)
         if name in (base, "www." + base):
             return ("portal", None)
         if name.endswith("." + base):

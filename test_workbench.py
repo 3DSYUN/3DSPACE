@@ -24,6 +24,7 @@ import metrics
 import plans
 import portal
 import seo
+import struct
 import subprocess
 import sqlite3
 import tts
@@ -1339,6 +1340,7 @@ class HostsTest(unittest.TestCase):
         self.assertEqual(hosts.shape("abc.com", canonical, base), ("portal", None))
         self.assertEqual(hosts.shape("www.abc.com", canonical, base), ("portal", None))
         self.assertEqual(hosts.shape("acme.abc.com", canonical, base), ("slug", "acme"))
+        self.assertEqual(hosts.shape("market.abc.com", canonical, base), ("market", None))
         self.assertEqual(hosts.shape("a.b.abc.com", canonical, base), ("unknown", None))
         self.assertEqual(hosts.shape("portal.abc.com", canonical, base), ("unknown", None))
         # 不在根域下的一律先当作「可能是独立域名」，由调用方查库确认
@@ -1360,7 +1362,7 @@ class HostsTest(unittest.TestCase):
     def test_slug_and_domain_validation(self):
         for good in ("acme", "acme-2", "a1", "Acme"):
             self.assertTrue(hosts.valid_slug(good), good)
-        for bad in ("www", "portal", "assets", "a", "-acme", "acme-", "ac me", "ac_me", ""):
+        for bad in ("www", "portal", "assets", "market", "a", "-acme", "acme-", "ac me", "ac_me", ""):
             self.assertFalse(hosts.valid_slug(bad), bad)
         self.assertTrue(hosts.valid_public_domain("showroom.acme.com"))
         self.assertTrue(hosts.valid_public_domain("SHOWROOM.ACME.COM"))
@@ -1619,6 +1621,100 @@ class DomainTest(PilotServer):
         self.req("company-domain-remove", root, {"domain": "showroom.acme.test"}, 303, host="acme.abc.com")
         with w.database() as db:
             self.assertEqual(domains.domains_of(db, 1), [])
+
+
+def _glb():
+    """A minimal valid GLB 2.0 (embedded mesh, no external uri) accepted by library.inspect_file."""
+    doc = {"asset": {"version": "2.0"}, "meshes": [{"primitives": []}], "buffers": [{"byteLength": 4}]}
+    body = json.dumps(doc, separators=(",", ":")).encode()
+    pad = (-len(body)) % 4
+    chunk = len(body) + pad
+    return (struct.pack("<4sII", b"glTF", 2, 12 + 8 + chunk) + struct.pack("<II", chunk, 0x4E4F534A)
+            + body + b" " * pad)
+
+
+class MarketTest(PilotServer):
+    """素材市场：外部素材提供者供货、平台审核、企业下载进背包；企业不能上架。"""
+
+    def image(self):
+        buf = io.BytesIO()
+        Image.new("RGB", (16, 16), (10, 120, 200)).save(buf, "PNG")
+        return buf.getvalue()
+
+    def upload(self, who, name, data, mime):
+        _, body = self.request("library/upload", who, data, 200,
+                               headers={"X-Filename": name, "Content-Type": mime})
+        return json.loads(body)["id"]
+
+    def test_provider_supplies_and_tenant_downloads(self):
+        root = self.login("platform")
+        for name, login in (("Alpha", "alpha"), ("Bravo", "bravo")):
+            self.request("company", root, {"name": name, "login": login, "password": self.password}, 303)
+        alpha, bravo = self.login("alpha"), self.login("bravo")
+        with w.database() as db:
+            alpha_id = db.execute("select id from companies where name='Alpha'").fetchone()[0]
+            bravo_id = db.execute("select id from companies where name='Bravo'").fetchone()[0]
+        # 匿名可读市场首页
+        _, page = self.request("market")
+        self.assertIn("素材市场", page)
+        # 平台官方素材（company 0）：封面图片 + 源模型
+        cover = self.upload(root, "cover.png", self.image(), "image/png")
+        official = self.upload(root, "official.glb", _glb(), "model/gltf-binary")
+        # 提供者自助注册 → 未审核不能登录、不在企业列表
+        self.request("market/join", data={"name": "Star Studio", "login": "star",
+                                          "password": self.password}, status=200)
+        with w.database() as db:
+            pid = db.execute("select id from companies where kind='provider'").fetchone()[0]
+            self.assertLess(pid, 0)
+            self.assertIsNone(db.execute("select 1 from companies where id>0 and name='Star Studio'").fetchone())
+        self.request("login", data={"login": "star", "password": self.password}, status=401)
+        self.request("market/provider", root, {"company": pid, "action": "approve"}, 303)
+        star = self.login("star")
+        # 提供者上传自己的素材并上架 → 待审核，且不出现在目录里
+        pfile = self.upload(star, "supplier.glb", _glb(), "model/gltf-binary")
+        self.request("market/publish", star, {"category": "wall", "title": "模块化展墙",
+                                             "asset": pfile, "cover": "0", "license": "free"}, 303)
+        with w.database() as db:
+            item = db.execute("select id,status,company,author from market_items order by id desc").fetchone()
+        self.assertEqual(item["status"], "pending")
+        self.assertEqual(item["company"], pid)
+        self.assertNotIn("模块化展墙", self.request("market")[1])
+        # 平台审核通过 → 公开可见，可单独预览
+        self.request("market/item-action", root, {"item": item["id"], "action": "publish"}, 303)
+        self.assertIn("模块化展墙", self.request("market")[1])
+        self.assertIn("模块化展墙", self.request(f"market/item/{item['id']}")[1])
+        self.request(f"market/view/{item['id']}")                       # 单件 3D 预览页
+        _, view = self.request(f"market/view/{item['id']}")
+        self.assertIn("hallState", view)                               # 真正进了 3D 引擎页，而不是 404
+        # 企业下载 → 进背包 + 计入素材库配额
+        self.request("market/download", alpha, {"item": item["id"]}, 303)
+        with w.database() as db:
+            got = db.execute("select asset from market_downloads where item=? and company=?",
+                             (item["id"], alpha_id)).fetchone()
+            copied = db.execute("select company from media where id=?", (got["asset"],)).fetchone()[0]
+        self.assertEqual(copied, alpha_id)
+        self.assertIn("模块化展墙", self.request("market/pack", alpha)[1])
+        # 官方条目（平台 company 0）也能下架给企业
+        self.request("market/publish", root, {"category": "style", "title": "官方造型墙",
+                                              "asset": official, "cover": cover, "license": "free",
+                                              "action": "live"}, 303)
+        self.assertIn("官方造型墙", self.request("market")[1])
+        # 套餐：试用版不含市场下载；套餐类型必须匹配
+        self.request("assign-plan", root, {"company": bravo_id, "code": "trial"}, 303)
+        self.request("market/download", bravo, {"item": item["id"]}, 403)
+        self.request("assign-plan", root, {"company": alpha_id, "code": "provider_free"}, 400)
+
+    def test_provider_is_kept_out_of_the_enterprise_workbench(self):
+        root = self.login("platform")
+        self.request("market/join", data={"name": "Studio", "login": "studio",
+                                          "password": self.password}, status=200)
+        with w.database() as db:
+            pid = db.execute("select id from companies where kind='provider'").fetchone()[0]
+        self.request("market/provider", root, {"company": pid, "action": "approve"}, 303)
+        studio = self.login("studio")
+        self.request("workbench", studio, status=302)                    # 提供者被送回市场
+        self.request("hall", studio, {"name": "不该出现", "template": 1}, 403)
+        self.request("market/me", studio)                                # 提供者中心可用
 
 
 class TtsTest(PilotServer):

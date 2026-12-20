@@ -30,6 +30,7 @@ import metrics
 import i18n
 import package
 import tts
+import market
 import plans
 import portal
 import releases
@@ -129,6 +130,7 @@ def initialize():
         domains.migrate(db)
         domains.invalidate()
         metrics.migrate(db)
+        market.migrate(db)
 
 class Notice(Exception):
     def __init__(self, status, message):
@@ -303,7 +305,7 @@ def plans_panel(db):
     assigned = "".join(f'<p>{escape(r["name"])} · {escape(plans.limits(db, r["id"])["name"])}</p>'
                        for r in companies)
     pick = "".join(f'<option value="{p["code"]}">{escape(p["name"])}（{p["quota_mib"]} MiB）</option>'
-                   for p in plans.catalog(db))
+                   for p in plans.catalog(db, "tenant"))
     assign_block = ui.details(
         "套餐：给企业分配",
         (assigned or "暂无企业")
@@ -1446,7 +1448,9 @@ class Handler(BaseHTTPRequestHandler):
         external = (getattr(self.server, "external_origin", None) or "").lower()
         if cookie:
             secure = "; Secure" if external.startswith("https://") else ""
-            self.send_header("Set-Cookie", cookie + "; HttpOnly; SameSite=Strict; Path=/" + secure)
+            # 多域名：会话 Cookie 覆盖根域，企业/提供者在 market 子域登录后到工作台仍然有效。
+            shared = ("; Domain=." + BASE_DOMAIN) if BASE_DOMAIN else ""
+            self.send_header("Set-Cookie", cookie + "; HttpOnly; SameSite=Strict; Path=/" + shared + secure)
         if status == 303:
             self.send_header("Location", location or
                              ("/library" if self.path.startswith("/library/") else "/workbench"))
@@ -1539,7 +1543,7 @@ class Handler(BaseHTTPRequestHandler):
         token = hashlib.sha256((jar["sid"].value if "sid" in jar else "").encode()).hexdigest()
         cookie = None
         with database() as db:
-            user = db.execute("""select u.* from sessions s join users u on u.id=s.user
+            user = db.execute("""select u.*, c.kind as company_kind from sessions s join users u on u.id=s.user
                                  left join companies c on c.id=u.company where s.token=? and s.expires>?
                                  and u.enabled=1 and (u.company is null or c.enabled=1)""", (token, time.time())).fetchone()
             if self.host_kind == "slug":
@@ -1547,6 +1551,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not tenant:
                     raise Notice(404, "这个地址还没有对应的企业：请检查二级域名拼写，或回到行业门户浏览。")
                 self.tenant = tenant
+            if self.host_kind == "market" and (self.path == "/portal" or self.path.startswith("/portal/")):
+                return self.redirect("/")           # 市场站点不晒行业门户（门户资源在前面已处理）
             if self.path == "/portal" or self.path.startswith("/portal/"):
                 return portal.handle(self, db, user, post, BASE_DOMAIN)
             if not post and self.path == "/portal-admin":
@@ -1639,11 +1645,15 @@ class Handler(BaseHTTPRequestHandler):
             if post and self.path=="/portal-logo-dark":
                 portal.upload_brand(self,db,user,"logo-dark")
                 return self.reply(303,"",location="/portal-admin")
+            if not post and market.is_market_request(self.host_kind, self.path):
+                return market.get(self, db, user, local=(self.host_kind != "market"))
             if not post:
                 route = self.path.split("?", 1)[0]
                 if route not in ("/", "/workbench"):
                     raise Notice(404, "页面不存在。")
                 if route == "/workbench":
+                    if user and user["company_kind"] == "provider":
+                        return self.redirect("/market/me")
                     if not user:
                         return self.reply(200, login_page(db), body_class="login-entry",
                                           seo={"title": f'登录 · {BRAND["product_name"]}',
@@ -1670,6 +1680,10 @@ class Handler(BaseHTTPRequestHandler):
                 data = dict((k,v[0]) for k,v in parse_qs(self.read_body(int(size)).decode(), max_num_fields=64).items())
             except ValueError:
                 raise Notice(400, "表单格式不正确。") from None
+            if user and user["company_kind"] == "provider" and not (
+                    self.path in ("/login", "/logout") or self.path.startswith("/library/")
+                    or market.is_market_request(self.host_kind, self.path)):
+                raise Notice(403, "素材提供者账号只能使用「素材市场」。")
             if self.path == "/login":
                 login = field(data, "login", 48)
                 row = db.execute("""select u.* from users u left join companies c on c.id=u.company
@@ -1708,6 +1722,8 @@ class Handler(BaseHTTPRequestHandler):
                 manage_domains(db,user,self.path,data)
             elif self.path in ("/package-apply","/package-decide"):
                 package_manage(db,user,self.path,data)
+            elif market.is_market_request(self.host_kind, self.path):
+                return market.post(self,db,user,data,local=(self.host_kind!="market"))
             else:
                 create_record(db,user,self.path[1:],data)
         login_home = "/" if self.tenant else "/portal"
@@ -1717,7 +1733,7 @@ class Handler(BaseHTTPRequestHandler):
         self._body_read = 0
         try:
             self.handle_request(post)
-        except (Notice,scene.SceneError,library.LibraryError,portal.PortalError) as e:
+        except (Notice,scene.SceneError,library.LibraryError,portal.PortalError,market.MarketError) as e:
             self.fail(post, e.status, section("操作未完成", escape(e) + ' <a href="/workbench">返回工作台</a>'))
         except sqlite3.IntegrityError:
             self.fail(post, 409, section("无法保存", '名称或账号重复，或所选项目已不存在。<a href="/workbench">返回</a>'))

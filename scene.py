@@ -313,13 +313,23 @@ def public_hall(h, db, hid, *, company=None, nav=None):
     return scene_page(h, row, "live", assets, portal=True, nav=nav, base_guide=bases.guide(db))
 
 
-def model_preview(h,db,user,aid):
-    a=db.execute("select id,name,size,kind from media where id=? and company=? and kind='model'",(aid,user["company"])).fetchone()
+def asset_preview(h, db, aid, name=None):
+    """单件素材预览（素材库 / 素材市场共用）：标准配置里把该素材挂到 C1-1。"""
+    a = db.execute("select id,name,size,kind from media where id=?", (aid,)).fetchone()
     if not a:
-        raise SceneError(404,"模型不存在。")
-    cfg=json.loads((ROOT/"standard.json").read_text("utf-8"))
-    cfg["resources"]={"C1-1":aid}
-    scene_page(h,{"id":0,"name":a["name"],"draft":json.dumps(cfg),"revision":0,"logo":None},"model",[dict(a)])
+        raise SceneError(404, "素材不存在。")
+    cfg = json.loads((ROOT / "standard.json").read_text("utf-8"))
+    cfg["resources"] = {"C1-1": aid}
+    scene_page(h, {"id": 0, "name": name or a["name"], "draft": json.dumps(cfg), "revision": 0, "logo": None},
+               "model", [dict(a)])
+
+
+def model_preview(h, db, user, aid):
+    a = db.execute("select id,name,size,kind from media where id=? and company=? and kind='model'",
+                   (aid, user["company"])).fetchone()
+    if not a:
+        raise SceneError(404, "模型不存在。")
+    asset_preview(h, db, aid, a["name"])
 
 def checked_config(raw):
     def check(v):
