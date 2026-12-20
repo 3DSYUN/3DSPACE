@@ -57,6 +57,9 @@ python maintenance.py create-platform-admin <登录名>
 # 4) 自检
 python -m unittest discover      # Python
 node --test                      # JS（需在 Windows 上跑，用到 runtime/scene.html）
+
+# 5) 打离线一体包（给无网现场用：解压后双击 Start.cmd 即可）
+python tools/build_offline_package.py --version v4.1.1
 ```
 
 常用参数：`--data-dir`（数据目录）、`--port` / `--host`、`--origin http://你的域名`（对外地址）、`--no-browser`（服务器上不弹浏览器）、`--https-origin`（反向代理下启用 Secure Cookie）。
@@ -84,7 +87,7 @@ node --test                      # JS（需在 Windows 上跑，用到 runtime/s
 - **V4.1（当前）**：素材市场（提供者注册+审核+上架、企业下载与背包、单件 3D 展示、套餐联动），以及**授权白名单**、**从市场放入展厅**、**版本迭代提醒**、**评分与检索排序**（均已实现）。
 - **后续**：编辑器内直接取用、更多设备与画质档位、离线包增量更新。
 
-> 迭代方式：每个版本打 tag + 重建离线包（`dist/`），并保持 **116+ 自动化测试全绿**。
+> 迭代方式：每个版本打 tag，用 `tools/build_offline_package.py` 重建离线包（产物在 `dist/`，不打进仓库），并保持 **126 项 Python + 7 项 JS 自动化测试全绿**（GitHub Actions 每次推送/PR 都跑）。
 
 ## 六、目录结构 / Layout
 
@@ -93,6 +96,7 @@ workbench.py  portal.py  market.py  scene.py  library.py   # 服务端（路由 
 bases.py  plans.py  domains.py  tts.py  package.py          # 基础库 / 套餐 / 域名 / 在线语音 / 离线包
 ui.py  i18n.py  metrics.py  maintenance.py                  # 界面 / 中英切换 / 统计 / 运维
 runtime/scene.html  runtime/ktx2|hdri|rocketbox|fonts       # 3D 运行时与随包资源
+tools/build_offline_package.py  tools/issue-license.py      # 离线打包 / 许可证签发工具
 deploy/  config/                                            # 部署脚本与配置示例
 docs/img/                                                   # README 截图
 ```
@@ -126,6 +130,7 @@ pip install pillow
 python workbench.py                          # http://127.0.0.1:8092
 python maintenance.py create-platform-admin <login>
 python -m unittest discover && node --test   # tests
+python tools/build_offline_package.py        # offline package (unzip, run Start.cmd)
 ```
 
 Options: `--data-dir`, `--port/--host`, `--origin http://your-domain`, `--no-browser`, `--https-origin`. See [config/showroom.ini.example](config/showroom.ini.example) and [deploy/](deploy).
