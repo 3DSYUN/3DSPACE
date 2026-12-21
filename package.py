@@ -16,6 +16,7 @@ import re
 import zipfile
 from pathlib import Path
 
+import bases
 import releases
 import scene
 import ui
@@ -210,7 +211,9 @@ def media_rows(db, hall):
 def build(db, company, hall):
     """Return (zip bytes, safe filename). Raises scene.SceneError for 404 / 403."""
     row, assets = scene.hall_live(db, hall, company=company)
-    document, _policy = scene.scene_html(None, row, "live", assets, portal=True, nav=OFFLINE_NAV)
+    document, _policy = scene.scene_html(None, row, "live", assets, portal=True, nav=OFFLINE_NAV,
+                                          company=scene.hall_company_name(db, hall),
+                                          base_entrance=bases.entrance(db))
     # 在线页面用 ../assets/ 是为了从 /portal/hall/<id> 回到 /portal/assets/；
     # 离线包解压后 index.html 就躺在 assets/ 旁边，用相对路径才能「双击直接打开」。
     document = offline_paths(document)

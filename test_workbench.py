@@ -40,7 +40,7 @@ class PilotServer(unittest.TestCase):
         w.DB = Path(tmp.name) / "pilot.sqlite3"
         self.addCleanup(setattr, w, "DB", old)
         w.initialize()
-        self.password = "a temporary test password"
+        self.password = "pass-123456"
         with w.database() as db:
             w.add_user(db, "platform", self.password, "platform")
         self.server = w.ThreadingHTTPServer(("127.0.0.1", 0), w.Handler)
@@ -387,6 +387,37 @@ class PilotTest(PilotServer):
             draft = json.loads(db.execute("select draft from halls where company=1").fetchone()[0])
         self.assertEqual((draft.get("v3") or {}).get("glass"), "frosted")
 
+    def test_base_library_entrance_text_is_inherited(self):
+        """基础库：入口门头「公司名称立体字」的大小/立体度可设，新建模板继承；企业不能改。"""
+        import bases
+        root = self.login("platform")
+        self.request("base", root, {"entrance_form": "1", "entrance_use": "1",
+                                    "entrance_size": "420", "entrance_depth": "120"}, 303)
+        with w.database() as db:
+            ent = (bases.config(db) or {}).get("entrance") or {}
+        self.assertEqual(ent.get("size"), 0.42)
+        self.assertEqual(ent.get("depth"), 0.12)
+        self.assertIs(ent.get("use"), True)
+        page = self.request("base", root)[1]
+        self.assertIn("entrance_size", page)
+        self.assertIn("公司名称立体字", page)
+        # 取消勾选「显示」：仍记住大小/立体度，只关显示
+        self.request("base", root, {"entrance_form": "1", "entrance_size": "300",
+                                    "entrance_depth": "80"}, 303)
+        with w.database() as db:
+            ent = (bases.config(db) or {}).get("entrance") or {}
+        self.assertIs(ent.get("use"), False)
+        self.assertEqual(ent.get("size"), 0.30)
+        # 新建模板（standard 源）继承基础库的入口文字设定
+        self.request("template", root, {"name": "Entrance Hall", "description": "e", "source": "standard"}, 303)
+        with w.database() as db:
+            cfg = json.loads(db.execute("select config from templates order by id desc limit 1").fetchone()[0])
+        self.assertEqual((cfg.get("entrance") or {}).get("size"), 0.30)
+        # 企业不能改基础库
+        self.request("company", root, {"name": "beta", "login": "beta", "password": self.password}, 303)
+        beta = self.login("beta")
+        self.request("base", beta, {"entrance_form": "1", "entrance_size": "500"}, status=403)
+
     def test_company_application_approved_and_rejected(self):
         """匿名提交企业申请；平台审核通过会开通企业并写入资料、创建管理员账号。"""
         root = self.login("platform")
@@ -405,8 +436,8 @@ class PilotTest(PilotServer):
         # 2) 后台能看到；匿名不能审核；重复提交 409；邮箱格式校验
         self.assertIn("申请人公司", self.request("workbench", root)[1])
         self.request("company-apply", "", {"id": str(app["id"]), "action": "approve", "login": "x"}, 403)
-        self.request("join", "", {"name": "申请人公司", "contact": "张工"}, 409)
-        self.request("join", "", {"name": "别家公司", "contact": "李工", "email": "bad"}, 400)
+        self.request("join", "", {"name": "申请人公司", "contact": "张工", "phone": "13800000001"}, 409)
+        self.request("join", "", {"name": "别家公司", "contact": "李工", "phone": "13800000002", "email": "bad"}, 400)
         # 3) 通过：建企业 + 管理员 + 资料（联系人来自申请，未发布到门户）
         out = self.request("company-apply", root, {"id": str(app["id"]), "action": "approve",
                                                    "name": "申请人公司", "login": "applicant",
@@ -426,7 +457,7 @@ class PilotTest(PilotServer):
         applicant = self.login("applicant")
         self.assertIn("申请人公司", self.request("workbench", applicant)[1])
         # 4) 自动生成密码：只在审核结果里显示一次，可用它登录
-        self.request("join", "", {"name": "自动密码公司", "contact": "王工"}, 200)
+        self.request("join", "", {"name": "自动密码公司", "contact": "王工", "phone": "13800000003"}, 200)
         with w.database() as db:
             aid2 = db.execute("select id from applications where name='自动密码公司'").fetchone()[0]
         out2 = self.request("company-apply", root, {"id": str(aid2), "action": "approve",
@@ -438,7 +469,7 @@ class PilotTest(PilotServer):
                                                     "password": pwd.group(1)}, status=303)
         self.request("workbench", cookie, status=200)
         # 5) 驳回：企业不会被创建
-        self.request("join", "", {"name": "驳回公司", "contact": "李工"}, 200)
+        self.request("join", "", {"name": "驳回公司", "contact": "李工", "phone": "13800000004"}, 200)
         with w.database() as db:
             aid3 = db.execute("select id from applications where name='驳回公司'").fetchone()[0]
         out3 = self.request("company-apply", root, {"id": str(aid3), "action": "reject",
@@ -454,6 +485,68 @@ class PilotTest(PilotServer):
         with w.database() as db:
             self.assertEqual(db.execute("select contact from company_profiles where company=1").fetchone()[0],
                              "补全联系人")
+
+    def test_join_phone_required_and_login_by_phone(self):
+        """申请加入：手机号必填；提交后弹窗脚本；通过后可用手机号登录，密码留空=初始 123456。"""
+        root = self.login("platform")
+        self.request("join", "", {"name": "手机必填公司", "contact": "张工"}, 400)          # 缺手机号被拒
+        _, done = self.request("join", "", {"name": "手机必填公司", "contact": "张工",
+                                            "phone": "13900000001"}, 200)
+        self.assertIn("join.js", done)                 # 「申请已提交」页带弹窗脚本
+        self.request("join.js")                        # 同源弹窗脚本可访问
+        with w.database() as db:
+            aid = db.execute("select id from applications where name='手机必填公司'").fetchone()[0]
+        self.request("company-apply", root, {"id": str(aid), "action": "approve",
+                                             "name": "手机必填公司"}, 200)   # 登录名/密码都留空
+        with w.database() as db:
+            u = db.execute("""select login,phone from users where company=
+                              (select id from companies where name='手机必填公司')""").fetchone()
+            self.assertEqual(u["phone"], "13900000001")
+        byphone = self.request("login", data={"login": "13900000001", "password": "123456"}, status=303)[0]
+        self.request("workbench", byphone, status=200)
+
+    def test_phone_editable_and_login_by_phone(self):
+        """企业管理员可给账号补/改手机号（不退出登录），平台也能改；之后可用手机号登录。"""
+        root = self.login("platform")
+        self.request("company", root, {"name": "手机编辑公司", "login": "phonedit",
+                                       "password": self.password}, 303)
+        admin = self.login("phonedit")
+        with w.database() as db:
+            uid = db.execute("select id from users where login='phonedit'").fetchone()[0]
+            self.assertEqual(db.execute("select phone from users where id=?", (uid,)).fetchone()[0], "")
+        self.request("account", admin, {"id": str(uid), "action": "phone", "phone": "13612345678"}, 303)
+        self.request("workbench", admin, status=200)                  # 改自己手机号不清会话
+        byphone = self.request("login", data={"login": "13612345678", "password": self.password}, status=303)[0]
+        self.request("workbench", byphone, status=200)
+        self.request("account", admin, {"id": str(uid), "action": "phone", "phone": "abc"}, 400)
+        self.request("account", root, {"id": str(uid), "action": "phone", "phone": "13700001111"}, 303)
+        uni = self.request("login", data={"login": "13700001111", "password": self.password}, status=303)[0]
+        self.request("workbench", uni, status=200)
+        self.request("login", data={"login": "13612345678", "password": self.password}, status=401)
+
+    def test_premium_template_charges_points_on_hall_creation(self):
+        """高级模板：企业用它新建展厅时扣对应积分；余额不足则拒绝。"""
+        root = self.login("platform")
+        self.request("company", root, {"name": "点企", "login": "pts", "password": self.password}, 303)
+        self.request("template", root, {"name": "高级厅模板", "description": "p", "source": "standard",
+                                        "premium": "1", "points": "40"}, 303)
+        self.publish_template(root)
+        with w.database() as db:
+            tid = db.execute("select id from templates order by id desc limit 1").fetchone()[0]
+            cid = db.execute("select id from companies where name='点企'").fetchone()[0]
+            self.assertEqual(int(db.execute("select points from templates where id=?", (tid,)).fetchone()[0]), 40)
+        self.request("grant", root, {"company": cid, "template": tid, "mode": "allow"}, 303)
+        pts = self.login("pts")
+        with w.database() as db:                       # 清空余额 → 不足，拒绝建展厅
+            w.points.add(db, cid, -w.points.balance(db, cid), "adjust", "test")
+        self.request("hall", pts, {"name": "高级展厅", "template": tid}, 403)
+        with w.database() as db:                       # 充到刚好 40 → 扣费成功
+            w.points.add(db, cid, 40, "adjust", "test")
+        self.request("hall", pts, {"name": "高级展厅", "template": tid}, 303)
+        with w.database() as db:
+            self.assertEqual(w.points.balance(db, cid), 0)
+            self.assertEqual(db.execute("select count(*) from point_log where company=? and service='template'",
+                                        (cid,)).fetchone()[0], 1)
 
     def test_failed_creation_and_session_boundary(self):
         root = self.login("platform")
@@ -667,10 +760,10 @@ class PilotTest(PilotServer):
         self.request("login",data={"login":"visitor","password":self.password},status=401)
         self.request("account",a,dict(disable,action="enable"),303)
         m=self.login("visitor")
-        self.request("account",a,dict(disable,action="reset",password="another temporary password"),303)
+        self.request("account",a,dict(disable,action="reset",password="reset-pass-1"),303)
         self.request("scene/1-live",m,status=401)
         self.request("login",data={"login":"visitor","password":self.password},status=401)
-        self.request("login",data={"login":"visitor","password":"another temporary password"},status=303)
+        self.request("login",data={"login":"visitor","password":"reset-pass-1"},status=303)
         self.request("company-state",root,{"id":1,"action":"disable"},303)
         self.request("member",a,{"login":"test","password":self.password},403)
         self.request("login",data={"login":"alpha","password":self.password},status=401)
@@ -1773,6 +1866,64 @@ def _glb():
             + body + b" " * pad)
 
 
+class SandTableConfigTest(unittest.TestCase):
+    """沙盘内容状态（预设场景 / 隐藏图层 / 自定义模型素材）的配置校验。"""
+
+    def setUp(self):
+        self.base = json.loads((w.ROOT / "standard.json").read_text("utf-8"))
+
+    def check(self, **changes):
+        return w.scene.checked_config(json.dumps(dict(self.base, **changes)).encode())
+
+    def test_presets_and_hidden_layers_round_trip(self):
+        for preset in ("default", "industry", "green", "custom", "none"):
+            cfg, refs = self.check(sandTables={"F6-1": {"preset": preset, "hidden": ["roads", "green"]}})
+            self.assertEqual(cfg["sandTables"]["F6-1"], {"preset": preset, "hidden": ["roads", "green"]})
+            self.assertEqual(refs, {})
+        cfg, refs = self.check(sandTables={"F6-1": {"preset": "green"}})
+        self.assertEqual(cfg["sandTables"]["F6-1"]["preset"], "green")
+
+    def test_custom_model_reference(self):
+        cfg, refs = self.check(resources={"F6-1": 7}, sandTables={"F6-1": {"preset": "custom"}})
+        self.assertEqual(refs, {"F6-1": 7})
+        cfg, refs = self.check(resources={"C1-1": 7, "badge": 8})
+        self.assertEqual(refs, {"C1-1": 7, "badge": 8})
+
+    def test_invalid_sand_tables_rejected(self):
+        for bad in ({"F6-1": {"preset": "desert"}}, {"F6-1": {"hidden": ["roads", "sky"]}},
+                    {"F6-1": {"preset": "green", "hidden": "roads"}}, {"F7-1": {"preset": "green"}},
+                    {"F6-0": {"preset": "green"}}, {"F6": {"preset": "green"}},
+                    {"F6-1": "green"}, "green", [], {"F6-1": {"preset": "green", "hidden": ["roads"] * 6}}):
+            with self.assertRaises(w.scene.SceneError, msg=repr(bad)):
+                self.check(sandTables=bad)
+
+
+class SandTableBindingTest(PilotServer):
+    """沙盘自定义模型走 resources.F6-1：只允许模型，且只有沙盘席位接受模型。"""
+
+    def test_model_binds_to_sand_table_only(self):
+        root = self.login("platform")
+        self.request("company", root, {"name": "alpha", "login": "alpha", "password": self.password}, 303)
+        a = self.login("alpha")
+        self.request("template", root, {"name": "Template", "description": "Example", "source": "standard"}, 303)
+        self.publish_template(root)
+        self.request("grant", root, {"company": 1, "template": 1, "mode": "allow"}, 303)
+        self.request("hall", a, {"template": 1, "name": "Hall"}, 303)
+        with w.database() as db:
+            aid = w.library.store(db, 1, "sand.glb", "model", "model/gltf-binary", _glb())
+        cfg = json.loads((w.ROOT / "standard.json").read_text("utf-8"))
+
+        def bind(ref, rev, status, **extra):
+            return self.request("scene/2-config", a, json.dumps(dict(cfg, resources=ref, **extra)).encode(), status, rev=rev)
+
+        bind({"F6-1": aid}, 0, 200, sandTables={"F6-1": {"preset": "custom"}})
+        bind({"F5-1": aid}, 1, 400)                                   # 会议桌不是模型席位
+        bind({"F6-1": aid}, 1, 400, sandTables={"F6-1": {"preset": "desert"}})
+        with w.database() as db:
+            slots = [r[0] for r in db.execute("select slot from placements where hall=2 and version='draft'")]
+        self.assertIn("F6-1", slots)
+
+
 class MarketTest(PilotServer):
     """素材市场：外部素材提供者供货、平台审核、企业下载进背包；企业不能上架。"""
 
@@ -1810,6 +1961,11 @@ class MarketTest(PilotServer):
         self.request("login", data={"login": "star", "password": self.password}, status=401)
         self.request("market/provider", root, {"company": pid, "action": "approve"}, 303)
         star = self.login("star")
+        # 上架页：既可从素材库选，也可直接上传（同源脚本可访问）
+        _, me = self.request("market/me", star)
+        self.assertIn('data-upload-target="asset"', me)
+        self.assertIn("/upload.js", me)
+        self.request("market/upload.js", star)
         # 提供者上传自己的素材并上架 → 待审核，且不出现在目录里
         pfile = self.upload(star, "supplier.glb", _glb(), "model/gltf-binary")
         self.request("market/publish", star, {"category": "wall", "title": "模块化展墙",
@@ -2355,6 +2511,10 @@ class PackageTest(PilotServer):
         _, edit = self.request("scene/7-edit", alpha)
         self.assertNotIn('id="visToolsBtn"', edit)
         self.assertIn('data-lang-toggle', edit)
+        # 编辑器「布置素材」面板：既要能选素材库，也要能直接从本地上传
+        self.assertIn('id="resourceFile"', edit)
+        self.assertIn('id="resourceUpload"', edit)
+        self.assertIn("直接上传", edit)
 
 
 class SeoTest(PortalSeedMixin, PilotServer):
@@ -2742,7 +2902,7 @@ class CommercialTest(unittest.TestCase):
         old = w.DB
         w.DB = target
         self.addCleanup(setattr, w, "DB", old)
-        password = "a temporary test password"
+        password = "pass-123456"
 
         def run():
             with contextlib.redirect_stdout(io.StringIO()), \
@@ -2772,7 +2932,7 @@ class CommercialTest(unittest.TestCase):
         self.assertIn("create-platform-admin", out.getvalue())
         with w.database() as db:
             self.assertEqual(db.execute("select count(*) from users").fetchone()[0], 0)
-        env = {"SHOWROOM_ADMIN_LOGIN": "root", "SHOWROOM_ADMIN_PASSWORD": "a temporary test password"}
+        env = {"SHOWROOM_ADMIN_LOGIN": "root", "SHOWROOM_ADMIN_PASSWORD": "pass-123456"}
         with w.database() as db, mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(io.StringIO()):
             w.ensure_platform_admin(db, False)
             w.ensure_platform_admin(db, True)  # already present: must not prompt or duplicate

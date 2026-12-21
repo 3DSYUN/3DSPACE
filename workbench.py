@@ -78,7 +78,7 @@ DB = DATA_DIR / "workbench.sqlite3"
 TTS_CACHE = DATA_DIR / "tts-cache"
 HOST = _SETTINGS["server"]["host"] or "127.0.0.1"
 PORT = port_default()
-BUILD_ID = "showroom-v4.3.0-20261220"
+BUILD_ID = "showroom-v4.4.0-20261221"
 URL = f"http://127.0.0.1:{PORT}"
 
 def log(message):
@@ -99,9 +99,11 @@ create table if not exists companies(id integer primary key,name text unique not
   name_en text not null default '');
 create table if not exists users(id integer primary key,login text unique collate nocase not null,
  password text not null, role text not null, company integer references companies,
+ phone text not null default '',
  check((role='platform' and company is null) or (role in ('admin','member') and company is not null)));
 create table if not exists sessions(token text primary key,user integer references users,expires integer not null);
-create table if not exists templates(id integer primary key,name text unique not null,description text not null,config text not null);
+create table if not exists templates(id integer primary key,name text unique not null,description text not null,config text not null,
+ premium integer not null default 0,points integer not null default 0);
 create table if not exists grants(company integer references companies,template integer references templates,primary key(company,template));
 create table if not exists halls(id integer primary key,company integer references companies not null,
  template integer references templates not null,name text not null,draft text not null,unique(company,name));
@@ -138,6 +140,12 @@ def initialize():
     with database() as db:
         db.execute("pragma journal_mode=wal")
         db.executescript(SCHEMA)
+        # 增量迁移（老库补列）：手机号 / 高级模板标记与积分价
+        for table, column, spec in (("users", "phone", "text not null default ''"),
+                                    ("templates", "premium", "integer not null default 0"),
+                                    ("templates", "points", "integer not null default 0")):
+            if column not in {r[1] for r in db.execute(f"pragma table_info({table})")}:
+                db.execute(f"alter table {table} add column {column} {spec}")
         # 待审核的公司名唯一：防并发重复提交（历史数据已有重复时忽略，不影响启动）
         try:
             db.execute("create unique index if not exists applications_pending_name "
@@ -182,18 +190,18 @@ def digest(password, salt):
     return hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=16384, r=8, p=1).hex()
 
 def password_hash(password):
-    if not 12 <= len(password) <= 128:
-        raise Notice(400, "密码长度须为 12–128 个字符。")
+    if not 6 <= len(password) <= 12:
+        raise Notice(400, "密码长度须为 6–12 个字符。")
     salt = secrets.token_hex(16)
     return salt + ":" + digest(password, salt)
 
-def add_user(db, login, password, role, company=None):
+def add_user(db, login, password, role, company=None, phone=""):
     if company == studio.COMPANY:
         raise Notice(400,"平台设计室不能创建企业账号。")
     if not re.fullmatch(r"[A-Za-z0-9_.-]{3,48}", login):
         raise Notice(400, "账号需为 3–48 位英文字母、数字、点、横线或下划线。")
-    db.execute("insert into users(login,password,role,company) values(?,?,?,?)",
-               (login, password_hash(password), role, company))
+    db.execute("insert into users(login,password,role,company,phone) values(?,?,?,?,?)",
+               (login, password_hash(password), role, company, (phone or "").strip()[:40]))
 
 def escape(x):
     return html.escape(str(x), quote=True)
@@ -211,20 +219,26 @@ def section(title, content):
     return ui.section(title, content)
 
 def account_fields():
-    return input_box("login", "登录账号", limit=48) + input_box("password", "密码（至少 12 位）", "password", 128)
+    return (input_box("login", "登录账号", limit=48)
+            + input_box("password", "密码（6–12 位）", "password", 12)
+            + input_box("phone", "手机号（可选，也可用手机号登录）", limit=40))
 
 def operations_panel(db,user):
     platform=user["role"]=="platform"
     targets=db.execute("""select u.id,c.name || ' / ' || u.login || ' · ' ||
         case when u.role='admin' then '管理员' else '会员' end ||
+        ' · ' || coalesce(nullif(u.phone,''),'未设手机号') ||
         case when u.enabled=0 then '（停用）' else '' end as name
         from users u join companies c on u.company=c.id
-        where c.id>0 and (? or (u.company=? and u.role='member')) order by c.name,u.login""",(platform,user["company"])).fetchall()
+        where c.id>0 and (? or (u.company=? and (u.role='member' or u.id=?))) order by c.name,u.login""",
+        (platform,user["company"],user["id"])).fetchall()
     body=""
     if targets:
         select=options("id","账号",targets)
         body+=form("account",select+'<select name="action"><option value="disable">停用并退出登录</option><option value="enable">重新启用</option></select>',"确认账号状态")
-        body+=form("account",select+'<input type="hidden" name="action" value="reset">'+input_box("password","新密码（至少 12 位）","password",128),"重置密码并退出原会话")
+        body+=form("account",select+'<input type="hidden" name="action" value="reset">'+input_box("password","新密码（6–12 位）","password",12),"重置密码并退出原会话")
+        body+=form("account",select+'<input type="hidden" name="action" value="phone">'
+                   +input_box("phone","手机号（可作登录名；留空清除）",limit=40),"保存手机号")
     if platform:
         companies=db.execute("""select id,name || case when enabled=0 then '（停用）' else '' end as name from companies where id>0 order by name""").fetchall()
         if companies:
@@ -271,16 +285,25 @@ def operate(db,user,path,data):
         return
     if path=="/account":
         r=db.execute("select * from users where id=? and role!='platform' and company>0",(target,)).fetchone()
-        if not r or (user["role"]!="platform" and (r["company"]!=user["company"] or r["role"]!="member")):
+        if not r or (user["role"]!="platform" and
+                     (r["company"]!=user["company"] or (r["role"]!="member" and r["id"]!=user["id"]))):
             raise Notice(403,"此账号不在管理范围内。")
+        label={"reset":"重置密码","disable":"停用账号","enable":"启用账号"}.get(action)
         if action=="reset":
             db.execute("update users set password=? where id=?",(password_hash(data.get("password","")),target))
         elif action in ("enable","disable"):
             db.execute("update users set enabled=? where id=?",(action=="enable",target))
+        elif action=="phone":
+            phone=(data.get("phone") or "").strip()
+            if phone and not re.fullmatch(r"[0-9+\-\s]{6,20}", phone):
+                raise Notice(400,"手机号需为 6–20 位数字，可含 +、- 或空格。")
+            db.execute("update users set phone=? where id=?",(phone[:40],target))
+            label="修改手机号"
         else:
             raise Notice(400,"无效的账号操作。")
-        db.execute("delete from sessions where user=?",(target,))
-        releases.audit(db,r["company"],user["login"],{"reset":"重置密码","disable":"停用账号","enable":"启用账号"}[action],r["login"])
+        if action!="phone":
+            db.execute("delete from sessions where user=?",(target,))
+        releases.audit(db,r["company"],user["login"],label,r["login"])
         return
     if user["role"]!="platform":
         raise Notice(403,"仅平台管理员可管理企业。")
@@ -289,7 +312,7 @@ def operate(db,user,path,data):
         raise Notice(404,"企业不存在。")
     if path=="/new-admin":
         login=field(data,"login",48)
-        add_user(db,login,data.get("password",""),"admin",target)
+        add_user(db,login,data.get("password",""),"admin",target,phone=data.get("phone",""))
         releases.audit(db,target,user["login"],"添加企业管理员",login)
     elif action in ("enable","disable"):
         db.execute("update companies set enabled=? where id=?",(action=="enable",target))
@@ -726,7 +749,7 @@ def login_page(db):
     return ('<div class="login-card">' + brand
             + '<h1>登录展厅</h1>'
             + ui.hint(f'{BRAND["workbench_name"]}：请使用企业账号登录。')
-            + form("login", input_box("login", "账号", limit=48)
+            + form("login", input_box("login", "账号 / 手机号", limit=48)
                    + input_box("password", "密码", "password", 128), "登录")
             + '<p class="muted" style="margin-top:14px">还没有账号？'
               '<a href="/join">企业申请加入</a> · 平台审核通过后即可登录</p>'
@@ -811,9 +834,63 @@ def preview_page(db, user, hid):
     return body
 
 
+def registration_section(db, company):
+    """企业登录后展示申请加入时填写并经平台审核确认的基础信息。"""
+    co = db.execute("select name from companies where id=?", (company,)).fetchone()
+    prof = dict(portal.profile(db, company) or {})
+    app_row = db.execute("""select * from applications where company=?
+                            order by case when status='approved' then 0 else 1 end, id desc limit 1""",
+                         (company,)).fetchone()
+    app = dict(app_row) if app_row else {}
+    def names(table, ids):
+        ids = [int(i) for i in ids]
+        if not ids:
+            return []
+        marks = ",".join("?" * len(ids))
+        return [r[0] for r in db.execute(
+            f"select name from {table} where id in ({marks}) order by sort,name", ids)]
+    category = ""
+    if prof.get("category"):
+        row = db.execute("select name from categories where id=?", (prof["category"],)).fetchone()
+        category = row[0] if row else ""
+    if not category and app.get("categories"):
+        category = "、".join(id_names(db, "categories", app["categories"]))
+    scens = names("scenarios", portal.company_scenarios(db, company))
+    if not scens and app.get("scenarios"):
+        scens = id_names(db, "scenarios", app["scenarios"])
+    sols = names("solutions", portal.company_solutions(db, company))
+    if not sols and app.get("solutions"):
+        sols = id_names(db, "solutions", app["solutions"])
+    region_id = prof.get("region") or app.get("region")
+    region = portal.region_label(db, region_id) if region_id else ""
+    fields = [
+        ("公司名称", co[0] if co else (app.get("name") or "")),
+        ("联系人", prof.get("contact") or app.get("contact") or ""),
+        ("手机号", prof.get("phone") or app.get("phone") or ""),
+        ("邮箱", app.get("email") or ""),
+        ("所在地区", region),
+        ("展馆分类", category),
+        ("应用场景", "、".join(scens)),
+        ("解决方案", "、".join(sols)),
+        ("企业简介", prof.get("summary") or app.get("summary") or ""),
+    ]
+    detail = "".join(f'<p><b>{escape(label)}</b>：{escape(value or "（未填）")}</p>'
+                     for label, value in fields)
+    meta = []
+    if app:
+        meta.append(f'申请提交 {escape(app.get("created") or "")} UTC')
+        if app.get("decided"):
+            meta.append(f'审核 {escape(app.get("decided"))} UTC · {escape(app.get("actor") or "")}')
+        meta.append(APPLY_NAMES.get(app.get("status"), app.get("status") or ""))
+    body = (ui.hint("以下为申请注册并经平台审核确认的企业基础信息。"
+                    "如需修改分类、简介等资料，请联系平台管理员。")
+            + ui.card(detail + (f'<p class="muted">{" · ".join(meta)}</p>' if meta else "")))
+    return ui.section("企业基础信息", body)
+
+
 def home(db, user):
     if not user:
-        return section("登录展厅", form("login", input_box("login", "账号", limit=48)
+        return section("登录展厅", form("login", input_box("login", "账号 / 手机号", limit=48)
                                        + input_box("password", "密码", "password", 128), "登录"))
     if user["role"] == "member":
         rows = db.execute("""select h.id,h.name from halls h join hall_state s on s.hall=h.id
@@ -822,11 +899,12 @@ def home(db, user):
                          + ui.actions(ui.btn("进入展厅", f'/scene/{r["id"]}-live'),
                                       ui.btn("手机 / iPad 预览", f'/preview/{r["id"]}', ghost=True)))
                  for r in rows]
-        return ui.section("我的展厅", ui.grid(cards, 2) if cards
-                          else ui.hint("暂无已发布展厅。企业发布后，将在这里展示。"))
+        return (registration_section(db, user["company"])
+                + ui.section("我的展厅", ui.grid(cards, 2) if cards
+                             else ui.hint("暂无已发布展厅。企业发布后，将在这里展示。")))
     if user["role"] == "platform":
         companies = db.execute("select id,name from companies where id>0 order by name").fetchall()
-        templates = db.execute("""select t.id,t.name,t.description,d.hall,s.live_revision,s.revision from templates t
+        templates = db.execute("""select t.id,t.name,t.description,t.premium,t.points,d.hall,s.live_revision,s.revision from templates t
             join template_designs d on d.template=t.id join hall_state s on s.hall=d.hall order by t.name""").fetchall()
         published = [r for r in templates if r["live_revision"] is not None]
         state = licence(db)
@@ -847,18 +925,30 @@ def home(db, user):
             cards = [ui.card(f'<b>{escape(r["name"])}</b> · '
                              + ('未发布' if r["live_revision"] is None else
                                 '已发布' if r["live_revision"] == r["revision"] else '有未发布修改')
+                             + (f' · <span class="pill">高级 · {int(r["points"])} 积分</span>' if int(r["premium"]) else '')
                              + f'<p>{escape(r["description"])}</p>'
                              + ui.actions(ui.btn("设计模板", f'/scene/{r["hall"]}-edit'),
-                                          ui.btn("预览与发布", f'/scene/{r["hall"]}-preview', ghost=True)))
+                                          ui.btn("预览与发布", f'/scene/{r["hall"]}-preview', ghost=True))
+                             + form("template",
+                                    f'<input type="hidden" name="tid" value="{int(r["id"])}">'
+                                    '<label class="check"><input type="checkbox" name="premium" value="1"'
+                                    + (" checked" if int(r["premium"]) else "")
+                                    + '> 高级模板（用此模板新建展厅扣积分）</label>'
+                                    + f'<label>积分价<input name="points" type="number" min="0" max="100000" step="1" value="{int(r["points"])}"></label>',
+                                    "保存高级设置"))
                      for r in templates]
             body += ui.section("平台模板", ui.grid(cards, 2))
         else:
             body += ui.section("平台模板", ui.hint("还没有模板。用下面的「制作模板」创建一个，再设计并发布给企业。"))
 
         # 常用动作只留最简单的表单；带参数的复杂选项在「更多」里
-        body += ui.details("制作模板", ui.hint("默认使用 RC5 标准配置；创建后在 3D 场景里设计空间与布展。")
+        body += ui.details("制作模板", ui.hint("默认使用 RC5 标准配置；创建后在 3D 场景里设计空间与布展。"
+                           "勾选「高级模板」并填积分价后，企业用该模板新建展厅会扣对应积分（余额不足则拒绝）；"
+                           "不勾选则对企业免费。")
                            + form("template", input_box("name", "模板名称")
                                   + input_box("description", "模板简介", limit=240)
+                                  + '<label class="check"><input type="checkbox" name="premium" value="1"> 高级模板（用此模板新建展厅扣积分）</label>'
+                                  + '<label>积分价<input name="points" type="number" min="0" max="100000" step="1" value="20"></label>'
                                   + '<input type="hidden" name="source" value="standard">', "创建模板草稿"))
 
         body += applications_section(db, user)
@@ -927,6 +1017,7 @@ def home(db, user):
     ]) + ui.actions(ui.btn("打开企业素材库", "/library"),
                     ui.btn("积分与明细", "/points", ghost=True),
                     ui.btn("一端控多端演示", "/present", ghost=True)), cls="lead")
+    body += registration_section(db, c)
 
     # 主要工作对象：本企业的展厅
     cards = []
@@ -950,9 +1041,14 @@ def home(db, user):
     templates = db.execute("""select t.* from templates t join grants g on g.template=t.id
         join template_designs d on d.template=t.id join hall_state s on s.hall=d.hall
         where company=? and s.live_revision is not null order by t.name""", (c,)).fetchall()
-    cards = [ui.card(f'<b>{escape(t["name"])}</b><p>{escape(t["description"])}</p>'
+    cards = [ui.card(f'<b>{escape(t["name"])}</b>'
+                     + (f' <span class="pill">高级 · {int(t["points"])} 积分</span>' if int(t["premium"]) else '')
+                     + f'<p>{escape(t["description"])}</p>'
                      + form("hall", f'<input type="hidden" name="template" value="{t["id"]}">'
-                            + input_box("name", "新展厅名称"), "创建草稿")) for t in templates]
+                            + input_box("name", "新展厅名称"),
+                            ("创建草稿（扣 %d 积分）" % int(t["points"]))
+                            if (int(t["premium"]) and int(t["points"]) > 0) else "创建草稿"))
+                 for t in templates]
     body += ui.section("可用模板", ui.grid(cards, 2) if cards else ui.hint("暂无可用模板，请联系平台管理员。"))
 
     # 辅助信息与运维：折叠起来
@@ -1083,6 +1179,15 @@ def base_manage(db, user, data):
     v3["wall"] = wall
     v3["glass"] = glass
     cfg["v3"] = v3
+    # 入口门头（A4）公司名称立体字：平台统一设定，新建模板/展厅继承
+    if data.get("entrance_form") == "1":
+        ent = cfg.get("entrance") if isinstance(cfg.get("entrance"), dict) else {}
+        size_raw = (data.get("entrance_size") or "").strip()
+        depth_raw = (data.get("entrance_depth") or "").strip()
+        ent["use"] = data.get("entrance_use") == "1"
+        ent["size"] = (max(60, min(600, int(size_raw))) / 1000) if re.fullmatch(r"\d{1,3}", size_raw) else ent.get("size", 0.3)
+        ent["depth"] = (max(0, min(300, int(depth_raw))) / 1000) if re.fullmatch(r"\d{1,3}", depth_raw) else ent.get("depth", 0.06)
+        cfg["entrance"] = ent
     bases.save(db, json.dumps(cfg, ensure_ascii=False))
     releases.audit(db, None, user["login"], "基础库默认材质",
                    f'{floors[key]} / {walls[wall]} / {glasses[glass]}')
@@ -1140,6 +1245,20 @@ def base_page(db):
                                for k, name in GLASS_LABELS)), "保存默认材质")
                        + ui.hint("这是**新建模板/展厅的默认地面、墙面与展台玻璃**；建好之后，每个模板/展厅都能在 3D 里"
                                  "点「部件库 → A1 地板 / A2 墙面模块 / 玻璃展台」，换材质、微调颜色与花纹大小。"))
+    ent = cfg.get("entrance") if isinstance(cfg.get("entrance"), dict) else {}
+    ent_size = int(round(float(ent.get("size") if ent.get("size") is not None else 0.3) * 1000))
+    ent_depth = int(round(float(ent.get("depth") if ent.get("depth") is not None else 0.06) * 1000))
+    ent_checked = " checked" if ent.get("use", True) else ""
+    body += ui.section("入口门头 · 公司名称立体字",
+                       ui.hint("入口门头（A4）不再放 Logo，改为显示<b>公司名称的立体字</b>。这里设定大小与立体度，"
+                               "新建模板 / 展厅继承，企业只继承不能改；实际展厅会显示该企业自己的公司名。")
+                       + ui.form("base",
+                                 '<input type="hidden" name="entrance_form" value="1">'
+                                 '<label class="check"><input type="checkbox" name="entrance_use" value="1"'
+                                 + ent_checked + '> 显示公司名称</label>'
+                                 + f'<label>文字大小（mm）<input name="entrance_size" type="number" min="60" max="600" step="10" value="{ent_size}"></label>'
+                                 + f'<label>立体度（mm）<input name="entrance_depth" type="number" min="0" max="300" step="5" value="{ent_depth}"></label>',
+                                 "保存入口门头文字"))
     body += ui.section("继承与权限",
                        "<p>模板 / 展厅：<b>只继承、不能覆盖</b>（要改就改这里，全平台一致）。</p>"
                        "<p>企业管理员：只能更换胸牌图片、职位文字、姓名与「是否跟随展厅 Logo」。</p>")
@@ -1314,10 +1433,12 @@ def id_names(db, table, raw):
 
 
 def apply_submit(db, data):
-    """访客提交「企业申请加入」：公司名称 + 联系人必填，地区与详细资料可选。"""
+    """访客提交「企业申请加入」：公司名称 + 联系人 + 手机号必填，地区与详细资料可选。"""
     name = field(data, "name", 60)
     contact = field(data, "contact", 40)
     phone = (data.get("phone") or "").strip()[:40]
+    if not re.fullmatch(r"[0-9+\-\s]{6,20}", phone):
+        raise Notice(400, "请填写有效的手机号（手机号必填）。")
     email = (data.get("email") or "").strip()[:80]
     if email and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
         raise Notice(400, "邮箱格式不正确（可留空）。")
@@ -1376,12 +1497,15 @@ def decide_application(db, user, aid, action, data):
         raise Notice(400, "请填写公司名称。")
     if db.execute("select 1 from companies where name=?", (name,)).fetchone():
         raise Notice(409, "已有同名企业，请改名后重试。")
-    login = field(data, "login", 48)
-    password = (data.get("password") or "").strip()
-    if not password:
-        password = secrets.token_urlsafe(12)      # 自动生成，只在这一次显示
+    phone = (row["phone"] or "").strip()
+    login = (data.get("login") or "").strip()[:48]
+    if not login:                                   # 留空时用手机号当登录名
+        login = re.sub(r"[^0-9A-Za-z_.-]", "", phone) or phone
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,48}", login):
+        raise Notice(400, "请填写有效的企业管理员登录名（留空时将用申请里的手机号）。")
+    password = (data.get("password") or "").strip() or "123456"   # 初始密码
     cid = db.execute("insert into companies(name,enabled) values(?,1)", (name,)).lastrowid
-    add_user(db, login, password, "admin", cid)
+    add_user(db, login, password, "admin", cid, phone=phone)
     slug = (data.get("slug") or "").strip()
     if slug:
         if not BASE_DOMAIN:
@@ -1408,8 +1532,8 @@ def decide_application(db, user, aid, action, data):
     points.start(db, cid, user["login"])
     releases.audit(db, cid, user["login"], "审核开通企业", name)
     return (f'已开通：{name}（企业 #{cid}）\n'
-            f'管理员登录名：{login}\n密码：{password}\n'
-            "请把登录名与密码转给企业管理员（密码只在这一次显示，请先复制保存）。"
+            f'管理员登录名：{login}\n初始密码：{password}\n'
+            "请把登录名（或手机号）与初始密码转给企业管理员；登录后请尽快在「账号」里修改密码（6–12 位）。"
             "企业登录后可在「门户域名」设置二级域名，在「企业资料」补英文。")
 
 
@@ -1425,7 +1549,7 @@ def join_form(db):
     return form("join",
                 ui.input_box("name", "公司名称", limit=60)
                 + ui.input_box("contact", "联系人", limit=40)
-                + ui.input_box("phone", "手机 / 电话（可不填）", limit=40, required=False)
+                + ui.input_box("phone", "手机号（必填）", limit=40)
                 + ui.input_box("email", "邮箱（可不填）", limit=80, required=False)
                 + regions
                 + ui.textarea("summary", "企业简介（可不填，≤600 字）")
@@ -1444,16 +1568,36 @@ def join_form(db):
 def join_page(db):
     return (ui.page_header("企业申请加入", ui.btn("返回登录", "/workbench", ghost=True))
             + ui.section("申请加入",
-                         ui.hint("填好后由平台审核；通过后平台会把管理员登录名与密码发给你。"
-                                 "带 * 的为必填，详细资料可选（填了会一起写入企业资料）。")
+                         ui.hint("填好后由平台审核；通过后平台会开通企业账号并通知你。"
+                                 "手机号必填，可直接用作登录名；初始密码 123456，登录后可自行修改（6–12 位）。"
+                                 "带 * 的为必填，其他资料可选（填了会一起写入企业资料）。")
                          + join_form(db), cls="lead"))
 
 
+JOIN_JS = ('document.addEventListener("DOMContentLoaded",function(){'
+           'var o=document.createElement("div");o.className="joinModal";'
+           'o.innerHTML=\'<div class="joinModalCard"><b>申请已提交</b>'
+           '<p>平台收到你的申请后会尽快审核；通过后会开通企业账号并通知你。</p>'
+           '<button type="button">知道了</button></div>\';'
+           'document.body.appendChild(o);'
+           'o.querySelector("button").onclick=function(){o.remove()};});')
+JOIN_CSS = ('<style>.joinModal{position:fixed;inset:0;z-index:4000;background:rgba(12,20,38,.45);'
+            'display:flex;align-items:center;justify-content:center;padding:18px}'
+            '.joinModalCard{background:#fff;color:#152f43;border-radius:14px;padding:18px 20px;'
+            'max-width:360px;width:100%;box-shadow:0 18px 50px rgba(0,0,0,.3);text-align:left}'
+            '.joinModalCard b{display:block;font-size:17px;margin-bottom:8px}'
+            '.joinModalCard p{margin:0 0 14px;color:#4a5a70}'
+            '.joinModalCard button{min-height:40px;padding:0 18px;border:0;border-radius:10px;'
+            'background:#145581;color:#fff;font:inherit;cursor:pointer}</style>')
+
+
 def join_done_page(db):
-    return ui.section("申请已提交",
-                      ui.hint("平台收到你的申请后会尽快审核；通过后会开通企业账号并通知你。"
-                              "若资料不全，平台可能联系你补充。")
-                      + ui.actions(ui.btn("返回登录", "/workbench")))
+    return (ui.section("申请已提交",
+                       ui.hint("平台收到你的申请后会尽快审核；通过后会开通企业账号并通知你。"
+                               "若资料不全，平台可能联系你补充。"
+                               "审核通过后，登录名可用你留的登录名，或直接用手机号，初始密码 123456。")
+                       + ui.actions(ui.btn("返回登录", "/workbench")))
+            + JOIN_CSS + '<script src="/join.js" defer></script>')
 
 
 def application_card(db, row, user):
@@ -1493,8 +1637,8 @@ def application_card(db, row, user):
     approve = form("company-apply",
                    hidden + '<input type="hidden" name="action" value="approve">'
                    + f'<label>公司名称<input name="name" maxlength="60" required value="{escape(row["name"])}"></label>'
-                   + ui.input_box("login", "企业管理员登录名", limit=48)
-                   + ui.input_box("password", "密码（留空自动生成并显示）", "password", 128, required=False)
+                   + ui.input_box("login", "企业管理员登录名（留空用手机号）", limit=48, required=False)
+                   + ui.input_box("password", "密码（留空=初始 123456）", "password", 12, required=False)
                    + ui.input_box("slug", "企业简称（可选，二级域名）", limit=32, required=False)
                    + ui.select("category", "主分类", cat_opts, required=False)
                    + f'<label>企业简介<textarea name="summary" rows="3" maxlength="600">'
@@ -1537,7 +1681,8 @@ def create_record(db, user, action, data):
             if count >= state["max_companies"]:
                 raise Notice(409, f'已达许可证的企业上限（{state["max_companies"]} 家）。')
         cid = db.execute("insert into companies(name) values(?)", (field(data, "name"),)).lastrowid
-        add_user(db, field(data, "login", 48), data.get("password", ""), "admin", cid)
+        add_user(db, field(data, "login", 48), data.get("password", "") or "123456", "admin", cid,
+                 phone=data.get("phone", ""))
         slug = (data.get("slug") or "").strip()
         if slug:
             if not BASE_DOMAIN:
@@ -1554,9 +1699,19 @@ def create_record(db, user, action, data):
             used_members = plans.used(db, user["company"])["members"]
             if used_members >= limits["max_members"]:
                 raise Notice(409, f'当前套餐“{limits["name"]}”最多 {limits["max_members"]} 个会员账号，请升级套餐。')
-        add_user(db, field(data, "login", 48), data.get("password", ""), "member", user["company"])
+        add_user(db, field(data, "login", 48), data.get("password", "") or "123456", "member", user["company"],
+                 phone=data.get("phone", ""))
         releases.audit(db,user["company"],user["login"],"添加会员",data["login"])
     elif action == "template":
+        premium = 1 if data.get("premium") == "1" else 0
+        praw = (data.get("points") or "0").strip()
+        pprice = int(praw) if re.fullmatch(r"\d{1,5}", praw) else 0
+        if data.get("tid"):                        # 更新已有模板的高级设置
+            tid = number(data, "tid")
+            db.execute("update templates set premium=?, points=? where id=?", (premium, pprice, tid))
+            releases.audit(db, None, user["login"], "模板高级设置",
+                           f'#{tid} {"高级 " + str(pprice) + " 积分" if premium else "普通（免费）"}')
+            return
         if data.get("source") == "standard":
             cfg = bases.text(db) or (ROOT / "standard.json").read_text("utf-8")
         elif data.get("source") == "custom":
@@ -1568,8 +1723,8 @@ def create_record(db, user, action, data):
             raise Notice(400, "请先移除导入配置中的素材编号，再在设计室选择平台素材。")
         name = field(data, "name")
         cfg = json.dumps(obj,ensure_ascii=False)
-        tid = db.execute("insert into templates(name,description,config) values(?,?,?)",
-                         (name, field(data, "description", 240), cfg)).lastrowid
+        tid = db.execute("insert into templates(name,description,config,premium,points) values(?,?,?,?,?)",
+                         (name, field(data, "description", 240), cfg, premium, pprice)).lastrowid
         studio.register(db,tid,name,cfg)
     elif action == "grant":
         pair = number(data, "company"), number(data, "template")
@@ -1590,7 +1745,16 @@ def create_record(db, user, action, data):
             used_halls = plans.used(db, user["company"])["halls"]
             if used_halls >= limits["max_halls"]:
                 raise Notice(409, f'当前套餐“{limits["name"]}”最多 {limits["max_halls"]} 个展厅，请升级套餐。')
-        studio.clone(db,user["company"],number(data,"template"),field(data,"name"))
+        tid = number(data, "template")
+        trow = db.execute("select name,premium,points from templates where id=?", (tid,)).fetchone()
+        price = int(trow["points"]) if (trow and int(trow["premium"])) else 0
+        if price > 0 and points.balance(db, user["company"]) < price:
+            have = points.balance(db, user["company"])
+            raise Notice(403, f'积分不足：高级模板「{trow["name"]}」需要 {price} 积分，'
+                              f'当前只有 {have}；请联系平台管理员充值。')
+        studio.clone(db,user["company"],tid,field(data,"name"))
+        if price > 0:                                   # 使用高级模板：扣对应积分（留流水）
+            points.add(db, user["company"], -price, "template", user["login"], trow["name"])
     else:
         raise Notice(404, "页面不存在。")
 
@@ -1891,6 +2055,9 @@ class Handler(BaseHTTPRequestHandler):
             # 浏览器端的同一套词典：给 3D 运行时（面板/弹窗是运行时拼的）用
             return scene.send(self, i18n.client_script().encode(), "text/javascript",
                               cache="private, no-cache")
+        if not post and self.path == "/join.js":
+            # 企业申请提交后的弹窗提醒（同源脚本，配合页面 CSP 的 script-src 'self'）
+            return scene.send(self, JOIN_JS.encode(), "text/javascript", cache="no-store")
         if not post and self.path == "/app.css":
             css = stylesheet()
             return scene.send(self, css, "text/css; charset=utf-8", cache="private, no-cache",
@@ -2122,7 +2289,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/login":
                 login = field(data, "login", 48)
                 row = db.execute("""select u.* from users u left join companies c on c.id=u.company
-                                    where u.login=? and u.enabled=1 and (u.company is null or c.enabled=1)""", (login,)).fetchone()
+                                    where (u.login=? or u.phone=?) and u.enabled=1 and (u.company is null or c.enabled=1)""", (login, login)).fetchone()
                 salt, expected = (row["password"] if row else "00"*16 + ":" + "00"*64).split(":")
                 pwd = data.get("password", "")
                 if len(pwd)>128 or not hmac.compare_digest(digest(pwd,salt),expected) or not row:
@@ -2280,7 +2447,7 @@ def ensure_platform_admin(db, interactive):
     print("首次启动：创建本机平台管理员。")
     try:
         login = input("管理员账号（3–48 位英文、数字等）：").strip()
-        pwd = getpass.getpass("密码（至少 12 位，输入时不显示）：")
+        pwd = getpass.getpass("密码（6–12 位，输入时不显示）：")
         if pwd != getpass.getpass("再次输入密码："):
             raise Notice(400, "两次密码不同。")
     except EOFError:

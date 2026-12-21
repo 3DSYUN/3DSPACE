@@ -78,6 +78,13 @@ def glass(db):
     return value if value in GLASSES else "default"
 
 
+def entrance(db):
+    """基础库里的入口门头「公司名称立体字」设定（use/size/depth）；没有则空。
+    展厅自己没配时由运行时回落到这里，因此平台改一次即对全部展厅生效。"""
+    ent = (config(db) or {}).get("entrance")
+    return ent if isinstance(ent, dict) else {}
+
+
 def guide(db):
     """基础库里的数字人装配（rig / strap 等）；没有则返回空字典。"""
     cfg = config(db) or {}

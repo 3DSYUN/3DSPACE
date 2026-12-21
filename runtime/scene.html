@@ -95,6 +95,10 @@ body.mobile{-webkit-user-select:none;user-select:none;-webkit-tap-highlight-colo
 .mLogoTxt{font-weight:700;font-size:12px;letter-spacing:.06em;color:#1d1d1f;border:1.5px solid #1d1d1f;border-radius:6px;padding:3px 6px;white-space:nowrap}
 .mTitle{flex:1;min-width:0;line-height:1.15}.mTitle b{display:block;font-size:15px;color:#1d1d1f}.mTitle small{font-size:11px;color:#86868b}
 #mMenu{width:38px;height:38px;border-radius:12px;border:0;background:#f2f2f5;font-size:17px;color:#1d1d1f;cursor:pointer}
+#mRotate{width:38px;height:38px;border-radius:12px;border:0;background:#f2f2f5;font-size:18px;color:#1d1d1f;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+body.tablet #mRotate{display:none}
+body.forceLandscape #mRotate{background:#0071e3;color:#fff}
+body.forceLandscape{position:fixed!important;left:0!important;top:0!important;transform-origin:top left!important;transform:rotate(90deg) translateY(-100%)!important;overflow:hidden}
 #mZones{position:fixed;z-index:30;left:0;right:0;bottom:calc(12px + var(--sab));display:flex;gap:8px;overflow-x:auto;padding:4px calc(12px + var(--sar)) 4px calc(12px + var(--sal));scroll-snap-type:x mandatory;scrollbar-width:none;transition:transform .3s,opacity .3s}
 #mZones::-webkit-scrollbar{display:none}
 .mZone,.mTourBtn{flex:0 0 auto;scroll-snap-align:center;border:0;border-radius:14px;padding:10px 14px;font-size:14px;cursor:pointer;background:rgba(255,255,255,.88);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:#1d1d1f;box-shadow:0 4px 16px rgba(0,0,0,.08);min-height:44px}
@@ -160,7 +164,7 @@ body.touring #mHint{opacity:0}
 
 </style></head><body class="viewmode">
 <canvas id="c"></canvas><div id="labels"></div><div id="loading">正在构建展厅…</div>
-<div id="panel" class="glass"><div class="ph"><span id="panelTitle">导览</span> <button id="fold" class="fold" type="button" aria-label="折叠">☰</button></div><div class="sub" id="panelSub">点击部件快速进入 · 双击环绕查看</div><div id="list"></div><button id="expAll" class="edit-only" type="button">导出全部 GLB（23 个）</button></div>
+<div id="panel" class="glass"><div class="ph"><span id="panelTitle">导览</span> <button id="fold" class="fold" type="button" aria-label="折叠">☰</button></div><div class="sub" id="panelSub">点击部件快速进入 · 双击环绕查看</div><div id="list"></div><button id="expAll" class="edit-only" type="button">导出全部 GLB（25 个）</button></div>
 <div id="views" class="glass">
 <div id="modeSeg"><button type="button" class="seg on" data-m="view">浏览</button><button type="button" class="seg" data-m="edit">编辑</button></div>
 <span class="sep"></span>
@@ -12532,11 +12536,18 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     return ve(new $o(t,40),V.ceramic,0,0,0,"pot")
   }
   var logoTex=(w,h,sub)=>{let[a,b]=posterTexSize(w,h);return am(a,b,Math.round(Math.min(b*(sub?.38:.5),a*.12)),sub)};
+  // 入口门头「公司名称立体字」：透明底的名字贴图，宽度按名字自适应，返回 [纹理, 宽高比]。
+  var v2NameTex=(name)=>{let fs=168,gap=Math.round(fs*.2),m=document.createElement("canvas").getContext("2d");m.font=`700 ${fs}px ${xn}`;
+  let chars=[...String(name)],ws=chars.map(ch=>m.measureText(ch).width),W=Math.ceil(ws.reduce((a,b)=>a+b,0)+gap*Math.max(0,chars.length-1));
+  let c=document.createElement("canvas");c.width=Math.max(2,W)+130,c.height=300,g=c.getContext("2d");
+  g.font=`700 ${fs}px ${xn}`,g.textAlign="left",g.textBaseline="middle",g.fillStyle="#ffffff";
+  let x=(c.width-W)/2;chars.forEach((ch,i)=>{g.fillText(ch,x,c.height/2+6),x+=ws[i]+gap});
+  let r=new hr(c);return r.colorSpace=ht,r.anisotropy=4,[r,c.width/c.height,fs/c.height]};
   var am=(i,e,t,n)=>pi(i,e,s=>{
     s.fillStyle="#f7f7f8",s.fillRect(0,0,i,e),s.fillStyle="#1d1d1f",s.textAlign="center",s.textBaseline="middle",s.font=`600 ${t}px ${xn}`,s.fillText("YOUR LOGO",i/2,n?e*.45:e/2+4),n&&(s.fillStyle="#86868b",s.font=`400 36px ${xn}`,s.fillText("Exhibition Hall",i/2,e*.8))
 
   /* ============================================================
-   * 05 部件建模函数 Ea：A1–F4（新增部件从这里开始，D1-D4/A4/B2/B4 接受尺寸参数 P）
+   * 05 部件建模函数 Ea：A1–F6（新增部件从这里开始，D1-D4/A4/B2/B4 接受尺寸参数 P）
    * ============================================================ */
   }),Ea={
     A1(){let i=new Xe;
@@ -12558,8 +12569,18 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         n.castShadow=!1,i.add(n)
       }
       i.add(ve(ct(7.2,.7,.8,.04),V.gloss,0,3.95,0,"header")),i.add(bn(new _t(7,.012,.012),0,3.62,.405));
-      let e=Es("logo_surface",logoTex(lw,lh,!1),lw,lh,0,"#f7f7f8");
-      return e.position.set(0,3.95,.405),i.add(e),i
+      // 入口门头不再放 Logo：改为「公司名称立体字」，大小/立体度取自基础库 entrance 配置
+      let EN=window.__ENTRANCE||{},nm=String(window.__HALL_COMPANY||"公司名称").trim();
+      if(EN.use!==false&&nm){
+        let th=(typeof EN.size=="number"&&isFinite(EN.size))?Math.min(Math.max(EN.size,.06),.6):.24;
+        let dep=(typeof EN.depth=="number"&&isFinite(EN.depth))?Math.min(Math.max(EN.depth,0),.3):.06;
+        let[tp,ar,gr]=v2NameTex(nm),ph=th/gr,pw=ph*ar,n=Math.max(3,Math.min(16,Math.round(dep/.008)+3)),st=dep/(n-1||1);
+        let grp=new Xe;grp.name="entrance_name",grp.position.set(0,3.95,.41);
+        let face=Mt({name:"name_face",map:tp,transparent:!0,alphaTest:.4,roughness:.32,toneMapped:!1}),body=Mt({name:"name_body",map:tp,transparent:!0,alphaTest:.4,color:5223679,roughness:.42});
+        for(let k=0;k<n;k++){let p=new We(new Mn(pw,ph),k?body:face);p.position.z=-k*st,p.castShadow=!1,p.receiveShadow=!1,grp.add(p)}
+        i.add(grp)
+      }
+      return i
     },B1(){
       let i=new Xe,e=2.4,t=Math.PI*1.5-.95,n=Math.PI*1.5+.95,s=ve(ba(e+.2,e+.225,t+.03,n-.03,.035,0),V.glowBlue,0,.015,0,"kick_light");
       s.castShadow=!1;
@@ -12700,12 +12721,148 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         })
       }),n=Es("sign_surface",t,.46,1.38);
       return n.position.set(0,1.05,.071),i.add(n),i
+    },F5(){
+      // 会议桌：3.6×1.3 m 橡木台面 + 白色烤漆板腿 + 中置线槽，配 8 把布艺会议椅。
+      // 椅子按材质合并成 3 个网格（椅面 / 椅背 / 金属架），描边用同位的外轮廓盒合并。
+      const g=new Xe, L=3.6, D=1.3, H=.75;
+      g.add(ve(ct(L,.05,D,.02),V.oak,0,H-.025,0,"table_top"));
+      g.add(ve(ct(1.5,.01,.14,.004),V.alu,0,H+.001,0,"table_inlay"));
+      g.add(ve(ct(L-.14,.03,D-.14,0),V.gap,0,H-.065,0,"table_reveal"));
+      g.add(zu(L-.12,D-.12,H-.065));
+      g.add(ve(ct(2.46,.1,.2,.02),V.gray,0,.62,0,"cable_tray"));
+      for(const s of[-1,1]){
+        g.add(ve(ct(.14,.64,.8,.03),V.gloss,s*1.3,.35,0,"leg"));
+        g.add(ve(ct(.18,.03,.84,.01),V.alu,s*1.3,.015,0,"leg_foot"));
+      }
+      const seats=[],seatOut=[],backs=[],backOut=[],frames=[];
+      const soft=(w,h,d,r,y,z,tilt)=>{ // 圆角盒 + 同位描边盒
+        const geo=ct(w,h,d,r), out=geo.userData.outline;
+        if(tilt){geo.rotateX(tilt);out.rotateX(tilt)}
+        return[geo.translate(0,y,z),out.translate(0,y,z)];
+      };
+      const chair=(x,z,rot)=>{ // 局部坐标：椅子朝 +z（面向桌子）
+        const m=new Fe().compose(new T(x,0,z),new zt().setFromEuler(new ar(0,rot,0)),new T(1,1,1));
+        const put=(geo,list)=>list.push(geo.applyMatrix4(m));
+        let a=soft(.46,.07,.46,.03,.45,0);put(a[0],seats);put(a[1],seatOut);
+        a=soft(.44,.36,.055,.025,.71,-.215,-.14);put(a[0],backs);put(a[1],backOut);
+        for(const sx of[-1,1])put(new _t(.022,.34,.022).rotateX(-.14).translate(sx*.16,.6,-.215),frames);
+        for(const sx of[-1,1])for(const sz of[-1,1])put(new Vt(.014,.011,.42,10).translate(sx*.19,.21,sz*.19),frames);
+      };
+      for(const x of[-1.1,0,1.1]){chair(x,-D/2-.3,0);chair(x,D/2+.3,Math.PI)}
+      chair(-L/2-.3,0,Math.PI/2);chair(L/2+.3,0,-Math.PI/2);
+      let mesh=ve(xc(seats),V.fabric,0,0,0,"chair_seats");mesh.userData.outline=xc(seatOut);g.add(mesh);
+      mesh=ve(xc(backs),V.fabric,0,0,0,"chair_backs");mesh.userData.outline=xc(backOut);g.add(mesh);
+      g.add(ve(xc(frames),V.alu,0,0,0,"chair_frames"));
+      return g;
+    },F6(){
+      // 沙盘：2.4×1.6 m 白色烤漆台体 + 铝饰台面 + 玻璃围边；台面内容分图层，可切换预设场景 / 隐藏图层 / 放置自定义 GLB 模型。
+      const g=new Xe, W=2.4, D=1.6, T=.86;
+      g.userData.sand={preset:"default",hidden:[]};
+      let glow=ve(ct(W-.16,.035,D-.16,0),sandFlowMat(V.glowBlue,"ring",g),0,.0175,0,"kick_light");
+      glow.castShadow=!1;g.add(glow);
+      g.add(ve(ct(W-.2,.07,D-.2,0),V.gray,0,.035,0,"kick"));
+      g.add(ve(ct(W,.72,D,.04),V.gloss,0,.43,0,"body"));
+      g.add(zu(W+.006,D+.006,.7));
+      g.add(ve(ct(W,.05,D,.02),V.alu,0,.815,0,"deck"));
+      g.add(ve(ct(W-.12,.02,D-.12,0),V.gray,0,T-.01,0,"terrain"));
+      // 内圈灯带与玻璃围边：各合并成一个网格，几何以自身中心为原点、位置由节点给（灯带宽度可调）
+      const strip=[],rim=[];
+      for(const s of[-1,1]){
+        strip.push(new _t(W-.14,.012,.012).translate(0,0,s*(D-.14)/2),new _t(.012,.012,D-.14).translate(s*(W-.14)/2,0,0));
+        rim.push(new _t(W,.16,.012).translate(0,0,s*(D-.012)/2),new _t(.012,.16,D-.024).translate(s*(W-.012)/2,0,0));
+      }
+      glow=ve(xc(strip),sandFlowMat(V.glowBlue,"ring",g),0,T+.002,0,"top_light");glow.castShadow=!1;g.add(glow);
+      const glass=ve(xc(rim),V.glass,0,.92,0,"glass_rim");glass.castShadow=!1;g.add(glass);
+      // 台面内容：三套预设场景（默认规划 / 工业城市 / 生态绿地），每套按 道路 / 绿地 / 建筑 / 河道 / 地标 分层
+      const content=new Xe;content.name="sand_content";g.add(content);
+      // 河道材质固定为水蓝（不跟点缀色），地标与灯带才跟点缀色
+      const water=Mt({name:"sand_water",color:4169966,roughness:.2});
+      // 河道：半径 3.4 m 的圆弧带，拱顶落在台面中心、两端齐平台面边缘
+      const riverGeos=()=>{
+        const R0=3.33,R1=3.47,X=W/2-.06,a0=Math.acos(X/R1),a1=Math.acos(X/R0),arc=new vs;
+        for(let k=0;k<=48;k++){const a=a0+(Math.PI-2*a0)*k/48,p=[Math.cos(a)*R1,Math.sin(a)*R1];k?arc.lineTo(...p):arc.moveTo(...p)}
+        for(let k=48;k>=0;k--){const a=a1+(Math.PI-2*a1)*k/48;arc.lineTo(Math.cos(a)*R0,Math.sin(a)*R0)}
+        return[new na(arc,{depth:.006,bevelEnabled:!1,curveSegments:48}).rotateX(-Math.PI/2).translate(0,T-.002,3.4)];
+      };
+      const addPreset=(id,build)=>{
+        const pg=new Xe;pg.name="sand_"+id;pg.userData.sandPreset=id;pg.visible=id==="default";
+        const add=(layer,mat,geos,opts={})=>{
+          if(!geos||!geos.length)return null;
+          let m=ve(geos.length===1?geos[0]:xc(geos),mat,0,0,0,opts.name||layer);
+          m.castShadow=opts.shadow!==false;m.userData.sandPreset=id;m.userData.sandLayer=layer;pg.add(m);return m;
+        };
+        build(add);content.add(pg);
+      };
+      // —— 默认规划：道路 / 绿地 / 建筑按材质合并；地标塔楼用点缀色发光 ——
+      addPreset("default",add=>{
+        const roads=[],green=[],bld=[];
+        const flat=(list,w,d,x,z,lift)=>list.push(new _t(w,.01,d).translate(x,T+lift-.005,z));
+        const tower=(w,h,d,x,z)=>bld.push(new _t(w,h,d).translate(x,T+h/2-.002,z));
+        for(const [w,d,x,z] of [[2.2,.05,0,-.28],[2.2,.05,0,.42],[.05,1.4,-.45,0],[.05,1.4,.5,0]])flat(roads,w,d,x,z,.01);
+        for(const [w,d,x,z] of [[.34,.2,-.86,-.12],[.6,.16,0,-.17],[.28,.2,.98,-.42],[.34,.2,-.2,.56]])flat(green,w,d,x,z,.006);
+        for(const [w,h,d,x,z] of [[.12,.14,.12,.1,-.52],[.12,.11,.2,-.28,-.5],[.2,.06,.14,.3,-.55],[.14,.09,.14,-.75,-.45],[.26,.05,.16,-.8,-.6],[.1,.12,.1,.72,-.48],[.2,.05,.12,.92,-.6],[.3,.05,.16,-.85,.6],[.12,.1,.12,-.2,.3],[.14,.07,.16,.05,.29],[.22,.04,.14,.85,.28],[.16,.08,.16,.78,.6],[.24,.05,.12,.2,.6],[.1,.06,.1,-.6,.3]])tower(w,h,d,x,z);
+        add("roads",V.gap,roads);add("green",V.moss,green);add("buildings",V.gloss,bld);
+        add("river",water,riverGeos());
+        add("landmark",V.glowBlue,[new _t(.16,.2,.16).translate(-.1,T+.098,-.5)],{shadow:!1});
+      });
+      // —— 工业城市：方格路网 + 低矮厂房 / 仓库 / 烟囱 / 储罐 + 发光高塔 ——
+      addPreset("industry",add=>{
+        const roads=[],green=[],shed=[],office=[],metal=[];
+        const flat=(list,w,d,x,z,lift)=>list.push(new _t(w,.01,d).translate(x,T+lift-.005,z));
+        const blk=(list,w,h,d,x,z)=>list.push(new _t(w,h,d).translate(x,T+h/2-.002,z));
+        for(const [w,d,x,z] of [[2.2,.05,0,-.5],[2.2,.05,0,0],[2.2,.05,0,.5],[.05,1.4,-.62,0],[.05,1.4,.02,0],[.05,1.4,.66,0]])flat(roads,w,d,x,z,.01);
+        for(const [w,d,x,z] of [[.3,.07,-.86,-.64],[.34,.07,.34,-.64],[.26,.06,-.86,.64],[.3,.06,.34,.64]])flat(green,w,d,x,z,.006);
+        for(const [w,h,d,x,z] of [[.42,.09,.3,-.86,-.25],[.48,.07,.3,-.3,-.25],[.46,.1,.3,.34,-.25],[.3,.07,.26,.88,.25]])blk(shed,w,h,d,x,z);
+        for(const [w,h,d,x,z] of [[.2,.18,.2,-.86,.25],[.2,.12,.2,.88,-.25]])blk(office,w,h,d,x,z);
+        for(const [w,h,d,x,z] of [[.05,.3,.05,-.45,.2],[.05,.22,.05,-.38,.38],[.05,.26,.05,.55,.36],[.045,.2,.045,-.9,.38],[.18,.1,.18,.86,.28]])blk(metal,w,h,d,x,z);
+        add("roads",V.gap,roads);add("green",V.moss,green);
+        add("buildings",V.gray,shed);add("buildings",V.gloss,office,{name:"buildings_office"});add("buildings",V.alu,metal,{name:"buildings_plant"});
+        add("river",water,riverGeos());
+        add("landmark",V.glowBlue,[new _t(.14,.3,.14).translate(.34,T+.152,.25)],{shadow:!1});
+      });
+      // —— 生态绿地：环形道路 + 大片绿地与树木 + 少量低层展馆 + 发光观景塔 ——
+      addPreset("green",add=>{
+        const roads=[],green=[],trunks=[],canopy=[],bld=[];
+        const flat=(list,w,d,x,z,lift)=>list.push(new _t(w,.01,d).translate(x,T+lift-.005,z));
+        const blk=(list,w,h,d,x,z)=>list.push(new _t(w,h,d).translate(x,T+h/2-.002,z));
+        for(const [w,d,x,z] of [[2.2,.04,0,-.34],[2.2,.04,0,.34],[.04,1.38,-.56,0],[.04,1.38,.56,0]])flat(roads,w,d,x,z,.01);
+        for(const [w,d,x,z] of [[.52,.28,-.86,-.04],[.52,.28,-.3,.02],[.5,.28,.26,.02],[.5,.28,.86,-.06],[.34,.16,-.86,-.52],[.4,.14,.3,-.52],[.42,.14,-.72,.52],[.36,.12,.5,.52]])flat(green,w,d,x,z,.006);
+        for(const [x,z] of [[-.98,-.12],[-.84,.06],[-.72,-.12],[-.44,-.06],[-.3,.12],[-.16,-.08],[.12,-.08],[.26,.12],[.4,-.1],[.76,-.14],[.9,.06],[.98,-.12],[-.9,-.52],[-.82,-.52],[.22,.52],[.36,.52],[.6,.52]]){trunks.push(new _t(.024,.07,.024).translate(x,T+.035,z));canopy.push(new bc(.11,.1,.11,3,.035).translate(x,T+.12,z))}
+        for(const [w,h,d,x,z] of [[.24,.07,.16,-.3,-.54],[.2,.05,.16,.86,.54],[.22,.06,.16,-.3,.54],[.18,.05,.14,-.86,.3]])blk(bld,w,h,d,x,z);
+        add("roads",V.gap,roads);add("green",V.moss,green);add("buildings",V.gloss,bld);
+        add("green",V.trunk,trunks,{name:"trees_trunk"});add("green",V.moss,canopy,{name:"trees_canopy"});
+        add("river",water,riverGeos());
+        add("landmark",V.glowBlue,[new _t(.12,.18,.12).translate(-.03,T+.09,.18)],{shadow:!1});
+      });
+      // 正面铭牌（sign_surface：可在部件卡片里换图）
+      const sign=pi(900,180,(c,w,h)=>{
+        c.fillStyle="#ffffff";c.fillRect(0,0,w,h);c.textAlign="center";c.textBaseline="middle";
+        c.fillStyle="#1d1d1f";c.font=`600 62px ${xn}`;c.fillText("规划沙盘",w/2,h*.4);
+        c.fillStyle="#86868b";c.font=`400 28px ${xn}`;c.fillText("MASTER PLAN",w/2,h*.78);
+      });
+      const plate=Es("sign_surface",sign,.9,.18);plate.position.set(0,.5,D/2+.0015);g.add(plate);
+      return g;
     }
-  },Sm=[["A","\u5EFA\u7B51\u58F3\u4F53",[["A1","\u5730\u677F","Floor","4\xD74 m \u62FC\u5757"],["A2","\u5899\u9762\u6A21\u5757","WallModule","4\xD74 m\uFF0C\u542B\u8E22\u811A\u7EBF\u4E0E\u6D17\u5899\u706F"],["A3","\u5929\u82B1\u706F\u5177","CeilingLights","\u5149\u73AF + \u7EBF\u6027\u706F\u69FD"],["A4","\u5165\u53E3\u95E8\u5934","EntrancePortal","7.2\xD74.3 m\uFF0CLogo \u53EF\u6362"]]],["B","\u524D\u53F0\u4E0E\u5F62\u8C61\u5899",[["B1","\u5F27\u5F62\u63A5\u5F85\u524D\u53F0","ReceptionDesk","\u7EA6 4.4 m \u5BBD"],["B2","Logo \u5F62\u8C61\u5899","LogoWall","6\xD73.2 m"],["B3","\u683C\u6805\u9020\u578B\u5899","GrilleWall","3.6\xD73.2 m\uFF0C\u8F85\u52A9\u8272\u80CC\u5149"],["B4","\u5F27\u5F62\u9020\u578B\u5899","CurvedWall","R3 m \u5F27\u5F62\u9694\u65AD"]]],["C","\u5C55\u793A\u4F4D",[["C1","\u5706\u5F62\u5C55\u53F0","RoundStage","\xD82 m\uFF0Cslot_equipment_01"],["C2","\u65B9\u5F62\u5C55\u53F0","SquareStage","2\xD71.5 m\uFF0Cslot_equipment_01"],["C3","\u73BB\u7483\u5C55\u67DC","Showcase","0.6 m\uFF0Cslot_item_01"],["C4","\u65CB\u8F6C\u5C55\u53F0","Turntable","\xD82.7 m\uFF0C\u53EF\u81EA\u8F6C"]]],["D","\u6D77\u62A5\u4E0E\u5C4F\u5E55",[["D1","\u843D\u5730\u6D77\u62A5\u67B6","PosterStand","9:16"],["D2","\u6302\u5899\u6D77\u62A5\u6846","WallFrame","16:9"],["D3","\u7ACB\u5F0F\u706F\u7BB1","LightBox","\u53CC\u9762\u81EA\u53D1\u5149"],["D4","\u5927\u5C4F\u7535\u89C6","VideoScreen","100 \u5BF8"]]],["E","\u7EFF\u690D",[["E1","\u5927\u76C6\u683D","FloorPlant","\u7EA6 1.8 m"],["E2","\u684C\u9762\u7EFF\u690D","DeskPlant","\u7EA6 0.3 m"],["E3","\u7EFF\u690D\u5899","GreenWall","3.6\xD72.6 m"]]],["F","\u5BB6\u5177\u4E0E\u5BFC\u89C6",[["F1","\u4F11\u95F2\u6C99\u53D1","Sofa","2.1 m \u53CC\u4EBA\u4F4D"],["F2","\u5706\u8336\u51E0","CoffeeTable","\xD80.9 m"],["F3","\u5427\u53F0\u6905","BarStool","\u5750\u9AD8 0.78 m"],["F4","\u5BFC\u89C6\u7ACB\u724C","Wayfinding","1.9 m"]]]],Cr={};
+  },Sm=[["A","\u5EFA\u7B51\u58F3\u4F53",[["A1","\u5730\u677F","Floor","4\xD74 m \u62FC\u5757"],["A2","\u5899\u9762\u6A21\u5757","WallModule","4\xD74 m\uFF0C\u542B\u8E22\u811A\u7EBF\u4E0E\u6D17\u5899\u706F"],["A3","\u5929\u82B1\u706F\u5177","CeilingLights","\u5149\u73AF + \u7EBF\u6027\u706F\u69FD"],["A4","\u5165\u53E3\u95E8\u5934","EntrancePortal","7.2\xD74.3 m\uFF0CLogo \u53EF\u6362"]]],["B","\u524D\u53F0\u4E0E\u5F62\u8C61\u5899",[["B1","\u5F27\u5F62\u63A5\u5F85\u524D\u53F0","ReceptionDesk","\u7EA6 4.4 m \u5BBD"],["B2","Logo \u5F62\u8C61\u5899","LogoWall","6\xD73.2 m"],["B3","\u683C\u6805\u9020\u578B\u5899","GrilleWall","3.6\xD73.2 m\uFF0C\u8F85\u52A9\u8272\u80CC\u5149"],["B4","\u5F27\u5F62\u9020\u578B\u5899","CurvedWall","R3 m \u5F27\u5F62\u9694\u65AD"]]],["C","\u5C55\u793A\u4F4D",[["C1","\u5706\u5F62\u5C55\u53F0","RoundStage","\xD82 m\uFF0Cslot_equipment_01"],["C2","\u65B9\u5F62\u5C55\u53F0","SquareStage","2\xD71.5 m\uFF0Cslot_equipment_01"],["C3","\u73BB\u7483\u5C55\u67DC","Showcase","0.6 m\uFF0Cslot_item_01"],["C4","\u65CB\u8F6C\u5C55\u53F0","Turntable","\xD82.7 m\uFF0C\u53EF\u81EA\u8F6C"]]],["D","\u6D77\u62A5\u4E0E\u5C4F\u5E55",[["D1","\u843D\u5730\u6D77\u62A5\u67B6","PosterStand","9:16"],["D2","\u6302\u5899\u6D77\u62A5\u6846","WallFrame","16:9"],["D3","\u7ACB\u5F0F\u706F\u7BB1","LightBox","\u53CC\u9762\u81EA\u53D1\u5149"],["D4","\u5927\u5C4F\u7535\u89C6","VideoScreen","100 \u5BF8"]]],["E","\u7EFF\u690D",[["E1","\u5927\u76C6\u683D","FloorPlant","\u7EA6 1.8 m"],["E2","\u684C\u9762\u7EFF\u690D","DeskPlant","\u7EA6 0.3 m"],["E3","\u7EFF\u690D\u5899","GreenWall","3.6\xD72.6 m"]]],["F","\u5BB6\u5177\u4E0E\u5BFC\u89C6",[["F1","\u4F11\u95F2\u6C99\u53D1","Sofa","2.1 m \u53CC\u4EBA\u4F4D"],["F2","\u5706\u8336\u51E0","CoffeeTable","\xD80.9 m"],["F3","\u5427\u53F0\u6905","BarStool","\u5750\u9AD8 0.78 m"],["F4","\u5BFC\u89C6\u7ACB\u724C","Wayfinding","1.9 m"],["F5","\u4F1A\u8BAE\u684C","ConferenceTable","3.6\xD71.3 m\uFF0C8 \u4EBA\u4F4D"],["F6","\u6C99\u76D8","SandTable","2.4\xD71.6 m\uFF0C\u542B\u73BB\u7483\u56F4\u8FB9"]]]],Cr={};
   Sm.forEach(([,,i])=>i.forEach(([e,t,n,s])=>Cr[e]={code:e,name:t,en:n,spec:s}));
   var hn=new Xe;
   st.add(hn);
   var Yn={};
+
+  /* ---- 沙盘动态效果：光带流动材质（台面灯带绕台流动；自定义模型里的发光材质沿长向流动） ---- */
+  var sandFlowU={uSandTime:{value:0}},sandFlows=[];
+  function sandFlowMat(src,mode,table){
+    let m=src.clone(),f={table,mode,src,mat:m,center:{value:new T()},amp:{value:1}};
+    m.onBeforeCompile=sh=>{
+      sh.uniforms.uSandTime=sandFlowU.uSandTime;sh.uniforms.uSandCenter=f.center;sh.uniforms.uSandAmp=f.amp;
+      sh.vertexShader=sh.vertexShader.replace("#include <common>","#include <common>\nvarying vec3 vSandW;").replace("#include <project_vertex>","#include <project_vertex>\nvSandW=(modelMatrix*vec4(transformed,1.0)).xyz;");
+      let a=mode==="ring"?"atan(vSandW.z-uSandCenter.z,vSandW.x-uSandCenter.x)*4.0":"(vSandW.x+vSandW.z)*9.0+vSandW.y*16.0";
+      sh.fragmentShader=sh.fragmentShader.replace("#include <common>","#include <common>\nvarying vec3 vSandW;\nuniform float uSandTime;\nuniform float uSandAmp;\nuniform vec3 uSandCenter;")
+        .replace("#include <emissivemap_fragment>","#include <emissivemap_fragment>\nfloat sW=0.5+0.5*sin("+a+"-uSandTime*2.6);\ntotalEmissiveRadiance*=mix(1.0,mix(0.28,1.5,smoothstep(0.08,0.92,sW)),uSandAmp);");
+    };
+    m.customProgramCacheKey=()=>"sandflow_"+mode;
+    sandFlows.push(f);return m;
+  }
 
   /* ============================================================
    * 06 摆放 bt(编码,x,z,旋转,y) 与展厅尺寸 qe=半宽 Ye=半深 qn=层高、初始布局
@@ -12770,6 +12927,8 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
   bt("D1",5.2,5.4,-.35);
   bt("D3",-7.6,5.6,.2);
   bt("F4",7.4,5.4,-.25);
+  bt("F5",8.3,1.5,Math.PI/2);
+  bt("F6",-7.9,-4.3);
   bt("E1",10.6,1.8);
   hn.traverse(i=>{i.userData.code==="E2"&&!i.name&&(i.name="E2_DeskPlant",(Yn.E2||=[]).push(i))});
   var Di=[],Oc={};
@@ -12868,6 +13027,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     }),"baseTexture"),va.needsSwap=!0,fi.addPass(va),fi.addPass(new vc),aaComposers()
   }
   function Yc(){Fc.strength=Q.bloom,Fc.radius=Q.bloomR}function Yu(i,e,t){for(let n of[fi,ws])n.setPixelRatio(t),n.setSize(i,e)}function Rm(){
+    sandTick();
     if(typeof v4PlanarFrame==="function")v4PlanarFrame();
     if(fi&&Q.bloom>.01){
       Xu.camera=qu.camera=At;
@@ -12957,7 +13117,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
   /* ============================================================
    * 07 视角切换 Rs / CAD 平面图 BM
    * ============================================================ */
-  var Ma="persp",Wt=!1,Zt=null,Sa=!0,Ac=new Bn,Pm=!1,Lm=[],DM=new Gt({color:16777215,toneMapped:!1,polygonOffset:!0,polygonOffsetFactor:1,polygonOffsetUnits:1}),Im=new Pn({color:1907999,toneMapped:!1}),UM=new Pn({color:689407,toneMapped:!1}),NM=new ia({color:689407,dashSize:.12,gapSize:.08,toneMapped:!1}),OM=new ia({color:3450963,dashSize:.08,gapSize:.06,toneMapped:!1}),wa=W("labels"),Ts=[],Dm=new Set(["A1","A2","A3","A4","E2"]),sd=new Set(["B2","B3","E3","D2","D4"]),FM=new Set(["F1","B2","B3","E3","D2","D4","A4","F4","D1","D3"]);
+  var Ma="persp",Wt=!1,Zt=null,Sa=!0,Ac=new Bn,Pm=!1,Lm=[],DM=new Gt({color:16777215,toneMapped:!1,polygonOffset:!0,polygonOffsetFactor:1,polygonOffsetUnits:1}),Im=new Pn({color:1907999,toneMapped:!1}),UM=new Pn({color:689407,toneMapped:!1}),NM=new ia({color:689407,dashSize:.12,gapSize:.08,toneMapped:!1}),OM=new ia({color:3450963,dashSize:.08,gapSize:.06,toneMapped:!1}),wa=W("labels"),Ts=[],Dm=new Set(["A1","A2","A3","A4","E2"]),sd=new Set(["B2","B3","E3","D2","D4"]),FM=new Set(["F1","B2","B3","E3","D2","D4","A4","F4","D1","D3","F5"]);
   function BM(){
     Pm=!0,hn.updateMatrixWorld(!0);
     for(let o of Di){
@@ -13121,10 +13281,11 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     if(!S)return"";
     let P=posterOf(o),img=ad(o).find(m=>m.userData.img),c=(f,l)=>`<button type="button" class="chip${P.fmt===f?" on":""}" data-pf="${f}">${l}</button>`,mm=v=>Math.round(v*1e3);
     let K=S.kind,ttl=K==="logo"?"Logo \u5C3A\u5BF8":K==="tv"?`\u5C4F\u5E55\u5C3A\u5BF8 \xB7 \u7EA6 ${Math.round(Math.hypot(P.w,P.h)/.0254)} \u5BF8`:"\u753B\u9762\u5C3A\u5BF8";
+    let EN=window.__ENTRANCE||{},nz=typeof EN.size=="number"?EN.size:.3,nd=typeof EN.depth=="number"?EN.depth:.06;let nx=o.userData.code==="A4"?`<div class="sec"><span>文字大小</span><span id="pnsV">${mm(nz)} mm</span></div><input type="range" id="pnSize" min="0.06" max="0.6" step="0.01" value="${nz}" aria-label="文字大小"><div class="sec"><span>立体度</span><span id="pndV">${mm(nd)} mm</span></div><input type="range" id="pnDepth" min="0" max="0.3" step="0.005" value="${nd}" aria-label="立体度">`:"";
     return`<div class="mh" id="pTtl">${ttl}</div><div class="chips">${c("16:9","\u6A2A\u7248 16:9")}${c("9:16","\u7AD6\u7248 9:16")}${c("free","\u81EA\u7531")}${img?c("img","\u6309\u56FE\u7247\u6BD4\u4F8B"):""}</div>
     <div class="sec"><span>\u5BBD\u5EA6${o.userData.code==="B4"?"\uFF08\u5F27\u957F\uFF09":""}</span><span id="pwV">${mm(P.w)} mm</span></div><input type="range" id="pw" min="${S.wMin}" max="${S.wMax}" step="0.01" value="${P.w}" aria-label="\u753B\u9762\u5BBD\u5EA6">
     <div class="sec"><span>\u9AD8\u5EA6${P.fmt==="free"?"":"\uFF08\u6309\u6BD4\u4F8B\u8054\u52A8\uFF09"}</span><span id="phV">${mm(P.h)} mm</span></div><input type="range" id="ph" min="${S.hMin}" max="${S.hMax}" step="0.01" value="${P.h}" aria-label="\u753B\u9762\u9AD8\u5EA6">
-    <div class="row"><button type="button" class="ghost" id="pReset">\u6062\u590D\u9ED8\u8BA4\u5C3A\u5BF8</button></div>`
+    <div class="row"><button type="button" class="ghost" id="pReset">\u6062\u590D\u9ED8\u8BA4\u5C3A\u5BF8</button></div>${nx}`
   }
   function bindPosterCard(o){
     if(!POSTER_SPECS[o.userData.code]||!W("pw"))return;
@@ -13136,7 +13297,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     });
     W("pw").addEventListener("input",e=>{let w=+e.target.value;setPosterFormat(o,P.fmt,w,P.fmt==="free"?P.h:void 0),sync()});
     W("ph").addEventListener("input",e=>{let h=+e.target.value,r=P.fmt==="16:9"?9/16:P.fmt==="9:16"?16/9:P.fmt==="img"?P.imgRatio:null;setPosterFormat(o,P.fmt,r?h/r:P.w,h),sync()});
-    W("pReset").onclick=()=>{let S=POSTER_SPECS[o.userData.code];setPosterFormat(o,S.fmt,S.w,S.h),jt()}
+    W("pReset").onclick=()=>{let S=POSTER_SPECS[o.userData.code];setPosterFormat(o,S.fmt,S.w,S.h),jt()};if(W("pnSize")){let ap=()=>{window.__ENTRANCE=window.__ENTRANCE||{};window.__ENTRANCE.size=+W("pnSize").value,window.__ENTRANCE.depth=+W("pnDepth").value,W("pnsV").textContent=Math.round(window.__ENTRANCE.size*1e3)+" mm",W("pndV").textContent=Math.round(window.__ENTRANCE.depth*1e3)+" mm",Yn.A4&&Yn.A4[0]&&rebuildPart(Yn.A4[0])};W("pnSize").addEventListener("input",ap),W("pnDepth").addEventListener("input",ap),ap()}
   }
   var Rc=new T;
   function Um(i,e){return i.o?e.copy(i.c).applyMatrix4(i.o.matrixWorld):e.copy(i.p)}function Cc(i,e){
@@ -13228,12 +13389,12 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     }
     let u=s.some(d=>d.name==="screen_surface");
     Sn.innerHTML=`<div class="ct">${t.code} ${t.name}<button type="button" class="x" id="cardX" aria-label="\u5173\u95ED">\xD7</button></div>
-  <div class="cs">${t.en}.glb \xB7 ${t.spec} \xB7 \u5B9E\u4F8B ${i.userData.uid}</div>${h}${YM(i)}${posterCardHtml(i)}
+  <div class="cs">${t.en}.glb \xB7 ${t.spec} \xB7 \u5B9E\u4F8B ${i.userData.uid}</div>${h}${YM(i)}${e==="F6"?sandCardHtml(i):""}${posterCardHtml(i)}
   ${u?XM(i):s.length?`<div class="mh">\u753B\u9762</div><div class="row"><button type="button" id="rep">${o?"\u4E0A\u4F20 Logo":"\u66FF\u6362\u56FE\u7247"}</button></div>
     ${o?`<label class="chk"><input type="checkbox" id="logoAll" ${Ju?"checked":""}> \u540C\u6B65\u5230\u6240\u6709 Logo \u4F4D\uFF08\u95E8\u5934 + \u5F62\u8C61\u5899\uFF09</label>`:""}
     ${a?`<div class="chips" style="margin-top:8px"><button type="button" class="chip${l==="contain"?" on":""}" data-fit="contain">\u9002\u5E94 \xB7 \u5B8C\u6574\u4E0D\u53D8\u5F62</button><button type="button" class="chip${l==="cover"?" on":""}" data-fit="cover">\u586B\u5145 \xB7 \u88C1\u5207\u4E0D\u53D8\u5F62</button></div>`:'<div class="cs">\u56FE\u7247\u6309\u539F\u59CB\u6BD4\u4F8B\u653E\u7F6E\uFF0C\u4E0D\u4F1A\u88AB\u62C9\u4F38</div>'}`:""}
   ${r.length?`<div class="mh">\u6750\u8D28</div>${c}${n>1?`<label class="chk"><input type="checkbox" id="syncAll" ${$u?"checked":""}> \u540C\u6B65\u5230\u5168\u90E8\u540C\u7C7B\uFF08${n} \u4E2A\uFF09</label>`:""}`:""}
-  <div class="row"><button type="button" id="exp">\u5BFC\u51FA GLB</button>${r.length?'<button type="button" id="rst" class="ghost">\u91CD\u7F6E\u6750\u8D28</button>':""}</div>`,Sn.hidden=!1,W("cardX").onclick=()=>Pc(),bindPosterCard(i),bindCloneBtns(i),W("exp").onclick=async()=>{await Pr(),Qm(i)},W("rep")&&(W("rep").onclick=()=>Lc.click()),W("logoAll")&&(W("logoAll").onchange=d=>Ju=d.target.checked),W("syncAll")&&(W("syncAll").onchange=d=>$u=d.target.checked),W("rst")&&(W("rst").onclick=()=>{om(i).forEach(d=>Bc(d).forEach(f=>Ta(d,f,null))),jt()}),Sn.querySelectorAll(".sw").forEach(d=>d.onclick=()=>{om(i).forEach(f=>Ta(f,d.dataset.s,d.dataset.p||null)),jt()}),Sn.querySelectorAll("[data-fit]").forEach(d=>d.onclick=()=>{Fm().forEach(f=>{f.userData.fit=d.dataset.fit,$c(f)}),jt()}),Sn.querySelectorAll("[data-rot]").forEach(d=>d.onclick=()=>ed(+d.dataset.rot)),KM(i),u&&jM(i),Ar()
+  <div class="row"><button type="button" id="exp">\u5BFC\u51FA GLB</button>${r.length?'<button type="button" id="rst" class="ghost">\u91CD\u7F6E\u6750\u8D28</button>':""}</div>`,Sn.hidden=!1,W("cardX").onclick=()=>Pc(),bindPosterCard(i),bindCloneBtns(i),W("exp").onclick=async()=>{await Pr(),Qm(i)},W("rep")&&(W("rep").onclick=()=>Lc.click()),W("logoAll")&&(W("logoAll").onchange=d=>Ju=d.target.checked),W("syncAll")&&(W("syncAll").onchange=d=>$u=d.target.checked),W("rst")&&(W("rst").onclick=()=>{om(i).forEach(d=>Bc(d).forEach(f=>Ta(d,f,null))),jt()}),Sn.querySelectorAll(".sw").forEach(d=>d.onclick=()=>{om(i).forEach(f=>Ta(f,d.dataset.s,d.dataset.p||null)),jt()}),Sn.querySelectorAll("[data-fit]").forEach(d=>d.onclick=()=>{Fm().forEach(f=>{f.userData.fit=d.dataset.fit,$c(f)}),jt()}),Sn.querySelectorAll("[data-rot]").forEach(d=>d.onclick=()=>ed(+d.dataset.rot)),KM(i),e==="F6"&&sandBind(i),u&&jM(i),Ar()
   }
   function bindCloneBtns(i){
     if(W("logoWallSnap"))W("logoWallSnap").onchange=e=>{
@@ -13452,7 +13613,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     let t=e.userData.exhibit,n=e.userData.size,s=t?.userData,r=`<div class="cs">\u6302\u70B9\u5C3A\u5BF8 ${Math.round(n.w*1e3)} \xD7 ${Math.round(n.d*1e3)} mm\uFF0C\u9AD8 ${Math.round(n.h*1e3)} mm</div>
   <div class="row"><button type="button" id="ex2dBtn">\u4E0A\u4F20 2D \u56FE\u7247</button><button type="button" id="ex3dBtn">\u4E0A\u4F20 3D \u6A21\u578B</button></div>
   <div class="cs">2D\uFF1APNG/JPG\uFF0C\u59CB\u7EC8\u9762\u5411\u89C2\u4F17 \xB7 3D\uFF1AGLB / GLTF\uFF08\u652F\u6301 Draco\u3001Meshopt \u538B\u7F29\uFF09</div>`;
-    return t&&(r+=`<div class="exinfo"><b>${s.kind==="2d"?"2D":"3D"} \xB7 ${s.file}</b>${s.info?`<br><span>${s.info}</span>`:""}</div>`,s.kind==="3d"&&(r+=`<div class="chips"><button type="button" class="chip${s.fit==="fit"?" on":""}" data-exfit="fit">\u9002\u914D\u6302\u70B9</button><button type="button" class="chip${s.fit==="real"?" on":""}" data-exfit="real">\u771F\u5B9E\u5C3A\u5BF8</button></div>`),s.kind==="2d"?r+=`<div class="chips"><button type="button" class="chip${s.keyed?" on":""}" id="exKey">\u53BB\u9664\u7EAF\u8272\u80CC\u666F</button></div>
+    return t&&(r+=`<div class="exinfo"><b>${s.kind==="2d"?"2D":"3D"} \xB7 ${s.file}</b>${s.info?`<br><span>${s.info}</span>`:""}</div>`,s.kind==="3d"&&(r+=`<div class="chips"><button type="button" class="chip${s.fit==="fit"?" on":""}" data-exfit="fit">\u9002\u914D\u6302\u70B9</button><button type="button" class="chip${s.fit==="real"?" on":""}" data-exfit="real">\u771F\u5B9E\u5C3A\u5BF8</button></div><div class="chips"><button type="button" class="chip${s.spinSpeed>0?" on":""}" data-exspin="1">\u81EA\u52A8\u65CB\u8F6C</button>${s.rigCount?`<button type="button" class="chip${s.rigOff?"":" on"}" data-exrig="1">\u5173\u8282\u52A8\u4F5C</button>`:""}</div>`),s.kind==="2d"?r+=`<div class="chips"><button type="button" class="chip${s.keyed?" on":""}" id="exKey">\u53BB\u9664\u7EAF\u8272\u80CC\u666F</button></div>
       <div class="sec"><span>\u663E\u793A\u9AD8\u5EA6</span><span id="exHV">${s.height.toFixed(2)} m</span></div><input type="range" id="exH" min="0.2" max="3.5" step="0.05" value="${s.height}" aria-label="\u663E\u793A\u9AD8\u5EA6">`:r+=`<div class="sec"><span>\u6A21\u578B\u671D\u5411</span><span id="exRV">${s.rotY}\xB0</span></div><input type="range" id="exR" min="0" max="355" step="5" value="${s.rotY}" aria-label="\u6A21\u578B\u671D\u5411">`,r+='<div class="row"><button type="button" class="ghost" id="exClear">\u79FB\u9664\u5C55\u54C1</button></div>'),`<div class="mh">\u5C55\u54C1</div>${r}`
   }
   function KM(i){
@@ -13464,7 +13625,9 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     let n=t.userData;
     W("exClear")&&(W("exClear").onclick=()=>{zm(e),jt(),mi()}),Sn.querySelectorAll("[data-exfit]").forEach(s=>s.onclick=()=>{n.fit=s.dataset.exfit,Wm(e),jt(),mi()}),W("exH")&&(W("exH").oninput=s=>{n.height=gt.clamp(+s.target.value||1,.2,3.5),Vm(e),W("exHV").textContent=n.height.toFixed(2)+" m"}),W("exR")&&(W("exR").oninput=s=>{
       n.rotY=gt.clamp(+s.target.value||0,0,359),t.children[0].rotation.y=gt.degToRad(n.rotY),W("exRV").textContent=n.rotY+"\xB0"
-    }),W("exKey")&&(W("exKey").onclick=()=>{n.keyed=!n.keyed,Gm(e),jt()})
+    }),W("exKey")&&(W("exKey").onclick=()=>{n.keyed=!n.keyed,Gm(e),jt()}),
+    Sn.querySelectorAll("[data-exspin]").forEach(s=>s.onclick=()=>{exhibitSpinSet(t,!(n.spinSpeed>0)),jt()}),
+    Sn.querySelectorAll("[data-exrig]").forEach(s=>s.onclick=()=>{exhibitRigSet(t,!!n.rigOff),jt()})
   }
   function $M(i){
     i.traverse(e=>{
@@ -13482,7 +13645,40 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     let n=zc.indexOf(i);
     n>=0&&zc.splice(n,1),$M(e),delete i.userData.exhibit,Da()
   }
-  function Hm(i,e){zm(i),i.userData.exhibit=e,i.add(e),e.traverse(t=>{t.isMesh&&wr.push(t)}),Da()}var JM=pi(128,128,(i,e)=>{
+  /* ---- 展品动态：模型自带的关节动画（rig_* 节点）+ 展品缓慢自转 ---- */
+  var exhibitRigs=[],exhibitSpins=[];
+  function exhibitRigCollect(group){
+    let rigs=[];
+    group.traverse(n=>{let r=n.userData&&n.userData.rig;
+      if(r&&r.axis)rigs.push({n,rest:n.quaternion.clone(),axis:new T(r.axis[0],r.axis[1],r.axis[2]).normalize(),amp:r.amp||0.2,speed:r.speed||0.6,phase:r.phase||0})});
+    if(rigs.length){
+      group.userData.rigCount=rigs.length;
+      exhibitRigs=exhibitRigs.filter(x=>x.group.parent);
+      exhibitRigs.push({group,rigs});
+    }
+    return rigs.length;
+  }
+  function exhibitSpinSet(group,on){
+    let speed=on?0.32:0;
+    group.userData.spinSpeed=speed;
+    exhibitSpins=exhibitSpins.filter(x=>x.group.parent&&x.group!==group);
+    if(speed)exhibitSpins.push({group,base:group.rotation.y,speed});
+    else group.rotation.y=0;
+  }
+  function exhibitRigSet(group,on){
+    group.userData.rigOff=!on;
+    let hit=exhibitRigs.find(x=>x.group===group);
+    if(hit&&!on)for(let r of hit.rigs)r.n.quaternion.copy(r.rest);
+  }
+  function exhibitSetup(slot,group){
+    exhibitRigCollect(group);
+    // 展位本身会转（旋转展台）时不再叠加自转
+    let p=slot,spin=!1;
+    while(p){if(p.userData&&p.userData.spin){spin=!0;break}p=p.parent}
+    if(spin)group.userData.spinSpeed=0;
+    else if(group.userData.spinSpeed>0)exhibitSpinSet(group,true);
+  }
+  function Hm(i,e){zm(i),i.userData.exhibit=e,i.add(e),e.traverse(t=>{t.isMesh&&wr.push(t)}),exhibitSetup(i,e),Da()}var JM=pi(128,128,(i,e)=>{
     let t=i.createRadialGradient(e/2,e/2,0,e/2,e/2,e/2);
     t.addColorStop(0,"rgba(0,0,0,.45)"),t.addColorStop(1,"rgba(0,0,0,0)"),i.fillStyle=t,i.fillRect(0,0,e,e)
   });
@@ -13589,6 +13785,281 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
   i&&e&&QM(e,i)});
   Uc.addEventListener("change",()=>{let i=Uc.files,e=Rt&&Fa(Rt);
   i.length&&e&&nS(e,i),Uc.value=""});
+
+  /* ---- 沙盘内容：预设场景 / 图层显隐 / 自定义 GLB 模型 / 风车转动 ---- */
+  var SAND_LAYERS=["roads","green","buildings","river","landmark"],SAND_PRESETS=["default","industry","green","custom","none"],SandBridge={},sandSpinners=[],sandLast=0;
+  function sandState(i){
+    let s=i.userData.sand||(i.userData.sand={preset:"default",hidden:[]});
+    if(typeof s.spin!="boolean")s.spin=!0;
+    if(typeof s.flow!="boolean")s.flow=!0;
+    return s;
+  }
+  function sandApply(i){
+    let s=sandState(i);
+    i.traverse(n=>{
+      if(n.userData.sandPreset){let l=n.userData.sandLayer;n.visible=s.preset===n.userData.sandPreset&&!(l&&s.hidden.includes(l))}
+      else if(n.userData.sandCustom)n.visible=s.preset==="custom";
+    });
+  }
+  function sandClearModel(i){
+    let c=i.getObjectByName("sand_custom");
+    if(c){
+      let set=new Set;c.traverse(n=>set.add(n));
+      for(let k=wr.length-1;k>=0;k--)set.has(wr[k])&&wr.splice(k,1);
+      i.remove(c);$M(c);
+    }
+    sandSpinners=sandSpinners.filter(s=>s.table!==i);
+    sandFlows=sandFlows.filter(f=>!(f.table===i&&f.mode==="sweep"));
+    delete i.userData.sandAsset;sandApply(i);
+  }
+  // 3×3 对称矩阵特征分解（Jacobi），返回升序特征值与对应特征向量
+  function sandEig(a){
+    let A=[[a[0],a[1],a[2]],[a[3],a[4],a[5]],[a[6],a[7],a[8]]],Vv=[[1,0,0],[0,1,0],[0,0,1]];
+    for(let it=0;it<24;it++){
+      let m=Math.abs(A[0][1]),p=0,q=1;
+      if(Math.abs(A[0][2])>m){m=Math.abs(A[0][2]);p=0;q=2}
+      if(Math.abs(A[1][2])>m){m=Math.abs(A[1][2]);p=1;q=2}
+      if(m<1e-14)break;
+      let th=(A[q][q]-A[p][p])/(2*A[p][q]),t=(th>=0?1:-1)/(Math.abs(th)+Math.sqrt(th*th+1)),c=1/Math.sqrt(t*t+1),s=t*c;
+      for(let k=0;k<3;k++){let x=A[k][p],y=A[k][q];A[k][p]=c*x-s*y;A[k][q]=s*x+c*y}
+      for(let k=0;k<3;k++){let x=A[p][k],y=A[q][k];A[p][k]=c*x-s*y;A[q][k]=s*x+c*y}
+      for(let k=0;k<3;k++){let x=Vv[k][p],y=Vv[k][q];Vv[k][p]=c*x-s*y;Vv[k][q]=s*x+c*y}
+    }
+    let w=[A[0][0],A[1][1],A[2][2]],o=[0,1,2].sort((x,y)=>w[x]-w[y]);
+    return{w:o.map(i=>w[i]),v:o.map(i=>[Vv[0][i],Vv[1][i],Vv[2][i]])};
+  }
+  // 找出模型里的风车：三片细长薄片（叶片）共面、绕同一中心呈 120° 均布 → 拆成独立节点绕轴旋转
+  function sandFindRotors(root,table){
+    root.updateMatrixWorld(!0);
+    let inv=new Fe().copy(root.matrixWorld).invert(),srcs=[],bb=new Ht(),v=new T();
+    root.traverse(n=>{n.isMesh&&n.geometry&&n.geometry.index&&n.geometry.attributes.position&&!n.userData.sandRotor&&srcs.push(n)});
+    if(!srcs.length)return 0;
+    let mats=srcs.map(n=>new Fe().multiplyMatrices(inv,n.matrixWorld));
+    srcs.forEach((n,k)=>{let g=n.geometry;g.computeBoundingBox();bb.union(g.boundingBox.clone().applyMatrix4(mats[k]))});
+    let dim=Math.max(bb.max.x-bb.min.x,bb.max.y-bb.min.y,bb.max.z-bb.min.z),base=bb.min.y,height=bb.max.y-bb.min.y;
+    if(!(dim>0)||!(height>0))return 0;
+    let q=dim*5e-5,ids=new Map(),parent=[],wpos=[],tris=[];
+    srcs.forEach((n,k)=>{
+      let g=n.geometry,p=g.attributes.position,ix=g.index,wid=new Int32Array(p.count);
+      for(let i=0;i<p.count;i++){
+        v.fromBufferAttribute(p,i).applyMatrix4(mats[k]);
+        let key=Math.round(v.x/q)+","+Math.round(v.y/q)+","+Math.round(v.z/q),id=ids.get(key);
+        if(id===undefined){id=parent.length;ids.set(key,id);parent.push(id);wpos.push(v.x,v.y,v.z)}
+        wid[i]=id;
+      }
+      for(let t=0;t<ix.count;t+=3)tris.push([k,t,wid[ix.getX(t)],wid[ix.getX(t+1)],wid[ix.getX(t+2)]]);
+    });
+    let find=x=>{while(parent[x]!==x){parent[x]=parent[parent[x]];x=parent[x]}return x};
+    for(let t of tris){let a=find(t[2]),b=find(t[3]),c=find(t[4]);if(a!==b)parent[b]=a;a=find(t[2]);if(a!==c)parent[c]=a}
+    let groups=new Map();
+    for(let t of tris){let r=find(t[2]),a=groups.get(r);if(!a)groups.set(r,a=[]);a.push(t)}
+    let cands=[];
+    for(let [r,ts] of groups){
+      let uniq=[...new Set(ts.flatMap(t=>[t[2],t[3],t[4]]))],n=uniq.length;
+      if(n<3||ts.length<2||ts.length>600)continue;
+      let cx=0,cy=0,cz=0;
+      for(let i of uniq){cx+=wpos[i*3];cy+=wpos[i*3+1];cz+=wpos[i*3+2]}
+      cx/=n;cy/=n;cz/=n;
+      let c=[0,0,0,0,0,0,0,0,0];
+      for(let i of uniq){let x=wpos[i*3]-cx,y=wpos[i*3+1]-cy,z=wpos[i*3+2]-cz;c[0]+=x*x;c[1]+=x*y;c[2]+=x*z;c[3]+=x*y;c[4]+=y*y;c[5]+=y*z;c[6]+=x*z;c[7]+=y*z;c[8]+=z*z}
+      let e=sandEig(c),nv=e.v[0],a1=e.v[1],a2=e.v[2];
+      let l1=[1e9,-1e9],l2=[1e9,-1e9],ln=[1e9,-1e9];
+      for(let i of uniq){
+        let x=wpos[i*3]-cx,y=wpos[i*3+1]-cy,z=wpos[i*3+2]-cz;
+        let p1=x*a1[0]+y*a1[1]+z*a1[2],p2=x*a2[0]+y*a2[1]+z*a2[2],pn=x*nv[0]+y*nv[1]+z*nv[2];
+        l1=[Math.min(l1[0],p1),Math.max(l1[1],p1)];l2=[Math.min(l2[0],p2),Math.max(l2[1],p2)];ln=[Math.min(ln[0],pn),Math.max(ln[1],pn)];
+      }
+      let e1=l1[1]-l1[0],e2=l2[1]-l2[0],th=ln[1]-ln[0],maxin=Math.max(e1,e2),minin=Math.min(e1,e2);
+      let plan=e.w[2]>0?e.w[0]/e.w[2]:1;
+      if(!(plan<0.012&&th<0.08*maxin&&maxin>=0.02*dim&&minin>=0.006*dim&&cy-base>=0.2*height))continue;
+      cands.push({tris:ts,c:[cx,cy,cz],n:nv,axis:e2>=e1?a2:a1,maxin});
+    }
+    let out=[];
+    for(let A of cands){
+      let mem=cands.filter(B=>Math.abs(A.n[0]*B.n[0]+A.n[1]*B.n[1]+A.n[2]*B.n[2])>0.97&&Math.abs((B.c[0]-A.c[0])*A.n[0]+(B.c[1]-A.c[1])*A.n[1]+(B.c[2]-A.c[2])*A.n[2])<0.02*dim&&Math.hypot(B.c[0]-A.c[0],B.c[1]-A.c[1],B.c[2]-A.c[2])<0.3*dim);
+      if(mem.length<3||mem.length>6)continue;
+      let ctr=[0,0,0];
+      for(let m of mem){ctr[0]+=m.c[0]/mem.length;ctr[1]+=m.c[1]/mem.length;ctr[2]+=m.c[2]/mem.length}
+      let n=A.n,u=Math.abs(n[1])>0.9?[1,0,0]:[0,1,0];
+      let e1=[n[1]*u[2]-n[2]*u[1],n[2]*u[0]-n[0]*u[2],n[0]*u[1]-n[1]*u[0]],l=Math.hypot(e1[0],e1[1],e1[2])||1;e1=e1.map(x=>x/l);
+      let e2=[n[1]*e1[2]-n[2]*e1[1],n[2]*e1[0]-n[0]*e1[2],n[0]*e1[1]-n[1]*e1[0]];
+      let rad=[],ang=[],ok=!0;
+      mem.forEach(m=>{
+        let r=[m.c[0]-ctr[0],m.c[1]-ctr[1],m.c[2]-ctr[2]],dn=r[0]*n[0]+r[1]*n[1]+r[2]*n[2];
+        let x=r[0]-dn*n[0],y=r[1]-dn*n[1],z=r[2]-dn*n[2],d=Math.hypot(x,y,z);
+        rad.push(d);ang.push(Math.atan2(x*e2[0]+y*e2[1]+z*e2[2],x*e1[0]+y*e1[1]+z*e1[2]));
+        if(!(d>0&&d/m.maxin>=0.3&&d/m.maxin<=0.75&&Math.abs((x*m.axis[0]+y*m.axis[1]+z*m.axis[2])/Math.max(d,1e-9))>=0.75))ok=!1;
+      });
+      if(!ok)continue;
+      ang.sort((a,b)=>a-b);
+      let mean=2*Math.PI/mem.length;
+      for(let i=0;i<ang.length;i++){let g=(ang[(i+1)%ang.length]-ang[i]+2*Math.PI)%(2*Math.PI);if(Math.abs(g-mean)>35*Math.PI/180)ok=!1}
+      if(!ok||Math.max(...rad)/Math.max(Math.min(...rad),1e-9)>=1.4)continue;
+      if(out.some(g=>Math.hypot(g.c[0]-ctr[0],g.c[1]-ctr[1],g.c[2]-ctr[2])<0.5*Math.max(...rad)))continue;
+      out.push({c:ctr,n,members:mem});
+    }
+    // 拆叶片：按「原始索引」取三角形，全部风车处理完再统一从原网格里剔除（避免多个风车共用一个网格时索引错位）
+    let orig=srcs.map(n=>{let a=[],ix=n.geometry.index;for(let i=0;i<ix.count;i++)a.push(ix.getX(i));return a}),cut=srcs.map(()=>new Set());
+    for(let g of out){
+      let piv=new Xe;piv.name="sand_rotor";piv.position.set(g.c[0],g.c[1],g.c[2]);root.add(piv);
+      let byMesh=new Map();
+      for(let m of g.members)for(let t of m.tris){let a=byMesh.get(t[0]);if(!a)byMesh.set(t[0],a=[]);a.push(t[1])}
+      for(let [k,tl] of byMesh){
+        let nd=srcs[k],geo=nd.geometry,p=geo.attributes.position,nr=geo.attributes.normal,m=mats[k],ix=orig[k],used=new Map(),pos=[],nor=[],idx=[],nm=new T();
+        for(let t of new Set(tl)){
+          for(let j=0;j<3;j++){
+            let vi=ix[t+j],ni=used.get(vi);
+            if(ni===undefined){
+              ni=pos.length/3;used.set(vi,ni);
+              v.fromBufferAttribute(p,vi).applyMatrix4(m);pos.push(v.x-g.c[0],v.y-g.c[1],v.z-g.c[2]);
+              if(nr){nm.fromBufferAttribute(nr,vi).transformDirection(m);nor.push(nm.x,nm.y,nm.z)}
+            }
+            idx.push(ni);
+          }
+          cut[k].add(t);
+        }
+        let ng=new xt;ng.setAttribute("position",new rt(pos,3));if(nr)ng.setAttribute("normal",new rt(nor,3));ng.setIndex(idx);
+        let mesh=new We(ng,nd.material);mesh.castShadow=mesh.receiveShadow=!0;mesh.userData.sandRotor=!0;piv.add(mesh);
+      }
+      sandSpinners.push({table,pivot:piv,axis:new T(g.n[0],g.n[1],g.n[2]).normalize(),angle:Math.random()*6.28,speed:1.3+Math.random()*.5});
+    }
+    srcs.forEach((nd,k)=>{
+      let ix=orig[k],keep=[],c=cut[k];
+      if(!c.size)return;
+      for(let t=0;t<ix.length;t+=3)if(!c.has(t))keep.push(ix[t],ix[t+1],ix[t+2]);
+      nd.geometry.setIndex(keep);
+      if(!keep.length)nd.visible=!1;
+    });
+    return out.length;
+  }
+  // 自定义模型里的发光材质换成「流动」版本（只影响自发光，不改颜色与贴图）
+  function sandFlowModel(root,table){
+    let map=new Map;
+    let conv=m=>{
+      if(!m||!m.emissive)return m;
+      if(map.has(m))return map.get(m);
+      if(!(m.emissive.r+m.emissive.g+m.emissive.b>0.02))return m;
+      let c=sandFlowMat(m,"sweep",table);map.set(m,c);return c;
+    };
+    root.traverse(n=>{if(n.isMesh)n.material=Array.isArray(n.material)?n.material.map(conv):conv(n.material)});
+    for(let m of map.keys())m.dispose();
+    return map.size;
+  }
+  function sandTick(){
+    let now=performance.now()/1e3,dt=Math.min(.1,Math.max(0,now-(sandLast||now)));sandLast=now;
+    sandFlowU.uSandTime.value=now;
+    if(sandFlows.some(f=>!f.table.parent))sandFlows=sandFlows.filter(f=>f.table.parent);
+    for(let f of sandFlows){
+      let st=sandState(f.table);
+      f.amp.value=st.flow?1:0;
+      if(f.mode==="ring"){
+        let s=f.src;
+        f.mat.color.copy(s.color);f.mat.emissive.copy(s.emissive);f.mat.emissiveIntensity=s.emissiveIntensity;f.mat.visible=s.visible;
+        f.table.getWorldPosition(f.center.value);
+        if(!f.reg){f.reg=!0;try{AM.add(f.mat)}catch(e){}}
+      }
+    }
+    for(let s of sandSpinners){
+      if(!s.pivot.parent||!sandState(s.table).spin)continue;
+      s.angle+=dt*s.speed;s.pivot.quaternion.setFromAxisAngle(s.axis,s.angle);
+    }
+    // 展品：关节动画 + 缓慢自转
+    if(exhibitRigs.length){
+      exhibitRigs=exhibitRigs.filter(x=>x.group.parent);
+      for(let it of exhibitRigs){
+        if(it.group.userData.rigOff)continue;
+        for(let r of it.rigs)r.n.quaternion.copy(r.rest).multiply(new zt().setFromAxisAngle(r.axis,r.amp*Math.sin(now*r.speed+r.phase)));
+      }
+    }
+    if(exhibitSpins.length){
+      exhibitSpins=exhibitSpins.filter(x=>x.group.parent);
+      for(let it of exhibitSpins)it.group.rotation.y=it.base+now*it.speed;
+    }
+  }
+  function sandHideToast(){let t=W("toast");t&&(t.style.opacity=0,clearTimeout(cm))}
+  function sandLoadModel(i,asset,activate=true){
+    return new Promise((ok,no)=>{
+      let loader=new Mc(new sa);loader.setDRACOLoader(ld);loader.setMeshoptDecoder(em),done=!1;
+      // 加载提示只在真的慢下来时才出现，加载完立刻收起（不再一直挂在屏幕上）
+      let timer=setTimeout(()=>{done||_n("\u6B63\u5728\u52A0\u8F7D\u6C99\u76D8\u6A21\u578B\u2026",9e4)},600);
+      let finish=(fn,arg,keepToast)=>{done=!0;clearTimeout(timer);keepToast||sandHideToast();fn(arg)};
+      loader.load(`/media/${asset.id}`,o=>{
+        try{
+          sandClearModel(i);
+          let root=o.scene,tris=0;
+          root.traverse(n=>{if(n.isMesh){n.castShadow=n.receiveShadow=!0;let g=n.geometry;tris+=(g.index?g.index.count:g.attributes.position.count)/3}});
+          let box=new Ht().setFromObject(root),size=box.getSize(new T()),c=box.getCenter(new T());
+          let max=Math.max(size.x,size.y,size.z),unit=max>50?.001:max>8?.01:1;
+          let s=unit*Math.min(2.12/(size.x||1e-6),1.32/(size.z||1e-6))*.96;
+          size.y*s>.62&&(s=.62/size.y);
+          let wrap=new Xe;wrap.name="sand_custom";wrap.userData.sandCustom=!0;
+          let inner=new Xe;inner.add(root);inner.scale.setScalar(s);inner.position.set(-c.x*s,-box.min.y*s+.004,-c.z*s);
+          wrap.add(inner);wrap.position.set(0,.86,0);i.add(wrap);
+          sandFlowModel(root,i);
+          let rotors=sandFindRotors(root,i);
+          wrap.traverse(n=>{n.isMesh&&wr.push(n)});
+          exhibitRigCollect(wrap);
+          i.userData.sandAsset={id:asset.id,name:asset.name,size:asset.size||0,tris:Math.round(tris),rotors,heavy:tris>3e5};
+          if(activate)sandState(i).preset="custom";
+          sandApply(i);mi();Rt===i&&jt();
+          finish(ok,wrap);
+        }catch(e){finish(no,e,!0)}
+      },x=>{if(!done&&x&&x.total>0)_n(`\u6B63\u5728\u52A0\u8F7D\u6C99\u76D8\u6A21\u578B\u2026 ${Math.round(x.loaded/x.total*100)}%`,9e4)},
+      e=>{let m=String(e?.message||e);_n("\u6A21\u578B\u52A0\u8F7D\u5931\u8D25\uFF1A"+m.slice(0,80),6e3);finish(no,Error(m),!0)});
+    });
+  }
+  function sandUploadFile(i,file){
+    if(!file)return;
+    if(!/\.glb$/i.test(file.name)){_n("\u8BF7\u9009\u62E9 .glb \u6A21\u578B\u6587\u4EF6",4e3);return}
+    if(file.size>64*1048576){_n("\u6A21\u578B\u6587\u4EF6\u4E0D\u80FD\u8D85\u8FC7 64 MiB",4e3);return}
+    _n("\u6B63\u5728\u4E0A\u4F20\u6A21\u578B\u2026",2e4);
+    fetch("/library/upload",{method:"POST",headers:{"X-Filename":encodeURIComponent(file.name)},body:file})
+      .then(async r=>{
+        if(!r.ok){let t=await r.text(),d=new DOMParser().parseFromString(t,"text/html").querySelector("section");throw Error(d?.textContent||("HTTP "+r.status))}
+        let j=await r.json(),asset={id:j.id,name:file.name,kind:"model",size:file.size};
+        await sandLoadModel(i,asset);SandBridge.remember&&SandBridge.remember(i.userData.uid,asset);
+        _n("\u81EA\u5B9A\u4E49\u6A21\u578B\u5DF2\u653E\u5230\u6C99\u76D8\u53F0\u9762");
+      })
+      .catch(e=>_n("\u6A21\u578B\u4E0A\u4F20\u5931\u8D25\uFF1A"+String(e.message||e).slice(0,80),6e3));
+  }
+  function sandCardHtml(i){
+    let s=sandState(i),a=i.userData.sandAsset,rot=a?.rotors||0;
+    let opts=[["default","\u9ED8\u8BA4\u89C4\u5212"],["industry","\u5DE5\u4E1A\u57CE\u5E02"],["green","\u751F\u6001\u7EFF\u5730"],["none","\u4EC5\u53F0\u9762"]];
+    let layers=[["roads","\u9053\u8DEF"],["green","\u7EFF\u5730"],["buildings","\u5EFA\u7B51"],["river","\u6CB3\u9053"],["landmark","\u5730\u6807"]];
+    return `<div class="mh">\u6C99\u76D8\u5185\u5BB9</div><div class="chips">`+
+      opts.map(([k,n])=>`<button type="button" class="chip${s.preset===k?" on":""}" data-sand="${k}">${n}</button>`).join("")+
+      `<button type="button" class="chip${s.preset==="custom"?" on":""}" data-sand="custom"${a?"":" disabled"}>\u81EA\u5B9A\u4E49\u6A21\u578B</button></div>`+
+      `<div class="sec"><span>\u663E\u793A\u56FE\u5C42</span><span>${s.hidden.length?`\u5DF2\u9690\u85CF\u56FE\u5C42 ${s.hidden.length}/${layers.length}`:"\u5168\u90E8\u663E\u793A"}</span></div><div class="chips">`+
+      layers.map(([k,n])=>`<button type="button" class="chip${s.hidden.includes(k)?"":" on"}" data-sandlayer="${k}">${n}</button>`).join("")+`</div>`+
+      `<div class="cs">\u70B9\u51FB\u56FE\u5C42\u53EF\u9690\u85CF / \u663E\u793A\u8BE5\u7C7B\u53F0\u9762\u5185\u5BB9\uFF08\u9002\u7528\u4E8E\u9884\u8BBE\u573A\u666F\uFF09</div>`+
+      `<div class="mh">\u52A8\u6001\u6548\u679C</div><div class="chips">`+
+      `<button type="button" class="chip${s.spin?" on":""}" data-sandspin="1">\u98CE\u8F66\u8F6C\u52A8${rot?`（${rot}）`:""}</button>`+
+      `<button type="button" class="chip${s.flow?" on":""}" data-sandflow="1">\u5149\u5E26\u6D41\u52A8</button></div>`+
+      `<div class="cs">${a?(rot?`\u5DF2\u8BC6\u522B ${rot} \u4E2A\u98CE\u8F66\uFF0C\u53F6\u7247\u7ED5\u8F74\u81EA\u52A8\u65CB\u8F6C\u3002`:`\u6A21\u578B\u91CC\u6CA1\u6709\u8BC6\u522B\u5230\u98CE\u8F66\uFF08\u9700\u8981\u4E09\u7247\u7EC6\u957F\u53F6\u7247\u7ED5\u540C\u4E00\u4E2D\u5FC3\u5747\u5E03\uFF09\u3002`):"\u4E0A\u4F20\u6A21\u578B\u540E\uFF0C\u53F0\u9762\u706F\u5E26\u4E0E\u6A21\u578B\u91CC\u7684\u53D1\u5149\u6750\u8D28\u4F1A\u81EA\u52A8\u6D41\u52A8\u3002"}</div>`+
+      `<div class="mh">\u81EA\u5B9A\u4E49\u6A21\u578B</div>`+
+      (a?`<div class="exinfo"><b>${String(a.name).replace(/[<>&"]/g,"")}</b>${a.tris?`<br><span>${a.tris.toLocaleString()} \u9762 \xB7 \u81EA\u52A8\u9002\u914D\u53F0\u9762${a.heavy?" \xB7 \u26A0 \u9762\u6570\u8F83\u591A\uFF0C\u624B\u673A\u53EF\u80FD\u5361\u987F":""}</span>`:""}</div>`:"")+
+      `<div class="row"><button type="button" id="sandUpload">${a?"\u66F4\u6362 GLB \u6A21\u578B":"\u4E0A\u4F20 GLB \u6A21\u578B"}</button>${a?'<button type="button" class="ghost" id="sandRemove">\u79FB\u9664\u6A21\u578B</button>':""}</div>`+
+      `<div class="cs">GLB 2.0 \u5355\u6587\u4EF6\uFF08\u2264 64 MiB\uFF09\uFF0C\u4E0A\u4F20\u540E\u81EA\u52A8\u9002\u914D\u5230\u53F0\u9762\u5E76\u5207\u6362\u4E3A\u300C\u81EA\u5B9A\u4E49\u6A21\u578B\u300D\u573A\u666F\u3002</div>`;
+  }
+  function sandBind(i){
+    Sn.querySelectorAll("[data-sand]").forEach(b=>b.onclick=()=>{
+      if(b.disabled)return;
+      let s=sandState(i);
+      if(b.dataset.sand==="custom"&&!i.userData.sandAsset)return;
+      s.preset=b.dataset.sand;sandApply(i);mi();jt();
+    });
+    Sn.querySelectorAll("[data-sandlayer]").forEach(b=>b.onclick=()=>{
+      let s=sandState(i),k=b.dataset.sandlayer,x=s.hidden.indexOf(k);
+      x>=0?s.hidden.splice(x,1):s.hidden.push(k);sandApply(i);mi();jt();
+    });
+    Sn.querySelectorAll("[data-sandspin]").forEach(b=>b.onclick=()=>{let s=sandState(i);s.spin=!s.spin;jt()});
+    Sn.querySelectorAll("[data-sandflow]").forEach(b=>b.onclick=()=>{let s=sandState(i);s.flow=!s.flow;jt()});
+    let fi=Sn.querySelector("#sandFile");
+    if(!fi){fi=document.createElement("input");fi.type="file";fi.id="sandFile";fi.accept=".glb";fi.hidden=!0;Sn.appendChild(fi);
+      fi.onchange=()=>{let f=fi.files[0];fi.value="";f&&sandUploadFile(i,f)}}
+    W("sandUpload")&&(W("sandUpload").onclick=()=>fi.click());
+    W("sandRemove")&&(W("sandRemove").onclick=()=>{sandClearModel(i);SandBridge.forget&&SandBridge.forget(i.userData.uid);mi();jt()});
+  }
 
   /* ============================================================
    * 10 拾取、拖拽（自动贴墙）、旋转、撤销
@@ -13784,8 +14255,10 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
         instance:t.userData.uid,x:+t.position.x.toFixed(3),z:+t.position.z.toFixed(3),rotY:+gt.radToDeg(t.rotation.y).toFixed(1),...(/^C[1-4]$/.test(t.userData.code)&&t.scale.x!==1?{scale:t.scale.x}:{}),...(t.userData.code==="B2"&&t.userData.freeLogo?{freeLogo:true}:{})
       })),exhibits:Di.filter(t=>kc(t)).map(t=>{
         let n=kc(t).userData;
-        return{instance:t.userData.uid,type:n.kind,file:n.file,fit:n.fit,rotY:n.rotY,height:n.height,scale:kc(t).scale.x}
-      }),screens:WM().filter(t=>t.userData.video).map(t=>({instance:qm(t).userData.uid,video:t.userData.videoName,fit:t.userData.fit})),clones:Di.filter(t=>t.userData.clone).map(t=>({code:t.userData.code,instance:t.userData.uid,y:+t.position.y.toFixed(3)})),posters:Di.filter(t=>t.userData.poster).map(t=>({instance:t.userData.uid,format:t.userData.poster.fmt,w:t.userData.poster.w,h:t.userData.poster.h})),materialOverrides:i,cameraShots:Un.map(t=>({name:t.n,pos:t.p,target:t.t,fov:t.f})),
+        return{instance:t.userData.uid,type:n.kind,file:n.file,fit:n.fit,rotY:n.rotY,height:n.height,scale:kc(t).scale.x,spin:n.spinSpeed>0,rig:!n.rigOff}
+      }),screens:WM().filter(t=>t.userData.video).map(t=>({instance:qm(t).userData.uid,video:t.userData.videoName,fit:t.userData.fit})),clones:Di.filter(t=>t.userData.clone).map(t=>({code:t.userData.code,instance:t.userData.uid,y:+t.position.y.toFixed(3)})),posters:Di.filter(t=>t.userData.poster).map(t=>({instance:t.userData.uid,format:t.userData.poster.fmt,w:t.userData.poster.w,h:t.userData.poster.h})),materialOverrides:i,entrance:(window.__ENTRANCE||undefined),cameraShots:Un.map(t=>({name:t.n,pos:t.p,target:t.t,fov:t.f})),
+      // 沙盘内容：预设场景 + 隐藏图层（自定义模型素材走 resources.F6-1）
+      sandTables:(()=>{let o={};Di.forEach(t=>{if(t.userData.code==="F6"){let s=sandState(t);o[t.userData.uid]={preset:s.preset,hidden:s.hidden.slice(),spin:s.spin,flow:s.flow}}});return o})(),
       // 数字人导购（胸牌 / 形象）：写进草稿与发布版；胸牌图片走 resources.badge
       guide:(function(){try{const c=window.ShowroomGuide&&window.ShowroomGuide.config;if(!c)return undefined;return {name:c.name||'',gender:c.gender,badgeTitle:c.badgeTitle||'',badgeFinish:c.badgeFinish,badgeWidth:c.badgeWidth,badgeHeight:c.badgeHeight,badgeX:c.badgeX,badgeY:c.badgeY,badgeZ:c.badgeZ,followLogo:!!c.followLogo,show:!!c.show,logo:null,strap:!!c.strap,rig:c.rig||{}};}catch(e){return undefined}})()
     };
@@ -13806,9 +14279,9 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       if(t?.userData.code==="B2")t.userData.freeLogo=e.freeLogo===true;
       if(t&&/^C[1-4]$/.test(t.userData.code))t.scale.setScalar(Dn(e.scale,1,.1,3));
       const limit=i.architecture?1000:null;ns(t)&&(t.position.x=Dn(e.x,t.position.x,-(limit||qe),limit||qe),t.position.z=Dn(e.z,t.position.z,-(limit||Ye),limit||Ye),t.rotation.y=gt.degToRad(Dn(e.rotY,Om(t.rotation.y),-720,720)),Pa(t))
-    }),(i.posters||[]).forEach(e=>{let t=Oc[e.instance];t&&POSTER_SPECS[t.userData.code]&&setPosterFormat(t,["16:9","9:16","free","img"].includes(e.format)?e.format:"free",Dn(e.w,1,.1,10),Dn(e.h,1,.1,10))}),Array.isArray(i.cameraShots)&&i.cameraShots.length&&(Un.length=0,i.cameraShots.forEach(e=>{
+    }),(i.posters||[]).forEach(e=>{let t=Oc[e.instance];t&&POSTER_SPECS[t.userData.code]&&setPosterFormat(t,["16:9","9:16","free","img"].includes(e.format)?e.format:"free",Dn(e.w,1,.1,10),Dn(e.h,1,.1,10))}),i.entrance&&(window.__ENTRANCE=i.entrance,Yn.A4&&Yn.A4[0]&&rebuildPart(Yn.A4[0])),Array.isArray(i.cameraShots)&&i.cameraShots.length&&(Un.length=0,i.cameraShots.forEach(e=>{
       Array.isArray(e.pos)&&Array.isArray(e.target)&&Un.push({n:String(e.name||"\u673A\u4F4D"),p:e.pos,t:e.target,f:Dn(e.fov,45,20,80)})
-    }),Rr=0,ka()),Ba.length=0,Yc(),Ia(),Kc(),Wc(Vc[i.theme]?i.theme:Q.theme,!0),jt()
+    }),Di.forEach(e=>{if(e.userData.code==="F6"){let t=i.sandTables&&i.sandTables[e.userData.uid],n=sandState(e);n.preset=t&&SAND_PRESETS.includes(t.preset)?t.preset:"default";n.hidden=t&&Array.isArray(t.hidden)?t.hidden.filter(s=>SAND_LAYERS.includes(s)):[];n.spin=!(t&&t.spin===false);n.flow=!(t&&t.flow===false);sandApply(e)}}),Rr=0,ka()),Ba.length=0,Yc(),Ia(),Kc(),Wc(Vc[i.theme]?i.theme:Q.theme,!0),jt()
   }
   var oS=new yr;
   function Qm(i){
@@ -14081,7 +14554,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
   function buildMobileUI(){
     let b=document.body;
     b.classList.add("mobile",DEV),EMBED&&b.classList.add("embed");
-    let top=mEl("div",{id:"mTop"},`<div id="mLogo" class="mLogo"></div><div class="mTitle"><b>3D \u6570\u5B57\u5C55\u5385</b><small>Virtual Showroom</small></div><button type="button" id="mMenu" aria-label="\u5C55\u54C1\u76EE\u5F55">\u2630</button>`);
+    let top=mEl("div",{id:"mTop"},`<div id="mLogo" class="mLogo"></div><div class="mTitle"><b>3D \u6570\u5B57\u5C55\u5385</b><small>Virtual Showroom</small></div><button type="button" id="mRotate" aria-label="\u6A2A\u5C4F\u67E5\u770B" title="\u6A2A\u5C4F\u67E5\u770B">\u21BB</button><button type="button" id="mMenu" aria-label="\u5C55\u54C1\u76EE\u5F55">\u2630</button>`);
     let zones=mEl("div",{id:"mZones",role:"list"});
     zones.appendChild(mEl("button",{type:"button",id:"mTour",class:"mTourBtn"},"\u25B6 \u5F00\u59CB\u53C2\u89C2"));
     Un.forEach((s,i)=>{
@@ -14477,7 +14950,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     }
 
     // ---------- 展品兴趣点 ----------
-    const STOP_CODES = new Set(["B1", "B2", "B3", "B4", "C1", "C2", "C3", "C4", "D1", "D2", "D3", "D4", "E3", "F1", "F4"]);
+    const STOP_CODES = new Set(["B1", "B2", "B3", "B4", "C1", "C2", "C3", "C4", "D1", "D2", "D3", "D4", "E3", "F1", "F4", "F5", "F6"]);
     const ROUND = new Set(["C1", "C2", "C4", "F2", "C3"]);
     function buildPOI() {
       G.inst = []; G.stops = [];
@@ -16589,6 +17062,54 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
 
     // ---------- 语音 ----------
     let speaking = false;
+    let ttsPlayer = null, audioUnlocked = false;
+    function ensureTtsPlayer() {
+      if (!ttsPlayer) {
+        ttsPlayer = new Audio();
+        ttsPlayer.playsInline = true;
+        ttsPlayer.setAttribute('playsinline', '');
+        ttsPlayer.setAttribute('webkit-playsinline', '');
+        ttsPlayer.preload = 'auto';
+        ttsPlayer.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+        document.body.appendChild(ttsPlayer);
+      }
+      return ttsPlayer;
+    }
+    let silentWavUrl = null;
+    function silentAudioUrl() {
+      if (silentWavUrl) return silentWavUrl;
+      try {
+        const raw = atob('UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=');
+        const bytes = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        silentWavUrl = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+      } catch (e) { silentWavUrl = ''; }
+      return silentWavUrl;
+    }
+    function unlockAudio() {
+      if (audioUnlocked) return;
+      audioUnlocked = true;
+      try {
+        const p = ensureTtsPlayer();
+        const u = silentAudioUrl();
+        if (!p.src && u) { p.src = u; p.play().catch(() => {}); }
+      } catch (e) {}
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) { const ac = new AC(); if (ac.state === 'suspended') ac.resume().catch(() => {}); }
+      } catch (e) {}
+      try {
+        if (window.speechSynthesis) {
+          const u = new SpeechSynthesisUtterance(' ');
+          u.volume = 0; u.rate = 10;
+          window.speechSynthesis.speak(u);
+        }
+      } catch (e) {}
+    }
+    ['pointerdown', 'touchstart', 'click', 'keydown'].forEach(ev => {
+      try { window.addEventListener(ev, unlockAudio, { capture: true, passive: true }); } catch (e) {}
+    });
+    window.ShowroomUnlockAudio = unlockAudio;
     // 在线语音（edge-tts，可选）：服务器启用且装了 edge-tts 时才用，否则自动回退本机语音。
     const TTS = { ok: false, enabled: false, probed: false, reason: "", voices: [], default: "" };
     function ttsProbe() {
@@ -16624,7 +17145,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     // 语速 / 音调（乘数）→ edge-tts 的百分比 / 赫兹
     const ttsRate = () => Math.round(clamp(((Number(CFG.rate) > 0 ? Number(CFG.rate) : 1) - 1) * 100, -50, 50));
     const ttsPitch = () => Math.round(clamp(((Number(CFG.pitch) > 0 ? Number(CFG.pitch) : 1) - 1) * 100, -50, 50));
-    let ttsAudio = null, ttsUrl = null, ttsSeq = 0;
+    let ttsUrl = null, ttsSeq = 0;
     function speakLocal(t) {
       if (!window.speechSynthesis) return;
       try {
@@ -16646,10 +17167,13 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
           if (seq !== ttsSeq) return;
           if (ttsUrl) { try { URL.revokeObjectURL(ttsUrl); } catch (e) {} }
           ttsUrl = URL.createObjectURL(blob);
-          ttsAudio = new Audio(ttsUrl);
-          ttsAudio.onplay = () => speaking = true;
-          ttsAudio.onended = ttsAudio.onerror = () => speaking = false;
-          ttsAudio.play().catch(() => { speaking = false; speakLocal(t); });
+          const p = ensureTtsPlayer();
+          p.onplay = () => speaking = true;
+          p.onended = p.onerror = () => speaking = false;
+          p.src = ttsUrl; p.muted = false; p.volume = 1;
+          try { p.load(); } catch (e) {}
+          const pr = p.play();
+          if (pr && pr.catch) pr.catch(() => { speaking = false; unlockAudio(); speakLocal(t); });
         })
         .catch(() => { if (seq === ttsSeq) speakLocal(t); });   // 服务器不可用 → 本机语音
     }
@@ -16662,7 +17186,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     function stopSpeak() {
       try { window.speechSynthesis && speechSynthesis.cancel(); } catch {}
       ttsSeq++;
-      if (ttsAudio) { try { ttsAudio.pause(); } catch (e) {} ttsAudio = null; }
+      if (ttsPlayer) { try { ttsPlayer.pause(); } catch (e) {} }
       if (ttsUrl) { const u = ttsUrl; ttsUrl = null; setTimeout(() => { try { URL.revokeObjectURL(u); } catch (e) {} }, 0); }
       speaking = false;
     }
@@ -17345,7 +17869,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       // 语音列表是异步加载的：加载完成后如果面板开着就刷新一下选项
       speechSynthesis.addEventListener?.("voiceschanged", () => { refreshVoices(); panel.hidden || render(); });
     }
-    if (CFG.engine === "server") ttsProbe();
+    ttsProbe();
     // 自检：ShowroomMotion.freeze('walk', 相位) 把动作定格到某个步态相位，便于逐帧核对姿态。
     window.ShowroomMotion={
       get mode(){return MOT.mode},get phase(){return MOT.phase},get speed(){return MOT.speed},

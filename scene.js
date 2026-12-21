@@ -6,6 +6,131 @@
   const refs = new Map(), files = new Map(hall.assets.map(a=>[a.id,a]));
   const envInputs = () => [...document.querySelectorAll("#environment-manager-panel [data-k]")];
   let building;
+
+  // ---- 手机端手动横屏（微信等不能随系统旋转时，用小图标把画面自动旋转 90°）----
+  const orientation = { forced: false, active: false, installed: false };
+  let origCanvasRect = null;
+  const realViewportW = () => document.documentElement.clientWidth || window.innerWidth || 0;
+  const realViewportH = () => document.documentElement.clientHeight || window.innerHeight || 0;
+  function installViewportOverrides() {
+    if (orientation.installed) return;
+    orientation.installed = true;
+    try {
+      Object.defineProperty(window, "innerWidth", { configurable: true, enumerable: true,
+        get() { return orientation.active ? realViewportH() : realViewportW(); } });
+      Object.defineProperty(window, "innerHeight", { configurable: true, enumerable: true,
+        get() { return orientation.active ? realViewportW() : realViewportH(); } });
+    } catch (e) {}
+    try {
+      const mx = Object.getOwnPropertyDescriptor(MouseEvent.prototype, "clientX");
+      const my = Object.getOwnPropertyDescriptor(MouseEvent.prototype, "clientY");
+      if (mx && my && mx.get && my.get) {
+        const gx = mx.get, gy = my.get;
+        Object.defineProperty(MouseEvent.prototype, "clientX", { configurable: true, enumerable: mx.enumerable,
+          get() { const x = gx.call(this), y = gy.call(this); return orientation.active ? y : x; } });
+        Object.defineProperty(MouseEvent.prototype, "clientY", { configurable: true, enumerable: my.enumerable,
+          get() { const x = gx.call(this), y = gy.call(this); return orientation.active ? realViewportW() - x : y; } });
+      }
+    } catch (e) {}
+    const c = document.getElementById("c");
+    if (c && !origCanvasRect) {
+      origCanvasRect = c.getBoundingClientRect.bind(c);
+      c.getBoundingClientRect = function () {
+        if (!orientation.active) return origCanvasRect();
+        const w = realViewportH(), h = realViewportW();
+        return { x: 0, y: 0, left: 0, top: 0, right: w, bottom: h, width: w, height: h,
+                 toJSON() { return { x: 0, y: 0, left: 0, top: 0, right: w, bottom: h, width: w, height: h }; } };
+      };
+    }
+  }
+  function applyOrientation() {
+    const rw = realViewportW(), rh = realViewportH();
+    const active = orientation.forced && rw < rh;
+    const changed = orientation.active !== active;
+    orientation.active = active;
+    installViewportOverrides();
+    const b = document.body;
+    b.classList.toggle("forceLandscape", active);
+    b.style.width = active ? rh + "px" : "";
+    b.style.height = active ? rw + "px" : "";
+    const btn = document.getElementById("mRotate");
+    if (btn) {
+      btn.textContent = active ? "↺" : "↻";
+      const label = active ? "恢复竖屏" : "横屏查看";
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+    if (changed) {
+      try { window.dispatchEvent(new Event("resize")); } catch (e) {}
+    }
+  }
+  function initOrientation() {
+    const btn = document.getElementById("mRotate");
+    if (btn && !btn.dataset.ready) {
+      btn.dataset.ready = "1";
+      btn.addEventListener("click", async e => {
+        e.preventDefault(); e.stopPropagation();
+        try { window.ShowroomUnlockAudio && window.ShowroomUnlockAudio(); } catch (err) {}
+        const rw = realViewportW(), rh = realViewportH();
+        if (rw >= rh && !orientation.active) {   // 设备本身已横屏时先尝试回到竖屏锁定状态
+          try { await (document.documentElement.requestFullscreen && document.documentElement.requestFullscreen()); } catch (err) {}
+          if (screen.orientation && screen.orientation.lock) {
+            try { await screen.orientation.lock("portrait"); } catch (err) {}
+          }
+          orientation.forced = true;
+          applyOrientation();
+          return;
+        }
+        const next = !orientation.forced;
+        orientation.forced = next;
+        if (next && screen.orientation && screen.orientation.lock && document.fullscreenElement) {
+          try { await screen.orientation.lock("landscape"); } catch (err) {}
+        }
+        applyOrientation();
+      });
+    }
+    const sync = () => {
+      const rw = realViewportW(), rh = realViewportH();
+      if (orientation.forced && rw >= rh) orientation.forced = false;
+      applyOrientation();
+    };
+    window.addEventListener("resize", sync);
+    window.addEventListener("orientationchange", () => setTimeout(sync, 120));
+    applyOrientation();
+  }
+
+  // ---- 展厅视频声音开关（客户端默认静音自动播放，点小喇叭可打开声音）----
+  const videos = [];
+  let videoSoundOn = false;
+  function updateVideoSoundButton() {
+    const btn = document.getElementById("videoSoundBtn");
+    if (!btn) return;
+    const label = videoSoundOn ? "关闭视频声音" : "打开视频声音";
+    btn.textContent = videoSoundOn ? "🔊" : "🔇";
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    btn.style.background = videoSoundOn ? "#145581" : "rgba(255,255,255,.92)";
+    btn.style.color = videoSoundOn ? "#fff" : "#1d1d1f";
+  }
+  function ensureVideoSoundButton() {
+    if (!videos.length || document.getElementById("videoSoundBtn")) { updateVideoSoundButton(); return; }
+    const btn = document.createElement("button");
+    btn.id = "videoSoundBtn"; btn.type = "button";
+    btn.setAttribute("aria-label", "打开视频声音"); btn.title = "打开视频声音";
+    btn.style.cssText = "position:fixed;z-index:32;right:calc(12px + var(--sar,0px));bottom:calc(132px + var(--sab,0px));width:46px;height:46px;border:0;border-radius:50%;background:rgba(255,255,255,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 6px 20px rgba(0,0,0,.14);font-size:19px;cursor:pointer;display:flex;align-items:center;justify-content:center;color:#1d1d1f";
+    btn.addEventListener("click", e => {
+      e.preventDefault(); e.stopPropagation();
+      videoSoundOn = !videoSoundOn;
+      for (const v of videos) {
+        try { v.muted = !videoSoundOn; v.volume = 1; if (videoSoundOn) v.play().catch(() => {}); } catch (err) {}
+      }
+      try { window.ShowroomUnlockAudio && window.ShowroomUnlockAudio(); } catch (err) {}
+      updateVideoSoundButton();
+    });
+    document.body.appendChild(btn);
+    updateVideoSoundButton();
+  }
   const snapshot = () => {
     const cfg=buildConfig();
     const plan=building.snapshot();
@@ -32,7 +157,15 @@
     }
     return JSON.stringify(cfg);
   };
-  const accepts=(obj,kind)=>Fa(obj)?kind==="model"||kind==="image":ad(obj).length>0&&(kind==="image"||!!Oa(obj)&&kind==="video");
+  const accepts=(obj,kind)=>Fa(obj)?kind==="model"||kind==="image":obj.userData.code==="F6"?(kind==="model"||(ad(obj).length>0&&kind==="image")):ad(obj).length>0&&(kind==="image"||!!Oa(obj)&&kind==="video");
+  SandBridge.remember=function(uid,asset){
+    if(hall.assets&&!hall.assets.some(a=>a.id===asset.id))hall.assets.push(asset);
+    files.set(asset.id,asset);refs.set(uid,asset.id);
+  };
+  SandBridge.forget=function(uid){
+    const id=refs.get(uid);
+    if(id!==undefined){refs.delete(uid);files.delete(id);}
+  };
   function targets(uid) {
     const positions=W("position");
     positions.replaceChildren(...Di.filter(o=>Fa(o)||ad(o).length)
@@ -54,6 +187,10 @@
       window.ShowroomGuide.apply({logo:img.src,followLogo:cfg.guide?.followLogo??false});refs.set(uid,id);return;
     }
     if(!obj||!a||!accepts(obj,a.kind))throw Error(`素材与位置不匹配：${uid}`);
+    if(obj.userData.code==="F6" && a.kind==="model"){
+      await sandLoadModel(obj,a,cfg!==hall.config);
+      refs.set(uid,id);if(Rt)jt();return;
+    }
     const url=`/media/${id}`, slot=Fa(obj), options=cfg.display?.[uid]||{};
     const ex=cfg.exhibits?.find(e=>e.instance===uid)||{};
     if(a.kind==="model") {
@@ -65,11 +202,15 @@
       const size=new Ht().setFromObject(model).getSize(new T()), max=Math.max(size.x,size.y,size.z);
       if(!(max>0))throw Error("模型没有可显示的网格");
       inner.add(model);group.add(inner);group.name="exhibit";
-      group.userData={kind:"3d",file:a.name,fit:ex.fit==="real"?"real":"fit",rotY:ex.rotY||0,unit:max>50?.001:max>8?.01:1,unitNote:"",tris:Math.round(tris),mb:(a.size/1048576).toFixed(1)};
+      group.userData={kind:"3d",file:a.name,fit:ex.fit==="real"?"real":"fit",rotY:ex.rotY||0,unit:max>50?.001:max>8?.01:1,unitNote:"",tris:Math.round(tris),mb:(a.size/1048576).toFixed(1),spinSpeed:ex.spin===true?0.32:0,rigOff:ex.rig===false};
       Hm(slot,group);Wm(slot);inner.rotation.y=gt.degToRad(group.userData.rotY);
     } else if(a.kind==="video") {
       const mesh=Oa(obj),v=document.createElement("video");
-      v.muted=true;v.loop=true;v.playsInline=true;v.preload="auto";
+      v.muted=!videoSoundOn;v.loop=true;v.playsInline=true;v.preload="auto";
+      v.setAttribute("playsinline","");v.setAttribute("webkit-playsinline","");v.setAttribute("x5-playsinline","");
+      v.style.cssText="position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none";
+      document.body.appendChild(v);
+      videos.push(v);ensureVideoSoundButton();
       await new Promise((ok,no)=>{v.onloadeddata=ok;v.onerror=()=>no(Error("无法播放该视频，请使用 H.264 MP4 或 WebM"));v.src=url;});
       Zu(mesh);const tex=new Wo(v);tex.colorSpace=ht;
       Object.assign(mesh.userData,{video:v,vtex:tex,videoName:a.name,fit:options.fit||"contain",origMat:mesh.material});
@@ -155,12 +296,13 @@
         m.userData.fit="cover";$c(m);
       }
     }
-    for(const [uid,id] of Object.entries(hall.config.resources||{})){
+    // 素材并行挂载：图片、模型（展品 / 沙盘自定义模型）同时下载，页面不用干等最后一个
+    await Promise.all(Object.entries(hall.config.resources||{}).map(async ([uid,id])=>{
       try{await mount(uid,id,hall.config);}
       catch(e){refs.set(uid,id);failures.push(`${uid}：${e.message}`);}
-    }
+    }));
     status.textContent = {edit:hall.studio?"模板草稿已载入":"草稿已载入",preview:hall.studio?"模板预览 · 尚未发布本次修改":"草稿预览 · 会员不可见",live:"已发布",history:"发布快照 · 只读预览",model:"模型预览 · 拖动环绕"}[hall.mode];
-    if(hall.mode==="model")Ua(Oc["C1-1"],true);
+    if(hall.mode==="model"){const target=Oc["C4-1"]||Object.values(Oc).find(o=>o&&o.userData?.exhibit);if(target)Ua(target,true);}
     if(failures.length)status.textContent=`素材载入失败：${failures.join("；")}`;
     // Exhibits mount asynchronously above; give them the live reflection probe too.
     window.ShowroomV3?.refresh();
@@ -205,6 +347,27 @@
         if(busy||blocked)return;
         const uid=W("position").value,prev=refs.get(uid);refs.delete(uid);
         if(await flush())location.reload();else refs.set(uid,prev);
+      };
+      // 直接从本地上传素材（不再强制先传素材库）：传完自动加入素材列表，并落到当前所选位置。
+      const rfile=W("resourceFile"),rout=W("resourceUpload");
+      if(rfile)rfile.onchange=async()=>{
+        const chosen=rfile.files[0];rfile.value="";
+        if(!chosen||busy||blocked)return;
+        if(chosen.size>64*1024*1024){rout.textContent="上传失败：单文件上限为 64 MiB";return;}
+        busy=true;rout.textContent="正在上传…";
+        try{
+          const res=await fetch("/library/upload",{method:"POST",headers:{"X-Filename":encodeURIComponent(chosen.name)},body:chosen,signal:AbortSignal.timeout(180000)});
+          if(!res.ok)throw Error(new DOMParser().parseFromString(await res.text(),"text/html").querySelector("section")?.textContent||`请求失败 (${res.status})`);
+          const got=await res.json();
+          const ext=(chosen.name.split(".").pop()||"").toLowerCase();
+          const kind=["png","jpg","jpeg","webp"].includes(ext)?"image":(["mp4","webm"].includes(ext)?"video":"model");
+          const asset={id:Number(got.id),name:chosen.name,kind,size:chosen.size};
+          hall.assets.unshift(asset);files.set(asset.id,asset);choices();
+          const opt=[...W("resource").options].find(o=>Number(o.value)===asset.id);
+          if(opt){W("resource").value=String(asset.id);await mount(W("position").value,asset.id,{});await flush();rout.textContent=`已上传：${asset.name}`;}
+          else rout.textContent=`已上传：${asset.name}（与当前位置类型不匹配，可在合适的位置使用）`;
+        }catch(e){rout.textContent=`上传失败：${e.message}`;}
+        finally{busy=false;}
       };
       document.addEventListener("click",e=>{
         const key=e.target.closest("button")?.id;
@@ -252,5 +415,6 @@
       };
     }
   }
+  initOrientation();
   init().catch(e => {status.textContent = `展厅载入失败：${e.message}`;});
 })();

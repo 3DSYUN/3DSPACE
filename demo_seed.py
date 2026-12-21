@@ -50,7 +50,7 @@ INDUSTRIES = (("智能装备", (("数控机床", "cnc"), ("工业机器人", "ro
 SCENARIOS = ("汽车产线", "3C 电子", "仓储物流", "新能源", "公共建筑")
 SOLUTIONS = ("整线交付", "备件服务", "改造升级", "视觉方案", "工程交付")
 LOGO_COLORS = ("#155679", "#0f6e5c", "#8a5a12", "#7a2f4f", "#2f5aa8", "#1f6b8a")
-DEMO_PASSWORD = "demo-password-1234"
+DEMO_PASSWORD = "demo-pass-12"
 
 
 def logo_png(text, color, size=256):

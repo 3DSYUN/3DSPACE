@@ -23,6 +23,7 @@ ShowroomBackups/
 ShowroomRestore/
 showroom-backup-*.sqlite3
 *.sqlite3.gz
+/data/
 
 # ---- 密钥 / 环境配置 ----
 .env

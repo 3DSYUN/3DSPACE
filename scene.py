@@ -132,7 +132,7 @@ def runtime():
 
 
 def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None, boot=None,
-               guest=False, base_guide=None, base_floor=None):
+               guest=False, base_guide=None, base_floor=None, company="", base_entrance=None):
     """Build the read-only hall document (bytes) plus its CSP.
 
     `nav` overrides the top-left link: portal pages return to the portal, the
@@ -156,12 +156,18 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
         except Exception:
             pass
     state = {"id":row["id"], "name":row["name"], "mode":mode,"templateDesign":studio and mode=="edit","studio":studio,
+             "company":company,
              "config":config,
              "rev":row["live_revision"] if live else row["revision"], "assets":assets,
              "logo":("data:image/png;base64," + base64.b64encode(logo).decode()) if logo else None}
     nonce = secrets.token_urlsafe(24)
     before, script, end, bridge = runtime()
     payload = json.dumps(state, ensure_ascii=True).replace("<", "\\u003c")
+    company_json = json.dumps(company or "", ensure_ascii=True).replace("<", "\\u003c")
+    entrance = config.get("entrance") if isinstance(config.get("entrance"), dict) else {}
+    if not entrance and isinstance(base_entrance, dict):
+        entrance = base_entrance      # 展厅没配时回落到基础库（平台统一设定）
+    entrance_json = json.dumps(entrance, ensure_ascii=True).replace("<", "\\u003c")
     bootmode = ',"mode":"edit"' if boot == "edit" else ""
     visitor = guest or mode in ("live", "history") or portal
     explicit_nav = nav is not None
@@ -183,7 +189,8 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
                 '#v2resources{max-width:min(360px,92vw);position:absolute;top:100%;background:white;padding:12px;border-radius:8px}#v2resources select{max-width:100%;display:block;margin:6px 0}</style>'
                 '<button id="design" disabled>场景编辑</button><button id="pickLogo" disabled>更换 Logo</button><input id="logoFile" type="file" hidden accept="image/png,image/jpeg,image/webp">'
                 '<button id="openResources" disabled>布置素材</button><div id="v2resources" hidden><label>位置<select id="position"></select></label>'
-                '<label>企业素材<select id="resource"></select></label><button id="bindResource">使用所选素材</button> <button id="clearResource">移除此处素材</button></div>'
+                '<label>企业素材<select id="resource"></select></label><button id="bindResource">使用所选素材</button> <button id="clearResource">移除此处素材</button>'
+                '<label>直接上传<input type="file" id="resourceFile" accept=".png,.jpg,.jpeg,.webp,.mp4,.webm,.glb"></label><output id="resourceUpload" role="status"></output></div>'
                 f'<a id="previewLink" href="/scene/{row["id"]}-preview">预览草稿</a>')
     elif mode == "preview" and not guest:
         label = "发布模板" if studio else "发布给会员"
@@ -252,7 +259,7 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
 
     bar += '<script src="/lang.js"></script>'
     data = (before + bar + f'<script type="application/json" id="hallState">{payload}</script>'
-            + f'<script nonce="{nonce}" id="__main">window.__PRESET={{locked:{str(mode!="edit").lower()}{bootmode}}};window.__SCENE_MODE={json.dumps(mode)};window.__PV_NO_GUIDE={"true" if "previewSpot" in config else "false"};\n'
+            + f'<script nonce="{nonce}" id="__main">window.__PRESET={{locked:{str(mode!="edit").lower()}{bootmode}}};window.__SCENE_MODE={json.dumps(mode)};window.__PV_NO_GUIDE={"true" if "previewSpot" in config else "false"};window.__HALL_COMPANY={company_json};window.__ENTRANCE={entrance_json};\n'
             + 'const v2Local={data:new Map(),getItem(k){return this.data.get(k)??null},setItem(k,v){this.data.set(k,v)}};\n'
             + 'const startRoam=JSON.parse(document.getElementById("hallState").textContent).config.roam;if(startRoam)v2Local.setItem("roam_settings",JSON.stringify(startRoam));\n'
             + 'const startGuide=JSON.parse(document.getElementById("hallState").textContent).config.guide;if(startGuide)v2Local.setItem("guide_cfg_v1",JSON.stringify(startGuide));\n'
@@ -266,9 +273,10 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
 
 
 def scene_page(h, row, mode, assets=(), *, studio=False, portal=False, nav=None, boot=None,
-                guest=False, base_guide=None, base_floor=None):
+                guest=False, base_guide=None, base_floor=None, company="", base_entrance=None):
     data, csp = scene_html(h, row, mode, assets, studio=studio, portal=portal, nav=nav, boot=boot,
-                           guest=guest, base_guide=base_guide, base_floor=base_floor)
+                           guest=guest, base_guide=base_guide, base_floor=base_floor, company=company,
+                           base_entrance=base_entrance)
     send(h, data, "text/html; charset=utf-8", csp)
 
 
@@ -302,6 +310,12 @@ def hall_live(db, hid, company=None):
     return row, assets
 
 
+def hall_company_name(db, hid):
+    """展厅所属企业的名称（入口门头「公司名称立体字」用）；查不到返回空。"""
+    r = db.execute("select c.name from halls h join companies c on c.id=h.company where h.id=?", (hid,)).fetchone()
+    return r["name"] if r else ""
+
+
 def public_hall(h, db, hid, *, company=None, nav=None):
     """Read-only view of a live hall.
 
@@ -310,7 +324,8 @@ def public_hall(h, db, hid, *, company=None, nav=None):
     listed in the industry portal, and gets a link back to the enterprise home.
     """
     row, assets = hall_live(db, hid, company=company)
-    return scene_page(h, row, "live", assets, portal=True, nav=nav, base_guide=bases.guide(db))
+    return scene_page(h, row, "live", assets, portal=True, nav=nav, base_guide=bases.guide(db),
+                      company=hall_company_name(db, hid), base_entrance=bases.entrance(db))
 
 
 def asset_preview(h, db, aid, name=None, guest=False):
@@ -370,12 +385,26 @@ def checked_config(raw):
             except ValueError as exc:
                 raise SceneError(400,str(exc)) from None
         parts=cfg.get("removedParts",[])
-        if not isinstance(parts,list) or any(not isinstance(k,str) or not re.fullmatch(r"[A-F][1-4]-[1-9]\d{0,6}",k) for k in parts):
+        if not isinstance(parts,list) or any(not isinstance(k,str) or not re.fullmatch(r"[A-F][1-6]-[1-9]\d{0,6}",k) for k in parts):
             raise ValueError()
         refs=cfg.get("resources",{})
-        if not isinstance(refs,dict) or any(not re.fullmatch(r"(?:[A-F][1-4]-[1-9]\d{0,6}|badge)",k)
+        if not isinstance(refs,dict) or any(not re.fullmatch(r"(?:[A-F][1-6]-[1-9]\d{0,6}|badge)",k)
                 or type(v) is not int or not 1<=v<=2**53 for k,v in refs.items()):
             raise ValueError()
+        sand=cfg.get("sandTables",{})
+        if not isinstance(sand,dict) or len(sand)>64:
+            raise ValueError()
+        for k,v in sand.items():
+            if not isinstance(k,str) or not re.fullmatch(r"[A-F][1-6]-[1-9]\d{0,6}",k):
+                raise ValueError()
+            if not isinstance(v,dict) or v.get("preset") not in ("default","industry","green","custom","none"):
+                raise ValueError()
+            hidden=v.get("hidden",[])
+            if not isinstance(hidden,list) or len(hidden)>5 or any(h not in ("roads","green","buildings","river","landmark") for h in hidden):
+                raise ValueError()
+            for flag in ("spin","flow"):
+                if flag in v and not isinstance(v[flag],bool):
+                    raise ValueError()
         return cfg,refs
     except (ValueError,TypeError,RecursionError):
         raise SceneError(400,"配置无效：请使用纯文本，不要输入 HTML、引号或临时资源地址。") from None
@@ -473,7 +502,8 @@ def handle(h, db, user, post):
             raise SceneError(404,"历史版本不存在。")
         assets=[dict(a) for a in db.execute("""select distinct m.id,m.name,m.kind,m.size from media m join placements p
                            on p.asset=m.id where p.hall=? and p.version=? and p.slot!='logo'""",(row["id"],f"v{rid}"))]
-        return scene_page(h,row,"history",assets)
+        return scene_page(h,row,"history",assets,company=hall_company_name(db,row["id"]),
+                          base_entrance=bases.entrance(db))
     model=re.fullmatch(r"/scene/model-([1-9]\d{0,14})",h.path)
     if model and not post:
         if user["role"]!="admin":
@@ -497,7 +527,7 @@ def handle(h, db, user, post):
         if not post:
             assets = library.catalog(db, user["company"] or 0)     # 平台素材属于设计室公司 0
             return scene_page(h, row, "edit", assets, studio=True, boot="edit",
-                              base_guide=bases.guide(db))
+                              base_guide=bases.guide(db), base_entrance=bases.entrance(db))
         size = h.headers.get("Content-Length", "")
         if not re.fullmatch(r"[0-9]{1,8}", size) or int(size) > MAX_UPLOAD:
             raise SceneError(413, "基础库配置过大。")
@@ -542,7 +572,8 @@ def handle(h, db, user, post):
         assets = library.catalog(db,user["company"]) if mode=="edit" else [dict(x) for x in db.execute(
             """select distinct m.id,m.name,m.kind,m.size from media m join placements p on m.id=p.asset where p.hall=? and p.version=? and p.slot!='logo'""",
             (hid,"live" if mode=="live" else "draft"))]
-        return scene_page(h,row,mode,assets,studio=studio,guest=guest,base_guide=bases.guide(db))
+        return scene_page(h,row,mode,assets,studio=studio,guest=guest,base_guide=bases.guide(db),
+                          company=hall_company_name(db,hid), base_entrance=bases.entrance(db))
     header = h.headers.get("If-Match","")
     if header != str(row["revision"]):
         raise SceneError(409, "草稿已变更，请刷新后核对，不会覆盖其他人的修改。")
@@ -581,7 +612,7 @@ def handle(h, db, user, post):
             if not item:
                 raise SceneError(404,"所选素材不存在或不属于本企业。")
             code=slot.split("-")[0]
-            compatible={"model":{"C1","C2","C3","C4"},"video":{"D4"},
+            compatible={"model":{"C1","C2","C3","C4","F6"},"video":{"D4"},
                         "image":{"badge","A4","B2","B4","C1","C2","C3","C4","D1","D2","D3","D4","F4"}}
             if code not in compatible[item["kind"]]:
                 raise SceneError(400,"素材类型与展位不匹配。")

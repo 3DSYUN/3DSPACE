@@ -218,6 +218,20 @@ def charge(db, company, code, actor="", note=""):
     return True, ""
 
 
+def spend(db, company, amount, service="", actor="", note=""):
+    """按给定金额消费（用于「每个高级模板各自定价」这类非价目表场景）；余额不足抛 PointError。"""
+    amount = int(amount)
+    if amount <= 0:
+        return True, ""
+    if not company:
+        raise PointError(403, "请先用企业账号登录。")
+    have = balance(db, company)
+    if have < amount:
+        raise PointError(403, f'积分不足：需要 {amount} 积分，当前只有 {have}；请联系平台管理员充值。')
+    add(db, company, -amount, service, actor, note)
+    return True, ""
+
+
 def start(db, company, actor="system"):
     """新账号赠送起始积分（幂等：已有账户记录就不再送）。"""
     if db.execute("select 1 from point_accounts where company=?", (company,)).fetchone():

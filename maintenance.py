@@ -106,7 +106,7 @@ def main():
         if args.password_stdin:
             pwd=sys.stdin.readline().rstrip("\r\n")
         else:
-            pwd=getpass.getpass("管理员密码（至少 12 位）：")
+            pwd=getpass.getpass("管理员密码（6–12 位）：")
             if pwd!=getpass.getpass("再次输入："):
                 raise ValueError("两次密码不同")
         with closing(sqlite3.connect(path)) as db,db:
@@ -119,7 +119,7 @@ def main():
         path=args.database or w.DB
         if not path.is_file():
             raise FileNotFoundError(path)
-        pwd=getpass.getpass("新密码（至少 12 位）：")
+        pwd=getpass.getpass("新密码（6–12 位）：")
         if pwd!=getpass.getpass("再次输入："):
             raise ValueError("两次密码不同")
         with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=rw",uri=True)) as db,db:

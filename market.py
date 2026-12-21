@@ -18,6 +18,7 @@ import hashlib
 import json
 import re
 import secrets
+from pathlib import Path
 from urllib.parse import unquote_plus
 
 import i18n
@@ -25,6 +26,8 @@ import library
 import points
 import plans
 import ui
+
+ROOT = Path(__file__).resolve().parent
 
 CATEGORIES = (
     ("style", "基础造型"),
@@ -168,8 +171,8 @@ def _int(value):
 
 def password_hash(password):
     """与 workbench.digest 同参数，登录可互通（market 不能反向 import workbench）。"""
-    if not 12 <= len(password) <= 128:
-        raise MarketError(400, "密码长度须为 12–128 个字符。")
+    if not 6 <= len(password) <= 12:
+        raise MarketError(400, "密码长度须为 6–12 个字符。")
     salt = secrets.token_hex(16)
     return salt + ":" + hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=16384, r=8, p=1).hex()
 
@@ -688,13 +691,17 @@ def publish_form(db, user, local, note=""):
             f'<label>英文简介（留空=中文简介）<textarea name="summary_en" rows="2"></textarea></label>'
             f'<label>授权<select name="license">{lic_html}</select></label>'
             f'<label>源文件<select name="asset">{asset_options(db, company, pick="先在素材库上传文件")}</select></label>'
+            f'<label>或直接上传源文件<input type="file" data-upload-target="asset" accept=".png,.jpg,.jpeg,.webp,.mp4,.webm,.glb"></label>'
             f'<label>封面（图片）<select name="cover">{asset_options(db, company, True, "可留空")}</select></label>'
+            f'<label>或直接上传封面<input type="file" data-upload-target="cover" accept=".png,.jpg,.jpeg,.webp"></label>'
             f'<label>简介<textarea name="summary" rows="2"></textarea></label>'
             + ('<p class="actions"><button name="action" value="live">直接上架</button>'
                '<button name="action" value="draft" class="ghost">存草稿</button></p>'
                if is_platform(user) else
                '<p class="actions"><button>提交审核</button></p>')
-            + '</form>')
+            + '</form>'
+            + f'<output id="mkUploadOut" role="status"></output><script src="{L}/upload.js" defer></script>'
+            + '<script src="/i18n.js" defer></script>')
 
 
 def home_page(db, user, local, category="", search="", sort="popular"):
@@ -888,7 +895,7 @@ def join_page(db, user, local):
                    + f'<form method="post" action="{L}/join">'
                    + ui.input_box("name", "工作室 / 店铺名称", limit=MAX_TITLE)
                    + ui.input_box("login", "登录名（3–48 位英文/数字）", limit=48)
-                   + ui.input_box("password", "密码（至少 12 位）", "password", 128)
+                   + ui.input_box("password", "密码（6–12 位）", "password", 12)
                    + '<p class="actions"><button>注册并提交审核</button></p></form>'
                    + ui.hint("注册后由平台审核；通过后即可上传素材并上架。企业账号无需注册，直接用原账号登录下载。"), cls="mkCard")
     return header(None, local, db, title="素材提供者注册") + style() + body
@@ -953,6 +960,9 @@ def is_market_request(host_kind, path):
 def get(h, db, user, local):
     import scene
     path, _ = host_path(h.path)
+    if path == "/upload.js":
+        # 上架表单的「直接上传」脚本（同源静态资源，配合 page CSP 的 script-src 'self'）
+        return scene.send(h, (ROOT / "market_upload.js").read_bytes(), "text/javascript", cache="no-store")
     if path.startswith("/assets/"):
         # 本机预览页是 /market/view/<id>（深一层），引擎的 ../assets/ 会解析到 /market/assets/…：
         # 统一按公开运行时资源直接发送，别让 KTX2/贴图 404 或要登录。
