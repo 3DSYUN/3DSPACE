@@ -9,7 +9,7 @@
 
   // ---- 手机端手动横屏（微信等不能随系统旋转时，用小图标把画面自动旋转 90°）----
   const orientation = { forced: false, active: false, installed: false };
-  let origCanvasRect = null;
+  let origGetRect = null;
   const realViewportW = () => document.documentElement.clientWidth || window.innerWidth || 0;
   const realViewportH = () => document.documentElement.clientHeight || window.innerHeight || 0;
   function installViewportOverrides() {
@@ -32,16 +32,19 @@
           get() { const x = gx.call(this), y = gy.call(this); return orientation.active ? realViewportW() - x : y; } });
       }
     } catch (e) {}
-    const c = document.getElementById("c");
-    if (c && !origCanvasRect) {
-      origCanvasRect = c.getBoundingClientRect.bind(c);
-      c.getBoundingClientRect = function () {
-        if (!orientation.active) return origCanvasRect();
-        const w = realViewportH(), h = realViewportW();
-        return { x: 0, y: 0, left: 0, top: 0, right: w, bottom: h, width: w, height: h,
-                 toJSON() { return { x: 0, y: 0, left: 0, top: 0, right: w, bottom: h, width: w, height: h }; } };
-      };
-    }
+    try {
+      if (!origGetRect && typeof Element !== "undefined") {
+        origGetRect = Element.prototype.getBoundingClientRect;
+        Element.prototype.getBoundingClientRect = function () {
+          const r = origGetRect.call(this);
+          if (!orientation.active) return r;
+          const rw = realViewportW();
+          const x = r.top, y = rw - (r.left + r.width), w = r.height, h = r.width;
+          return { x, y, left: x, top: y, right: x + w, bottom: y + h, width: w, height: h,
+                   toJSON() { return { x, y, left: x, top: y, right: x + w, bottom: y + h, width: w, height: h }; } };
+        };
+      }
+    } catch (e) {}
   }
   function applyOrientation() {
     const rw = realViewportW(), rh = realViewportH();

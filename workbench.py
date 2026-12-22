@@ -78,7 +78,7 @@ DB = DATA_DIR / "workbench.sqlite3"
 TTS_CACHE = DATA_DIR / "tts-cache"
 HOST = _SETTINGS["server"]["host"] or "127.0.0.1"
 PORT = port_default()
-BUILD_ID = "showroom-v4.4.0-20261221"
+BUILD_ID = "showroom-v4.4.1-20261222"
 URL = f"http://127.0.0.1:{PORT}"
 
 def log(message):
