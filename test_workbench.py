@@ -1412,6 +1412,25 @@ class PortalTest(PortalSeedMixin, PilotServer):
             body = self.request(f"portal/assets/ktx2/portal-tex/{name}", "", binary=True)[1]
             self.assertTrue(body.startswith(b"\x89PNG\r\n\x1a\n"), name)
 
+    def test_customer_mode_click_only_media_and_no_panel(self):
+        src = (w.ROOT / "runtime" / "scene.html").read_text("utf-8")
+        # 客户只读态点非媒体对象（前台/墙/地面/绿植/沙发等）不弹面板、不画选择轮廓、不飞镜头
+        self.assertIn("body.locked #card{display:none!important}", src)
+        self.assertIn("function customerMedia(i){", src)
+        cm = src.split("function customerMedia(i){", 1)[1].split("\n  }", 1)[0]
+        self.assertIn("if(kc(i))return!0", cm)                # 2D/3D 展品
+        self.assertIn('i.userData.code==="F6"', cm)           # 沙盘
+        self.assertIn("e.userData.img||e.userData.video", cm)  # 有图/视频的墙面
+        self.assertIn('e.name==="screen_surface"', cm)        # 屏幕
+        self.assertIn('if(LOCKED){Sn.hidden=!0,Sn.innerHTML="";return}', src)   # 客户态不出卡片
+        self.assertIn("Qt=(!LOCKED&&", src)                   # 客户态不创建选中轮廓
+        self.assertIn("return LOCKED&&!customerMedia(t)?null:t", src)           # 画布拾取过滤
+        self.assertIn("if(!t||(LOCKED&&!customerMedia(t)))return;", src)        # 标注点击过滤
+        self.seed_portal()
+        _, page = self.request("portal/hall/9", "")            # 匿名只读展厅注入 locked 与新逻辑
+        self.assertIn("window.__PRESET={locked:true}", page)
+        self.assertIn("function customerMedia(i){", page)
+
     def test_logo_wall_filters_and_shows_logos(self):
         self.seed_portal()
         _, page = self.request("portal/wall", "")

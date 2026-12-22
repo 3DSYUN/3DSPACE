@@ -88,7 +88,7 @@ body.cadmode #labels,body.cadmode #c{user-select:none;-webkit-user-select:none}
 /* ===== 手机 / iPad 浏览界面 ===== */
 :root{--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px)}
 body.mobile #panel,body.mobile #views,body.mobile #style,body.mobile #qinfo,body.mobile #cadTitle,body.mobile #cadBar,body.mobile #pipFrame,body.mobile #rpanel,body.mobile #modeTip,body.mobile #labels,body.mobile .edit-only{display:none!important}
-body.locked #modeSeg,body.locked #style,body.locked [data-v=cad],body.locked #renderBtn,body.locked #pngBtn,body.locked .edit-only{display:none!important}
+body.locked #modeSeg,body.locked #style,body.locked [data-v=cad],body.locked #renderBtn,body.locked #pngBtn,body.locked .edit-only{display:none!important}body.locked #card{display:none!important}
 body.mobile{-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
 #mTop{position:fixed;z-index:30;left:calc(12px + var(--sal));right:calc(12px + var(--sar));top:calc(10px + var(--sat));display:flex;align-items:center;gap:10px;padding:8px 8px 8px 12px;border-radius:16px;background:rgba(255,255,255,.82);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 4px 20px rgba(0,0,0,.08)}
 .mLogo{height:28px;display:flex;align-items:center;max-width:110px}.mLogo img{height:28px;max-width:110px;object-fit:contain}
@@ -13367,8 +13367,17 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     n.material=t?vM(t,s.side):s})
   }
   function ad(i){let e=[];
-  return i.traverse(t=>{t.isMesh&&/_surface$/.test(t.name)&&e.push(t)}),e}var om=i=>$u?Yn[i.userData.code]:[i],ns=i=>i&&!Dm.has(i.userData.code),Om=i=>Math.round(gt.radToDeg(i)%360);
+  return i.traverse(t=>{t.isMesh&&/_surface$/.test(t.name)&&e.push(t)}),e}
+  // 客户/访客（LOCKED）只有有画面、模型、视频的物体与屏幕响应点击；家具、绿植、墙体地面等不响应。
+  function customerMedia(i){
+    if(!i)return!1;
+    if(kc(i))return!0;                              // 2D 图片 / 3D 模型展品
+    if(i.userData&&i.userData.code==="F6")return!0; // 沙盘模型
+    return ad(i).some(e=>(e.userData&&(e.userData.img||e.userData.video))||e.name==="screen_surface")
+  }
+  var om=i=>$u?Yn[i.userData.code]:[i],ns=i=>i&&!Dm.has(i.userData.code),Om=i=>Math.round(gt.radToDeg(i)%360);
   function jt(){
+    if(LOCKED){Sn.hidden=!0,Sn.innerHTML="";return}
     let i=Rt;
     if(!i){Sn.hidden=!0;
     return}let e=i.userData.code,t=Cr[e];
@@ -13431,7 +13440,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     !i||!Rt||(i.textContent=`X ${Math.round(Rt.position.x*1e3)} \xB7 Y ${Math.round(Rt.position.z*1e3)} mm \xB7 \u89D2\u5EA6 ${(Om(Rt.rotation.y)+360)%360}\xB0`)
   }
   function Ua(i,e){
-    Rt=i,document.querySelectorAll(".item").forEach(t=>t.classList.toggle("on",t.dataset.code===i.userData.code)),Qt&&st.remove(Qt),Qt=["A1","A2","A3"].includes(i.userData.code)?null:new ac(i,689407),Qt&&(Qt.visible=!Wt,st.add(Qt)),wa.querySelectorAll(".lb").forEach(t=>t.classList.toggle("sel",t.dataset.uid===i.userData.uid)),jt(),e&&Ra(i)
+    Rt=i,document.querySelectorAll(".item").forEach(t=>t.classList.toggle("on",t.dataset.code===i.userData.code)),Qt&&st.remove(Qt),Qt=(!LOCKED&&!["A1","A2","A3"].includes(i.userData.code))?new ac(i,689407):null,Qt&&(Qt.visible=!Wt,st.add(Qt)),wa.querySelectorAll(".lb").forEach(t=>t.classList.toggle("sel",t.dataset.uid===i.userData.uid)),jt(),e&&Ra(i)
   }
   function Pc(){
     Rt=null,Qt&&st.remove(Qt),Qt=null,Sn.hidden=!0,document.querySelectorAll(".item").forEach(i=>i.classList.remove("on")),wa.querySelectorAll(".lb").forEach(i=>i.classList.remove("sel"))
@@ -14087,7 +14096,8 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     s=s.parent}return!0});
     if(!e)return null;
     let t=qm(e.object);
-    return t&&!["A1","A2","A3"].includes(t.userData.code)?t:null
+    if(!t||["A1","A2","A3"].includes(t.userData.code))return null;
+    return LOCKED&&!customerMedia(t)?null:t
   }
   var Ba=[],Dt=null,Qu=!1,iS=new An(new T(0,1,0),0),jm=new T(0,1,0),_a=W("dragTip");
   function v2WallMounted(o){return sd.has(o.userData.code)&&!(o.userData.code==="B2"&&o.userData.freeLogo===true)}
@@ -14158,7 +14168,8 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     let e=i.target.closest(".lb");
     if(!e)return;
     let t=Oc[e.dataset.uid];
-    t&&(i.preventDefault(),gi==="edit"&&ns(t)?Km(t,i):(Ua(t,!1),Ra(t)))
+    if(!t||(LOCKED&&!customerMedia(t)))return;
+    i.preventDefault(),gi==="edit"&&ns(t)?Km(t,i):(Ua(t,!1),Ra(t))
   });
   function ed(i){
     let e=Rt;
