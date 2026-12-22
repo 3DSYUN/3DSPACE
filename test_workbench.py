@@ -1484,20 +1484,43 @@ class PortalTest(PortalSeedMixin, PilotServer):
         page = self.request("portal/hall/9", "")[1]
         self.assertNotIn("rmHot", page)
 
-    def test_exhibits_do_not_auto_spin_on_static_stands(self):
+    def test_exhibits_spin_only_on_turntable_and_optional_showcase(self):
         src = (w.ROOT / "runtime" / "scene.html").read_text("utf-8")
-        # 只有 C4 旋转展台由展台自身转动；方形/圆形展台、展柜等上面的展品不再自转
-        self.assertNotIn("exhibitSpinSet", src)
-        self.assertNotIn("exhibitSpins", src)
-        self.assertNotIn("data-exspin", src)                  # 编辑面板不再提供「自动旋转」
+        # 方形/圆形展台展品不自转；C4 旋转展台由展台自身转动；C3 玻璃展柜按配置旋转/静止
+        self.assertNotIn("data-exspin", src)                  # 展品面板不再提供统用「自动旋转」
+        self.assertIn("data-c3spin", src)                     # C3 玻璃展柜配置提供旋转/静止
         setup = src.split("function exhibitSetup(slot,group){", 1)[1].split("\n  }", 1)[0]
+        self.assertIn('stand.userData.code==="C3"&&stand.userData.showcaseSpin===true', setup)
+        self.assertIn("exhibitSpinSet(group,true)", setup)
         self.assertIn("group.userData.spinSpeed=0", setup)
         self.assertIn('t.name="turntable",t.userData.spin=!0', src)   # C4 旋转展台保留自转
         self.assertIn("tg.forEach(t=>t.rotation.y+=e*.35)", src)
+        # 配置持久化：C3 layout 写入 spin，加载时兼容旧 exhibits[].spin
+        self.assertIn('...(t.userData.code==="C3"?{spin:t.userData.showcaseSpin===true}:{})', src)
+        self.assertIn("t.userData.showcaseSpin=on", src)
         self.seed_portal()
         page = self.request("portal/hall/9", "")[1]
-        self.assertNotIn("exhibitSpins", page)
-        self.assertIn("group.userData.spinSpeed=0", page)
+        self.assertIn("data-c3spin", page)
+        self.assertIn("exhibitSpinSet", page)
+
+    def test_guide_display_names_and_stale_resource_guard(self):
+        src = (w.ROOT / "runtime" / "scene.html").read_text("utf-8")
+        self.assertIn('id="dispName"', src)                   # 后台点击部件可编辑显示名称
+        self.assertIn("显示名称", src)
+        self.assertIn("displayNames:", src)                   # 写入 buildConfig
+        self.assertIn("i.displayNames", src)                  # 加载时恢复
+        self.assertIn("userData.displayName", src)
+        self.assertIn("gdName", src)                          # 导购列表主名称
+        self.assertIn("gdType", src)                          # 设备类型小字变淡
+        self.assertIn(".gdList .gdType{font-size:12px;color:#86868b", src)
+        self.assertIn('<small class="gdType">- ${esc(p.name)}</small>', src)
+        scene_js = (w.ROOT / "scene.js").read_text("utf-8")
+        self.assertIn("if(!obj)return;", scene_js)            # 旧配置残留 case1..case10 不再报错
+        self.assertIn("已不存在的部件", scene_js)
+        self.seed_portal()
+        page = self.request("portal/hall/9", "")[1]
+        self.assertIn("displayNames", page)
+        self.assertIn("gdType", page)
 
     def test_portal_inner_pages_brand_logo_links_home(self):
         self.seed_portal()

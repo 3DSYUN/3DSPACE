@@ -458,7 +458,8 @@
       const img=new Image();img.src=`/media/${id}`;await img.decode();
       window.ShowroomGuide.apply({logo:img.src,followLogo:cfg.guide?.followLogo??false});refs.set(uid,id);return;
     }
-    if(!obj||!a||!accepts(obj,a.kind))throw Error(`素材与位置不匹配：${uid}`);
+    if(!obj)return;   // 旧配置里已不存在的部件（如 case1）直接忽略，避免编辑区报错
+    if(!a||!accepts(obj,a.kind))throw Error(`素材与位置不匹配：${uid}`);
     if(obj.userData.code==="F6" && a.kind==="model"){
       await sandLoadModel(obj,a,cfg!==hall.config);
       refs.set(uid,id);if(Rt)jt();return;
