@@ -13376,9 +13376,6 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     return ad(i).some(e=>(e.userData&&(e.userData.img||e.userData.video))||e.name==="screen_surface")
   }
   var om=i=>$u?Yn[i.userData.code]:[i],ns=i=>i&&!Dm.has(i.userData.code),Om=i=>Math.round(gt.radToDeg(i)%360);
-  function cardEsc(s){
-    return String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))
-  }
   function jt(){
     if(LOCKED){Sn.hidden=!0,Sn.innerHTML="";return}
     let i=Rt;
@@ -13393,7 +13390,6 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       let f=i.userData.overrides[d],m=[`<button type="button" class="sw auto${f?"":" on"}" data-s="${d}" data-p="" title="\u8DDF\u968F\u4E3B\u9898">A</button>`].concat(ym.map(b=>`<button type="button" class="sw${f===b.id?" on":""}" data-s="${d}" data-p="${b.id}" title="${b.n}" style="background:${MM(b)}"></button>`)).join("");
       return`<div class="slot"><div class="sl">${yM[d]||d}<span>${f?nd[f].n:"\u8DDF\u968F\u4E3B\u9898"}</span></div><div class="sws">${m}</div></div>`
     }).join(""),l=s[0]?.userData.fit||"contain",cl=`<div class="row">${CLONABLE.has(e)?'<button type="button" id="cloneBtn">＋ 克隆</button>':''}<button type="button" class="ghost" id="delBtn">删除部件</button></div>`+(/^C[1-4]$/.test(e)?`<label>展台缩放 <output id="standPct">${Math.round(i.scale.x*100)}%</output><input id="standScale" type="range" min="10" max="300" step="1" value="${Math.round(i.scale.x*100)}"></label>`:"")+(e==="C3"?`<div class="chips" style="margin-top:8px"><span class="cs" style="margin:0 4px 0 0;line-height:26px">展品旋转</span><button type="button" class="chip${i.userData.showcaseSpin===true?" on":""}" data-c3spin="1">旋转</button><button type="button" class="chip${i.userData.showcaseSpin===true?"":" on"}" data-c3spin="0">静止</button></div>`:""),h=ns(i)?`<div class="mh">\u5E03\u5C40</div><div class="cs" id="posInfo"></div>${cl}
-    ${/^(C[1-4]|D[1-4])$/.test(e)?`<label style="display:block;font-size:12px;color:#6e6e73;margin:10px 0 0;line-height:1.5">显示名称<input id="dispName" type="text" maxlength="40" placeholder="例如：H5无人飞机" value="${cardEsc(i.userData.displayName||"")}" style="display:block;width:100%;margin-top:4px;padding:8px 10px;border:1px solid #d2d2d7;border-radius:10px;font:13px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:#1d1d1f;box-sizing:border-box;background:#fff"></label>`:""}
     ${e==="B2"?`<label class="chk"><input type="checkbox" id="logoWallSnap" ${v2WallMounted(i)?"checked":""}>吸附墙面（关闭可自由摆放）</label>`:""}
     ${v2WallMounted(i)?`<div class="cs">${e==="D2"?"在 CAD 中把相框拖到圆弧墙，画面与边框会一起弯曲；拖回直墙恢复平直。":"在 CAD 中拖动会吸附到墙面。"}</div>`:'<div class="row"><button type="button" class="ghost" data-rot="-15">\u21BA 15\xB0</button><button type="button" class="ghost" data-rot="15">\u21BB 15\xB0</button><button type="button" class="ghost" data-rot="90">\u21BB 90\xB0</button></div>'}`:cl;
     if(Wt){
@@ -13423,11 +13419,6 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     };
     W("cloneBtn")&&(W("cloneBtn").onclick=()=>cloneSelected()),W("delBtn").onclick=()=>requestDelete(i);
     if(["A1","A2","A3"].includes(i.userData.code))W("delBtn").disabled=true;
-    const nameInput=W("dispName");
-    if(nameInput){
-      nameInput.oninput=()=>{const v=nameInput.value.trim().slice(0,40);if(v)i.userData.displayName=v;else delete i.userData.displayName};
-      nameInput.onkeydown=e=>e.stopPropagation();
-    }
     Sn.querySelectorAll("[data-c3spin]").forEach(b=>b.onclick=()=>{
       const on=b.dataset.c3spin==="1";
       i.userData.showcaseSpin=on;
@@ -13456,7 +13447,8 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     !i||!Rt||(i.textContent=`X ${Math.round(Rt.position.x*1e3)} \xB7 Y ${Math.round(Rt.position.z*1e3)} mm \xB7 \u89D2\u5EA6 ${(Om(Rt.rotation.y)+360)%360}\xB0`)
   }
   function Ua(i,e){
-    Rt=i,document.querySelectorAll(".item").forEach(t=>t.classList.toggle("on",t.dataset.code===i.userData.code)),Qt&&st.remove(Qt),Qt=(!LOCKED&&!["A1","A2","A3"].includes(i.userData.code))?new ac(i,689407):null,Qt&&(Qt.visible=!Wt,st.add(Qt)),wa.querySelectorAll(".lb").forEach(t=>t.classList.toggle("sel",t.dataset.uid===i.userData.uid)),jt(),e&&Ra(i)
+    Rt=i,document.querySelectorAll(".item").forEach(t=>t.classList.toggle("on",t.dataset.code===i.userData.code)),Qt&&st.remove(Qt),Qt=(!LOCKED&&!["A1","A2","A3"].includes(i.userData.code))?new ac(i,689407):null,Qt&&(Qt.visible=!Wt,st.add(Qt)),wa.querySelectorAll(".lb").forEach(t=>t.classList.toggle("sel",t.dataset.uid===i.userData.uid)),jt(),e&&Ra(i);
+    try{window.ShowroomGuide&&window.ShowroomGuide.selectNote&&window.ShowroomGuide.selectNote(i.userData.uid)}catch(_){}
   }
   function Pc(){
     Rt=null,Qt&&st.remove(Qt),Qt=null,Sn.hidden=!0,document.querySelectorAll(".item").forEach(i=>i.classList.remove("on")),wa.querySelectorAll(".lb").forEach(i=>i.classList.remove("sel"))
@@ -14279,14 +14271,14 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     let e={
       version:7,theme:Q.theme,accent:cn(Q.accent),accent2:cn(Q.accent2),linkAccent2:Q.link,glowIntensity:Q.intensity,bloom:{strength:Q.bloom,radius:Q.bloomR},glowWidth:Q.glowW,trimWidth:Q.trimW,trimBrightness:Q.trimB,edgeStrength:Q.edge,accentTargets:Q.targets,lighting:{preset:Q.light,spot:Q.spot,sun:Q.sun},layout:Di.filter(ns).map(t=>({
         instance:t.userData.uid,x:+t.position.x.toFixed(3),z:+t.position.z.toFixed(3),rotY:+gt.radToDeg(t.rotation.y).toFixed(1),...(/^C[1-4]$/.test(t.userData.code)&&t.scale.x!==1?{scale:t.scale.x}:{}),...(t.userData.code==="B2"&&t.userData.freeLogo?{freeLogo:true}:{}),...(t.userData.code==="C3"?{spin:t.userData.showcaseSpin===true}:{})
-      })),displayNames:(()=>{let o={};Di.forEach(t=>{const n=(t.userData.displayName||"").trim();if(n)o[t.userData.uid]=n.slice(0,40)});return o})(),exhibits:Di.filter(t=>kc(t)).map(t=>{
+      })),exhibits:Di.filter(t=>kc(t)).map(t=>{
         let n=kc(t).userData;
         return{instance:t.userData.uid,type:n.kind,file:n.file,fit:n.fit,rotY:n.rotY,height:n.height,scale:kc(t).scale.x,spin:n.spinSpeed>0,rig:!n.rigOff}
       }),screens:WM().filter(t=>t.userData.video).map(t=>({instance:qm(t).userData.uid,video:t.userData.videoName,fit:t.userData.fit})),clones:Di.filter(t=>t.userData.clone).map(t=>({code:t.userData.code,instance:t.userData.uid,y:+t.position.y.toFixed(3)})),posters:Di.filter(t=>t.userData.poster).map(t=>({instance:t.userData.uid,format:t.userData.poster.fmt,w:t.userData.poster.w,h:t.userData.poster.h})),materialOverrides:i,entrance:(window.__ENTRANCE||undefined),cameraShots:Un.map(t=>({name:t.n,pos:t.p,target:t.t,fov:t.f})),
       // 沙盘内容：预设场景 + 隐藏图层（自定义模型素材走 resources.F6-1）
       sandTables:(()=>{let o={};Di.forEach(t=>{if(t.userData.code==="F6"){let s=sandState(t);o[t.userData.uid]={preset:s.preset,hidden:s.hidden.slice(),spin:s.spin,flow:s.flow}}});return o})(),
       // 数字人导购（胸牌 / 形象）：写进草稿与发布版；胸牌图片走 resources.badge
-      guide:(function(){try{const c=window.ShowroomGuide&&window.ShowroomGuide.config;if(!c)return undefined;return {name:c.name||'',gender:c.gender,badgeTitle:c.badgeTitle||'',badgeFinish:c.badgeFinish,badgeWidth:c.badgeWidth,badgeHeight:c.badgeHeight,badgeX:c.badgeX,badgeY:c.badgeY,badgeZ:c.badgeZ,followLogo:!!c.followLogo,show:!!c.show,logo:null,strap:!!c.strap,rig:c.rig||{}};}catch(e){return undefined}})()
+      guide:(function(){try{const c=window.ShowroomGuide&&window.ShowroomGuide.config;if(!c)return undefined;return {tourNotes:c.tourNotes||{},name:c.name||'',gender:c.gender,badgeTitle:c.badgeTitle||'',badgeFinish:c.badgeFinish,badgeWidth:c.badgeWidth,badgeHeight:c.badgeHeight,badgeX:c.badgeX,badgeY:c.badgeY,badgeZ:c.badgeZ,followLogo:!!c.followLogo,show:!!c.show,logo:null,strap:!!c.strap,rig:c.rig||{}};}catch(e){return undefined}})()
     };
     return e
   }
@@ -14299,7 +14291,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
   var dm=(i,e)=>typeof i=="string"&&/^#?[0-9a-f]{6}$/i.test(i)?parseInt(i.replace("#",""),16):e,Dn=(i,e,t,n)=>typeof i=="number"&&isFinite(i)?gt.clamp(i,t,n):e;
   function aS(i){
     if(Q.accent=dm(i.accent,Q.accent),Q.accent2=dm(i.accent2,Q.accent2),typeof i.linkAccent2=="boolean"&&(Q.link=i.linkAccent2),Q.intensity=Dn(i.glowIntensity,Q.intensity,0,8),Q.bloom=Dn(i.bloom?.strength,Q.bloom,0,2.5),Q.bloomR=Dn(i.bloom?.radius,Q.bloomR,0,1),Q.glowW=Dn(i.glowWidth,Q.glowW,1,5),Q.trimW=Dn(i.trimWidth,Q.trimW,1,6),Q.trimB=Dn(i.trimBrightness,Q.trimB,0,3),Q.edge=Dn(i.edgeStrength,Q.edge,0,1),i.accentTargets)for(let e in Q.targets)typeof i.accentTargets[e]=="boolean"&&(Q.targets[e]=i.accentTargets[e]);
-    i.lighting&&(wm[i.lighting.preset]&&jc(i.lighting.preset),Q.spot=Dn(i.lighting.spot,Q.spot,0,150),Q.sun=Dn(i.lighting.sun,Q.sun,0,4),La()),i.clones&&(Di.filter(e=>e.userData.clone).forEach(e=>deleteInstance(e,!0)),i.clones.forEach(e=>{CLONABLE.has(e.code)&&typeof e.instance=="string"&&!Oc[e.instance]&&makeInstance(e.code,e.instance,0,0,0,Dn(e.y,0,0,4),Yn[e.code][0].userData.poster)})),Object.entries(i.displayNames&&typeof i.displayNames==="object"?i.displayNames:{}).forEach(([uid,n])=>{let t=Oc[uid];if(t&&typeof n==="string"){const v=n.trim().slice(0,40);if(v)t.userData.displayName=v;else delete t.userData.displayName}}),Di.forEach(e=>Bc(e).forEach(t=>Ta(e,t,null))),(i.materialOverrides||[]).forEach(e=>{let t=Oc[e.instance];
+    i.lighting&&(wm[i.lighting.preset]&&jc(i.lighting.preset),Q.spot=Dn(i.lighting.spot,Q.spot,0,150),Q.sun=Dn(i.lighting.sun,Q.sun,0,4),La()),i.clones&&(Di.filter(e=>e.userData.clone).forEach(e=>deleteInstance(e,!0)),i.clones.forEach(e=>{CLONABLE.has(e.code)&&typeof e.instance=="string"&&!Oc[e.instance]&&makeInstance(e.code,e.instance,0,0,0,Dn(e.y,0,0,4),Yn[e.code][0].userData.poster)})),Di.forEach(e=>Bc(e).forEach(t=>Ta(e,t,null))),(i.materialOverrides||[]).forEach(e=>{let t=Oc[e.instance];
     t&&nd[e.preset]&&Ta(t,e.slot,e.preset)}),(i.layout||[]).forEach(e=>{
       let t=Oc[e.instance];
       if(t?.userData.code==="B2")t.userData.freeLogo=e.freeLogo===true;
@@ -16893,7 +16885,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     const greetText = () => CFG.greet.replace(/\{name\}/g, nameOf());
     function products() {
       const want = /^(C[1-4]|D[1-4])$/, out = [];  // (comment trimmed)
-      for (const o of Di) { const c = o.userData.code; if (!want.test(c) || !o.parent) continue; out.push({ o, code: c, name: (typeof Cr !== "undefined" && Cr[c] && Cr[c].name) || c, display: String(o.userData.displayName || "").trim(), uid: o.userData.uid }); }
+      for (const o of Di) { const c = o.userData.code; if (!want.test(c) || !o.parent) continue; out.push({ o, code: c, name: (typeof Cr !== "undefined" && Cr[c] && Cr[c].name) || c, display: String(note(o.userData.uid).title || "").trim(), uid: o.userData.uid }); }
       return out;
     }
     let view = "home";
@@ -16977,7 +16969,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       close();
       const r = roam();
       if (r && r.active) r.goToObject(o); else typeof Ua === "function" && Ua(o, true);
-      speak("好的，这是" + (String(o.userData.displayName || "").trim() || (typeof Cr !== "undefined" && Cr[o.userData.code] && Cr[o.userData.code].name) || "展品") + "。");
+      speak("好的，这是" + (String(note(o.userData.uid).title || "").trim() || (typeof Cr !== "undefined" && Cr[o.userData.code] && Cr[o.userData.code].name) || "展品") + "。");
     }
     panel.addEventListener("click", e => {
       const b = e.target.closest("[data-gd]"); if (!b) return;
@@ -17919,6 +17911,14 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       moveGuide(x,z,yaw){const p=hn.worldToLocal(new T(x,0,z));anchor.position.copy(p);anchor.rotation.y=yaw;},
       resetGuide(){playMotion('idle');place();}, narrate(text){speak(text);}, silence:stopSpeak,
       open, close, owns, isOpen: () => !panel.hidden,
+      selectNote(uid) {
+        uid = uid == null ? "" : String(uid);
+        if (!uid || !tourItems().some(o => o.uid === uid)) return false;
+        if (noteUid === uid) return true;
+        noteUid = uid;
+        if (!panel.hidden && isEdit()) render();
+        return true;
+      },
       position() { if (!anchor.visible) return null; return anchor.getWorldPosition(new T()); },
       forward() { const a = anchor.rotation.y; return { x: Math.sin(a), z: Math.cos(a) }; },
       // ??????????????????????????????????????

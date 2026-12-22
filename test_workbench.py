@@ -1503,24 +1503,28 @@ class PortalTest(PortalSeedMixin, PilotServer):
         self.assertIn("data-c3spin", page)
         self.assertIn("exhibitSpinSet", page)
 
-    def test_guide_display_names_and_stale_resource_guard(self):
+    def test_guide_tour_title_used_as_display_name_and_case_guard(self):
         src = (w.ROOT / "runtime" / "scene.html").read_text("utf-8")
-        self.assertIn('id="dispName"', src)                   # 后台点击部件可编辑显示名称
-        self.assertIn("显示名称", src)
-        self.assertIn("displayNames:", src)                   # 写入 buildConfig
-        self.assertIn("i.displayNames", src)                  # 加载时恢复
-        self.assertIn("userData.displayName", src)
-        self.assertIn("gdName", src)                          # 导购列表主名称
+        self.assertNotIn('id="dispName"', src)                # 不再单独维护物体显示名称
+        self.assertNotIn("displayNames", src)
+        self.assertNotIn("userData.displayName", src)
+        self.assertIn("tourNotes:c.tourNotes||{}", src)       # 讲解标题随配置保存/发布
+        self.assertIn('display: String(note(o.userData.uid).title || "").trim()', src)
+        self.assertIn("gdName", src)                          # 导购列表主名称（讲解标题）
         self.assertIn("gdType", src)                          # 设备类型小字变淡
         self.assertIn(".gdList .gdType{font-size:12px;color:#86868b", src)
         self.assertIn('<small class="gdType">- ${esc(p.name)}</small>', src)
+        self.assertIn("selectNote(uid)", src)                 # 点击物体同步「选择展项」
+        self.assertIn("ShowroomGuide.selectNote(i.userData.uid)", src)
         scene_js = (w.ROOT / "scene.js").read_text("utf-8")
         self.assertIn("if(!obj)return;", scene_js)            # 旧配置残留 case1..case10 不再报错
         self.assertIn("已不存在的部件", scene_js)
         self.seed_portal()
         page = self.request("portal/hall/9", "")[1]
-        self.assertIn("displayNames", page)
+        self.assertNotIn("displayNames", page)
         self.assertIn("gdType", page)
+        self.assertIn("selectNote", page)
+        self.assertIn("tourNotes:c.tourNotes||{}", page)
 
     def test_portal_inner_pages_brand_logo_links_home(self):
         self.seed_portal()
