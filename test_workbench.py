@@ -1526,6 +1526,22 @@ class PortalTest(PortalSeedMixin, PilotServer):
         self.assertIn("selectNote", page)
         self.assertIn("tourNotes:c.tourNotes||{}", page)
 
+    def test_sand_table_is_display_position(self):
+        src = (w.ROOT / "runtime" / "scene.html").read_text("utf-8")
+        self.assertIn("const ROAM_CLICK = /^(C[1-4]|D[1-4]|F6)$/", src)
+        self.assertIn("const TOUR_CODES = /^(C[1-4]|D[1-4]|F6)$/", src)
+        self.assertIn("const want = /^(C[1-4]|D[1-4]|F6)$/", src)
+        self.assertIn("Di.filter(o=>/^(C[1-4]|D[1-4]|F6)$/.test", src)
+        self.assertIn('if (!best && o.userData && o.userData.code === "F6")', src)
+        sm = src.split("Sm=[[", 1)[1].split("Cr={}", 1)[0]
+        cgrp = sm.split('["C",', 1)[1].split('["D",', 1)[0]
+        fgrp = sm.split('["F",', 1)[1]
+        self.assertIn('"F6"', cgrp)                           # 沙盘归入「展示位」分类
+        self.assertNotIn('"F6"', fgrp)
+        self.seed_portal()
+        page = self.request("portal/hall/9", "")[1]
+        self.assertIn("|F6)$/", page)
+
     def test_portal_inner_pages_brand_logo_links_home(self):
         self.seed_portal()
         with w.database() as db:
