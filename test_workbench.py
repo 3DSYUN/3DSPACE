@@ -1446,6 +1446,16 @@ class PortalTest(PortalSeedMixin, PilotServer):
         self.assertTrue(en_mono.startswith(b"\x89PNG\r\n\x1a\n"), en_mono[:8])
         self.request("portal/logo/2.png", status=404)         # 未公开的企业不可枚举
 
+    def test_roam_joystick_is_translucent_and_auto_dims(self):
+        src = (w.ROOT / "runtime" / "scene.html").read_text("utf-8")
+        rule = src.split("#rmJoy{", 1)[1].split("}", 1)[0]
+        self.assertNotIn("backdrop-filter", rule)            # 不再对摇杆做昂贵的背景模糊
+        self.assertIn("opacity:.5", rule)
+        self.assertIn("#rmJoy.idle{opacity:.2}", src)        # 松手 4 秒后自动变淡
+        self.assertIn("#rmJoy.act{opacity:.95}", src)        # 按住时恢复清晰
+        self.assertIn('classList.toggle("idle"', src)
+        self.assertIn("translate3d(", src)                   # 摇杆帽走合成层
+
     def test_solution_topic_page_and_links(self):
         self.seed_portal()
         with w.database() as db:
