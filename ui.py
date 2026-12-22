@@ -66,6 +66,9 @@ h1{font-size:clamp(20px,4vw,26px);margin:0;display:flex;align-items:center;gap:1
 h2{font-size:clamp(17px,3vw,20px);margin:0 0 8px;color:#263a69}
 h1 img{border-radius:8px}
 h1 .brand-mark{height:34px;width:auto;max-width:min(38vw,220px);object-fit:contain;border-radius:6px;flex:none;background:transparent}
+.brand-home{display:inline-flex;align-items:center;flex:none;border-radius:6px;line-height:0;text-decoration:none;transition:opacity .15s}
+.brand-home:hover{opacity:.78}
+.brand-home:focus-visible{outline:2px solid #0071e3;outline-offset:2px}
 body.portal header.page.has-logo h1::before,body:not(.portal) header.page.has-logo h1::before{display:none}
 
 /* 顶部栏 */
@@ -972,17 +975,23 @@ def set_brand(src="", alt=""):
     _BRAND.alt = alt or ""
 
 
-def brand_image():
+def brand_image(href=""):
     src = getattr(_BRAND, "src", "")
     if not src:
         return ""
-    return ('<img class="brand-mark" src="' + escape(src) + '" alt="'
-            + escape(getattr(_BRAND, "alt", "") or "") + '">')
+    img = ('<img class="brand-mark" src="' + escape(src) + '" alt="'
+           + escape(getattr(_BRAND, "alt", "") or "") + '">')
+    if href:
+        return (f'<a class="brand-home" href="{escape(href)}" aria-label="返回首页" '
+                f'title="返回首页">{img}</a>')
+    return img
 
 
-def page_header(title, actions="", logo=None):
-    """页面标题栏：左侧品牌图（显式传入优先，否则用本次请求的品牌），右侧操作按钮。"""
-    mark = brand_image() if logo is None else logo
+def page_header(title, actions="", logo=None, brand_href=""):
+    """页面标题栏：左侧品牌图（显式传入优先，否则用本次请求的品牌），右侧操作按钮。
+
+    传 ``brand_href`` 时把品牌图包成首页链接（门户栏目内页用它回到首页）。"""
+    mark = brand_image(brand_href) if logo is None else logo
     cls = "page has-logo" if mark else "page"
     return f'<header class="{cls}"><h1>{mark}{escape(title)}</h1>{actions}</header>'
 

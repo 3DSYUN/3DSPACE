@@ -1456,6 +1456,17 @@ class PortalTest(PortalSeedMixin, PilotServer):
         self.assertIn('classList.toggle("idle"', src)
         self.assertIn("translate3d(", src)                   # 摇杆帽走合成层
 
+    def test_portal_inner_pages_brand_logo_links_home(self):
+        self.seed_portal()
+        with w.database() as db:
+            portal.save_portal_logo(db, sample_png("red"), "image/png", "logo")
+        self.assertNotIn('class="brand-home"', self.request("portal", "")[1])
+        for path in ("portal/c/robot", "portal/wall", "portal/solution/1",
+                     "portal/tour/robot", "portal/company/1?full=1"):
+            page = self.request(path, "")[1]
+            self.assertIn('<a class="brand-home" href="/portal" aria-label="返回首页" '
+                          'title="返回首页"><img class="brand-mark"', page, path)
+
     def test_solution_topic_page_and_links(self):
         self.seed_portal()
         with w.database() as db:

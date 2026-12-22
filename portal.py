@@ -1023,7 +1023,7 @@ def _company_view(db, row, prof, user=None, back="/portal", base="", root="", st
                                for s in sols) + "</p>")
     cat_action = "" if standalone or not cat else ui.actions(
         ui.btn(f'所在分类：{cat["name"]}', f'/portal/c/{cat["slug"]}', ghost=True))
-    body = (ui.page_header(row["name"], _nav(user))
+    body = (ui.page_header(row["name"], _nav(user), brand_href="/portal")
             + ui.section("关于我们", summary
                          + (f'<p class="muted">{" · ".join(escape(b) for b in bits)}</p>' if bits else "")
                          + tags + cat_action,
@@ -1115,7 +1115,7 @@ def wall_page(db, query, user=None, base="", root=""):
     quick = ('<p class="pills"><span class="muted">解决方案专题：</span>'
              + "".join(f'<a class="pill" href="/portal/solution/{s["id"]}">{escape(s["name"])}</a>'
                        for s in sols) + "</p>") if sols else ""
-    body = (ui.page_header("企业 Logo 墙", _nav(user))
+    body = (ui.page_header("企业 Logo 墙", _nav(user), brand_href="/portal")
             + quick
             + ui.section("筛选", _search_form(db, "/portal/wall", state), cls="lead")
             + ui.section(f"共 {len(rows)} 家企业",
@@ -1575,7 +1575,7 @@ def category_page(db, slug, query, user=None, base="", root=""):
             ui.hint("本分类暂时没有企业开通 3D 展位（3D 展馆漫游随专业版及以上套餐开放）。"))
     else:
         tour_call = ""
-    body = (ui.page_header(title, _nav(user))
+    body = (ui.page_header(title, _nav(user), brand_href="/portal")
             + tour_call
             + ui.section("筛选企业", _search_form(db, f"/portal/c/{slug}", state), cls="lead")
             + ui.section(f"共 {len(rows)} 家企业",
@@ -1611,7 +1611,7 @@ def solution_page(db, ident, query, user=None, base="", root=""):
     shown = bool(state["q"] or state["category"] or state["scenario"]
                  or state["region"])
     title = f'解决方案：{row["name"]}'
-    body = (ui.page_header(title, _nav(user))
+    body = (ui.page_header(title, _nav(user), brand_href="/portal")
             + ui.section("筛选企业", _search_form(db, f'/portal/solution/{row["id"]}', state,
                                                   lock_solution=row["id"]), cls="lead")
             + ui.section(f"共 {len(rows)} 家企业",
@@ -1662,7 +1662,7 @@ def tour_page(db, slug, user=None, base="", root=""):
                       ui.btn("看本分类的 Logo 墙", f'/portal/wall?category={row["id"]}', ghost=True),
                       ui.btn("返回门户", "/portal", ghost=True))
     if not rows:
-        body = (ui.page_header(title, _nav(user))
+        body = (ui.page_header(title, _nav(user), brand_href="/portal")
                 + ui.section("3D 展馆漫游",
                              ui.hint("这个分类下暂时没有开通 3D 展位的企业。"
                                      "3D 展馆漫游随专业版及以上套餐开放；可以先逛分类页里的企业列表与线上展厅。"),
@@ -1731,7 +1731,7 @@ def tour_page(db, slug, user=None, base="", root=""):
     if len(rows) > len(shown):
         extra += ui.hint(f"共 {len(rows)} 家企业开通 3D 展位；3D 展馆先排前 {len(shown)} 家，"
                          f"其余在下方列表里。")
-    body = ('<div class="tour-head">' + ui.page_header(f'{title} · 3D 展馆漫游', _nav(user)) + '</div>'
+    body = ('<div class="tour-head">' + ui.page_header(f'{title} · 3D 展馆漫游', _nav(user), brand_href="/portal") + '</div>'
             + hero
             + '<div class="tour-body">'
             + ui.section(f"漫游展位企业（{len(rows)} 家）",
