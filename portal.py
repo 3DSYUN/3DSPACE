@@ -539,7 +539,8 @@ def brand_logo(db, company):
     这样企业换了 Logo 立刻生效。
     """
     row = db.execute("select name,name_en from companies where id=?", (company,)).fetchone()
-    name = localized(row, "name")[0] if row else ""
+    # localized 在英文模式下返回 dict，中文模式返回 sqlite3.Row：两种都按字段名取值。
+    name = localized(row, "name")["name"] if row else ""
     data = logo_bytes(db, company)
     if data:
         return data, "image/png"
@@ -883,7 +884,9 @@ def static(h, path):
     if scene.ASSETS.get("/assets/" + rel) is None:
         raise PortalError(404, "资源不存在。")
     raw, etag, packed, suffix = scene.static_asset("/assets/" + rel)
-    mime = {".js": "text/javascript", ".json": "application/json"}.get(suffix, "application/octet-stream")
+    mime = {".js": "text/javascript", ".json": "application/json",
+            ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+            ".webp": "image/webp"}.get(suffix, "application/octet-stream")
     # Emscripten needs dynamic bindings inside the fixed Basis decoder worker.
     policy = "default-src 'none'; script-src 'self' 'unsafe-eval'" if rel.endswith("/scene-worker.js") else None
     return scene.send(h, raw, mime, policy, cache="public, max-age=604800", etag=etag, packed=packed or False)

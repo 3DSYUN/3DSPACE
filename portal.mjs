@@ -10,16 +10,16 @@
 import * as THREE from "/portal/assets/ktx2/build/three.module.js";
 
 const STYLE = {
-  background: 0xe6ecfa,
-  fog: { near: 108, far: 200 },
+  background: 0xeef0f2,
+  fog: { near: 118, far: 230 },
   // 五座展馆的光晕/入口点缀色（蓝紫为主，与页面 .zlabel / .hero-card 渐变一致）
   palette: ["#4d7dff", "#7b67ff", "#4d9bff", "#8a6bff", "#5a8bff"],
   camera: { fov: 26, phi: 0.9, initPhi: 1.02, initTheta: 0.45, minR: 20, maxScale: 1.3,
             selectPhi: 0.82, minPhi: 0.42, maxPhi: 1.36, focusSpan: 28 },
-  shadow: { desktop: 2048, mobile: 1024 },
+  shadow: { desktop: 1536, mobile: 1024 },
   trees: { desktop: 30, mobile: 20 },
   motion: { hoverLerp: 8, roamSpeed: 0.12, dragTheta: 0.0055, dragPhi: 0.0045 },
-  pixelRatio: { mobile: 1.5, desktop: 2 },
+  pixelRatio: { mobile: 1.25, desktop: 1.5 },
 };
 
 const T = THREE;
@@ -32,6 +32,29 @@ const LAYOUT = [
   { x: 0, z: -19, rot: 0, hit: [15.5, 6, 9.5], entrance: 5.0, kind: "event" },
 ];
 const PL = { x: 0, z: -2 };
+
+// ★ 渲染效果图 + 写实贴图（资源在 runtime/ktx2/portal-tex/，任何一张加载失败都自动回退为原画面）
+const TEX = {
+  base: "/portal/assets/ktx2/portal-tex/",
+  hero: "campus-hero.jpg", facade: "facade-glass.jpg", tree: "tree-a.png", shrub: "shrub-a.png",
+  wall: "wall-panel.jpg", roof: "roof-membrane.jpg",
+  wallTile: 3.2, roofTile: 7, wallTint: 0xeee9e0, roofTint: 0xd3d8dd,
+};
+// 默认视角显示与效果图一致的渲染画面；以下坐标是效果图（1536×1024）上的像素位置，
+// 顺序与 LAYOUT 一致：0 前左多面屋顶馆 / 1 前右天窗长馆 / 2 后左叠层馆 / 3 后右退台绿化馆 / 4 后中拱顶馆
+const POSTER = {
+  w: 1536, h: 1024,
+  label: [[392, 405], [1135, 470], [428, 118], [762, 66], [1162, 140]],
+  entrance: [[447, 665], [904, 654], [490, 338], [762, 250], [1046, 360]],
+  drop: [762, 488],
+  poly: [
+    [[140, 480], [400, 395], [600, 440], [655, 560], [600, 745], [200, 760], [150, 700]],
+    [[840, 470], [1425, 470], [1432, 690], [1300, 735], [870, 735], [840, 640]],
+    [[195, 250], [330, 118], [520, 108], [560, 200], [560, 330], [470, 392], [300, 400], [195, 320]],
+    [[590, 170], [640, 90], [762, 62], [882, 90], [936, 170], [936, 282], [590, 282]],
+    [[960, 250], [1060, 138], [1262, 138], [1332, 250], [1322, 410], [1180, 422], [960, 332]],
+  ],
+};
 const GREENS = ["#78b86f", "#8cc87c", "#6aaa69", "#9ad489", "#7fbd77"];
 const FLOWERS = ["#9b7cf0", "#b79cff", "#7f6be6", "#d7c8ff"];
 
@@ -102,6 +125,8 @@ function start() {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   if ("outputColorSpace" in renderer) renderer.outputColorSpace = T.SRGBColorSpace;
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.95;
   host.appendChild(renderer.domElement);
 
   const scene = new T.Scene();
@@ -115,9 +140,9 @@ function start() {
     const geo = new T.SphereGeometry(50, 32, 16);
     const colors = [];
     const pos = geo.attributes.position;
-    const top = new T.Color("#ffffff");
-    const mid = new T.Color("#d9e6ff");
-    const bot = new T.Color("#aebfe8");
+    const top = new T.Color("#9cc8f2");
+    const mid = new T.Color("#f4f7fb");
+    const bot = new T.Color("#b9bec6");
     for (let i = 0; i < pos.count; i++) {
       const y = pos.getY(i) / 50;
       const c = y > 0 ? mid.clone().lerp(top, y) : mid.clone().lerp(bot, -y);
@@ -139,20 +164,21 @@ function start() {
     scene.environment = pmrem.fromScene(es, 0.04).texture;
   })();
 
-  scene.add(new T.HemisphereLight(0xf0f4ff, 0xa9b9e2, 0.95));
-  const sun = new T.DirectionalLight(0xfff6ea, 2.3);
-  sun.position.set(-30, 56, 38);
+  scene.add(new T.HemisphereLight(0xeef4ff, 0xb8b4aa, 0.6));
+  // 左上方斜射的暖色日光：拉出树木与建筑向右下的长投影（与效果图一致）
+  const sun = new T.DirectionalLight(0xfff0d8, 3.3);
+  sun.position.set(-46, 52, -8);
   sun.castShadow = true;
   sun.shadow.mapSize.set(small ? STYLE.shadow.mobile : STYLE.shadow.desktop,
                          small ? STYLE.shadow.mobile : STYLE.shadow.desktop);
   {
     const cam = sun.shadow.camera;
-    cam.left = -52; cam.right = 52; cam.top = 46; cam.bottom = -46; cam.near = 10; cam.far = 150;
+    cam.left = -58; cam.right = 58; cam.top = 50; cam.bottom = -50; cam.near = 10; cam.far = 170;
   }
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.05;
   scene.add(sun);
-  const fill = new T.DirectionalLight(0xbcd4ff, 0.5);
+  const fill = new T.DirectionalLight(0xd6e6ff, 0.55);
   fill.position.set(30, 20, -20);
   scene.add(fill);
 
@@ -340,13 +366,13 @@ function start() {
   })();
   const groundTex = (function () {
     const c = cv(512, 512), x = c.getContext("2d"), r = rng(9);
-    x.fillStyle = "#e6ecfa";
+    x.fillStyle = "#dfe1e4";
     x.fillRect(0, 0, 512, 512);
     for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
-      x.fillStyle = "rgba(" + (r() > 0.5 ? "255,255,255" : "120,140,200") + "," + (r() * 0.035).toFixed(3) + ")";
+      x.fillStyle = "rgba(" + (r() > 0.5 ? "255,255,255" : "110,115,122") + "," + (r() * 0.08).toFixed(3) + ")";
       x.fillRect(i * 128, j * 128, 128, 128);
     }
-    x.fillStyle = "rgba(196,209,240,.55)";
+    x.fillStyle = "rgba(170,174,180,.6)";
     for (let i = 0; i < 4; i++) { x.fillRect(i * 128 - 1, 0, 2, 512); x.fillRect(0, i * 128 - 1, 512, 2); }
     x.fillStyle = "rgba(255,255,255,.72)";
     for (let i = 0; i < 4; i++) { x.fillRect(i * 128 + 1, 0, 1.5, 512); x.fillRect(0, i * 128 + 1, 512, 1.5); }
@@ -470,7 +496,7 @@ function start() {
                                        roughness: 0.2, envMapIntensity: 1 }),
     sky: new T.MeshStandardMaterial({ color: 0x86c4fb, emissive: 0x4aa0f0, emissiveIntensity: 0.4,
                                       roughness: 0.15, envMapIntensity: 1.2 }),
-    purple: new T.MeshBasicMaterial({ color: 0x8a7bff }),
+    purple: new T.MeshStandardMaterial({ color: 0xcfd6dd, metalness: 0.9, roughness: 0.25 }),
     lamp: new T.MeshStandardMaterial({ color: 0x8a9cc4, roughness: 0.5, metalness: 0.3 }),
     lampLight: new T.MeshBasicMaterial({ color: 0xfff4d8 }),
   };
@@ -501,11 +527,11 @@ function start() {
     // 边缘淡出到背景色，让园区像浮在浅蓝紫背景上
     const c = cv(512, 512), x = c.getContext("2d");
     const g = x.createRadialGradient(256, 256, 0, 256, 256, 256);
-    g.addColorStop(0, "rgba(230,236,250,0)");
-    g.addColorStop(0.42, "rgba(230,236,250,0)");
-    g.addColorStop(0.56, "rgba(230,236,250,.6)");
-    g.addColorStop(0.7, "rgba(230,236,250,1)");
-    g.addColorStop(1, "rgba(230,236,250,1)");
+    g.addColorStop(0, "rgba(238,240,242,0)");
+    g.addColorStop(0.46, "rgba(238,240,242,0)");
+    g.addColorStop(0.6, "rgba(238,240,242,.55)");
+    g.addColorStop(0.72, "rgba(238,240,242,1)");
+    g.addColorStop(1, "rgba(238,240,242,1)");
     x.fillStyle = g;
     x.fillRect(0, 0, 512, 512);
     const t = new T.CanvasTexture(c);
@@ -670,8 +696,8 @@ function start() {
     halo.scale.set(12, 12, 1);
     halo.position.y = -0.3;
     D.add(halo);
-    const ringM1 = new T.MeshBasicMaterial({ color: 0x6fdcff, transparent: true, opacity: 0.9 });
-    const ringM2 = new T.MeshBasicMaterial({ color: 0xb09bff, transparent: true, opacity: 0.9 });
+    const ringM1 = new T.MeshBasicMaterial({ color: 0xeaf6fb, transparent: true, opacity: 0.9 });
+    const ringM2 = new T.MeshBasicMaterial({ color: 0xdfe8ee, transparent: true, opacity: 0.9 });
     [[3.9, 0.035, ringM1, [1.25, 0, 0.35]], [3.4, 0.03, ringM2, [1.0, 0, -0.5]]].forEach((a) => {
       const t = new T.Mesh(new T.TorusGeometry(a[0], a[1], 8, 160), a[2]);
       t.rotation.set(...a[3]);
@@ -1172,9 +1198,11 @@ function start() {
       v.set(p.x, p.y, p.z);
       p.o.localToWorld(v);
       const sc = p.o.matrixWorld.getMaxScaleOnAxis();
-      (p.t ? flowerList : shrubList).push({ x: v.x, y: v.y, z: v.z, s: p.s * sc, c: p.c || 0 });
+      (p.t ? flowerList : shrubList).push({ x: v.x, y: v.y, z: v.z, s: p.s * sc, c: p.c || 0, src: p });
     });
     const dummy = new T.Object3D(), col = new T.Color();
+    plantRefs.shrubList = shrubList;
+    plantRefs.flowerList = flowerList;
     if (treeList.length) {
       const trunk = new T.InstancedMesh(
         new T.CylinderGeometry(0.15, 0.26, 2.4, 7).translate(0, 1.2, 0),
@@ -1208,6 +1236,8 @@ function start() {
       });
       trunk.castShadow = true;
       canopy.castShadow = true;
+      plantRefs.trunk = trunk;
+      plantRefs.canopy = canopy;
       canopy.receiveShadow = true;
       if (canopy.instanceColor) canopy.instanceColor.needsUpdate = true;
       root.add(trunk, canopy, ao);
@@ -1227,6 +1257,7 @@ function start() {
       im.castShadow = true;
       im.receiveShadow = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      plantRefs.shrub = im;
       root.add(im);
     }
     if (flowerList.length) {
@@ -1242,10 +1273,102 @@ function start() {
         im.setColorAt(i, col);
       });
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      plantRefs.flower = im;
       root.add(im);
     }
   }
+  const plantRefs = { trunk: null, canopy: null, shrub: null, flower: null, shrubList: [], flowerList: [] };
   buildPlants();
+
+  // ------------------------------------------------------------ 写实贴图 -
+  // 只换「外观」：玻璃幕墙=渲染级立面贴图，白墙=铝板贴图，屋顶=卷材贴图，树木/花池=照片级贴片。
+  // 点击热区、标签、卡片、相机等全部不动；任一贴图加载失败都静默保持原样。
+  function loadTex(name) {
+    return fetch(TEX.base + name, { credentials: "same-origin" })
+      .then((r) => { if (!r.ok) throw new Error(name); return r.blob(); })
+      .then((b) => new Promise((ok, bad) => {
+        const img = new Image();
+        img.onload = () => ok(img);
+        img.onerror = () => bad(new Error(name));
+        img.src = URL.createObjectURL(b);
+      }));
+  }
+  function toTex(img) {
+    const t = new T.Texture(img);
+    if ("colorSpace" in t) t.colorSpace = T.SRGBColorSpace;
+    t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    t.needsUpdate = true;
+    t.userData.aspect = img.naturalHeight / img.naturalWidth;
+    return t;
+  }
+  function tiled(t, sx, sy) {
+    const c = t.clone();
+    c.needsUpdate = true;
+    c.wrapS = c.wrapT = T.RepeatWrapping;
+    c.repeat.set(sx, sy);
+    return c;
+  }
+  Promise.all([TEX.facade, TEX.tree, TEX.shrub, TEX.wall, TEX.roof].map((n) => loadTex(n).then(toTex)))
+    .then(([fac, tree, shrub, wallT, roofT]) => {
+      const ZERO = new T.Matrix4().makeScale(0, 0, 0);
+      // 1) 玻璃幕墙
+      Object.keys(glassCache).forEach((k) => {
+        const h = Number(k), m = glassCache[k], t = tiled(fac, 1 / (h * 1.5), 1 / h);
+        m.map = t;
+        m.emissiveMap = t;
+        m.emissive.set(0xffffff);
+        m.emissiveIntensity = 0.24;
+        m.color.set(0xffffff);
+        m.roughness = 0.06;
+        m.envMapIntensity = 0.55;
+        m.needsUpdate = true;
+      });
+      // 2) 白墙 / 屋顶（侧面=铝板，朝上的面=屋面卷材）
+      const wallM = new T.MeshPhysicalMaterial({ map: tiled(wallT, 1 / TEX.wallTile, 1 / TEX.wallTile), color: TEX.wallTint,
+                                                 roughness: 0.42, clearcoat: 0.25, clearcoatRoughness: 0.4, envMapIntensity: 0.55 });
+      const roofM = new T.MeshStandardMaterial({ map: tiled(roofT, 1 / TEX.roofTile, 1 / TEX.roofTile), color: TEX.roofTint,
+                                                 roughness: 0.7, envMapIntensity: 0.5 });
+      const hits = new Set(zones.map((Z) => Z.hitMesh));
+      zones.forEach((Z) => Z.inner.traverse((o) => {
+        if (!o.isMesh || hits.has(o) || (o.material !== M.wall && o.material !== M.roof)) return;
+        const g = o.geometry, isRoof = o.material === M.roof;
+        if (g.type === "BoxGeometry" && g.groups.length === 6) o.material = [wallM, wallM, roofM, roofM, wallM, wallM];
+        else if (g.type === "ExtrudeGeometry" && g.groups.length >= 2) o.material = [roofM, isRoof ? roofM : wallM];
+        else o.material = isRoof ? roofM : wallM;
+      }));
+      // 3) 树：低模树冠只留投影，叠照片级树贴片（贴片始终面向镜头）
+      [plantRefs.canopy, plantRefs.trunk].forEach((m) => {
+        if (!m) return;
+        m.material = m.material.clone();
+        m.material.colorWrite = false;
+        m.material.depthWrite = false;
+      });
+      treeList.forEach((t, i) => {
+        const sp = new T.Sprite(new T.SpriteMaterial({ map: tree, alphaTest: 0.45, transparent: false }));
+        const Hh = 6.4 * t.s / 0.75;
+        sp.center.set(0.5, 0.02);
+        sp.scale.set(Hh / tree.userData.aspect, Hh, 1);
+        sp.position.set(t.x, 0, t.z);
+        const k = 0.88 + ((i * 37) % 10) / 55;
+        sp.material.color.setRGB(k, k, k * 0.96);
+        root.add(sp);
+      });
+      // 4) 花池灌木/花：照片级灌木贴片（挂在原父节点上，悬停抬升时一起动）
+      const shrubMat = new T.SpriteMaterial({ map: shrub, alphaTest: 0.45, transparent: false });
+      const addShrub = (p, W) => {
+        const sp = new T.Sprite(shrubMat);
+        sp.center.set(0.5, 0.12);
+        sp.scale.set(W, W * shrub.userData.aspect, 1);
+        sp.position.set(p.x, p.y - 0.18, p.z);
+        p.o.add(sp);
+      };
+      if (plantRefs.shrub) plantRefs.shrub.visible = false;
+      if (plantRefs.flower) plantRefs.flower.visible = false;
+      plantRefs.shrubList.forEach((s) => addShrub(s.src, 2.7 * s.src.s));
+      plantRefs.flowerList.forEach((s, i) => { if (i % 2 === 0) addShrub(s.src, 1.5 * Math.min(1.2, s.src.s)); });
+      void ZERO;
+    })
+    .catch((error) => { console.warn("portal textures skipped:", error && error.message); });
 
   // ------------------------------------------------------------ DOM 叠层 -
   const $ = (id) => document.getElementById(id);
@@ -1368,6 +1491,106 @@ function start() {
   const cam = { theta: 0, phi: STYLE.camera.phi, r: 90, tx: 0, tz: 0 };
   const goal = { theta: 0, phi: STYLE.camera.phi, r: 90, tx: 0, tz: 0 };
   let W = hero.clientWidth || 1, H = hero.clientHeight || 1;
+
+  // ------------------------------------------------------------ 效果图画面层 -
+  // 默认（总览）视角直接显示渲染效果图，标签/卡片/悬停/点击映射到图上对应建筑；
+  // 一旦旋转、缩放、平移、漫游或选中展馆，就淡出到可自由操作的 3D 场景；回到总览时再淡入。
+  const poster = { el: null, img: null, hl: null, ready: false, a: 0, box: { x: 0, y: 0, s: 1 }, holding: false };
+  (function buildPoster() {
+    const wrap = document.createElement("div");
+    wrap.className = "hero-poster";
+    wrap.setAttribute("aria-hidden", "true");
+    wrap.style.cssText = "position:absolute;inset:0;pointer-events:none;opacity:0;overflow:hidden;" +
+      "background:#eef0f2;z-index:1;will-change:opacity";
+    const bg = document.createElement("div");
+    bg.style.cssText = "position:absolute;inset:-40px;background-size:cover;background-position:center;" +
+      "filter:blur(40px) saturate(.35) brightness(1.12);opacity:.45";
+    const img = document.createElement("img");
+    img.alt = "";
+    img.decoding = "async";
+    img.style.cssText = "position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;" +
+      "-webkit-mask-image:radial-gradient(ellipse 54% 56% at 50% 50%,#000 78%,transparent 100%);" +
+      "mask-image:radial-gradient(ellipse 54% 56% at 50% 50%,#000 78%,transparent 100%)";
+    const hl = document.createElement("canvas");
+    hl.style.cssText = "position:absolute;inset:0;width:100%;height:100%";
+    wrap.append(bg, img, hl);
+    host.appendChild(wrap);
+    poster.el = wrap; poster.img = img; poster.hl = hl; poster.bg = bg;
+    loadTex(TEX.hero).then((im) => {
+      img.src = im.src;
+      bg.style.backgroundImage = `url("${im.src}")`;
+      poster.ready = true;
+      layoutPoster();
+      if (atHome(goal)) { poster.a = 1; poster.el.style.opacity = "1"; }
+    }).catch(() => { wrap.remove(); poster.el = null; });
+  })();
+  function layoutPoster() {
+    if (!poster.el) return;
+    const narrow = W / H < 1.1;
+    const s = narrow ? W / (POSTER.w * 0.86) : Math.min(H * 0.93 / POSTER.h, W / (POSTER.w * 0.72));
+    const x = (W - POSTER.w * s) / 2, y = (H - POSTER.h * s) / 2 + (narrow ? 0 : H * 0.035);
+    poster.box = { x, y, s };
+    poster.img.style.width = POSTER.w + "px";
+    poster.img.style.height = POSTER.h + "px";
+    poster.img.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) scale(${s.toFixed(5)})`;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    poster.hl.width = Math.round(W * dpr);
+    poster.hl.height = Math.round(H * dpr);
+    drawHighlight(true);
+  }
+  function posterXY(pt) { const b = poster.box; return { x: b.x + pt[0] * b.s, y: b.y + pt[1] * b.s, z: 0 }; }
+  function posterOn() { return poster.ready && poster.a > 0.5; }
+  function inPoly(px, py, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+      if ((yi > py) !== (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+  function posterPick(cx, cy) {
+    const r = host.getBoundingClientRect(), b = poster.box;
+    const ix = (cx - r.left - b.x) / b.s, iy = (cy - r.top - b.y) / b.s;
+    for (let i = 0; i < zones.length && i < POSTER.poly.length; i++) if (inPoly(ix, iy, POSTER.poly[i])) return i;
+    return -1;
+  }
+  let hlKey = "";
+  function drawHighlight(force) {
+    if (!poster.hl) return;
+    const i = state.hover >= 0 ? state.hover : state.sel;
+    const key = i + "|" + W + "|" + H;
+    if (!force && key === hlKey) return;
+    hlKey = key;
+    const c = poster.hl.getContext("2d"), k = poster.hl.width / W;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, poster.hl.width, poster.hl.height);
+    if (i < 0 || !POSTER.poly[i]) return;
+    c.setTransform(k, 0, 0, k, 0, 0);
+    c.beginPath();
+    POSTER.poly[i].forEach((pt, n) => { const p = posterXY(pt); if (n) c.lineTo(p.x, p.y); else c.moveTo(p.x, p.y); });
+    c.closePath();
+    c.fillStyle = "rgba(120,200,255,.14)";
+    c.fill();
+    c.shadowColor = "rgba(90,180,255,.9)";
+    c.shadowBlur = 18;
+    c.strokeStyle = "rgba(170,225,255,.95)";
+    c.lineWidth = 2.5;
+    c.stroke();
+  }
+  function atHome(o) {
+    const tw = Math.PI * 2, th = ((o.theta % tw) + tw) % tw, dth = Math.min(th, tw - th);
+    return state.sel < 0 && !state.roam && dth < 0.03 && Math.abs(o.phi - STYLE.camera.phi) < 0.03 &&
+      Math.abs(o.r / fitR() - 1) < 0.05 && Math.abs(o.tx) < 0.6 && Math.abs(o.tz - 1) < 0.6;
+  }
+  function updatePoster(dt) {
+    if (!poster.el || !poster.ready) return;
+    const want = !poster.holding && atHome(goal) && atHome(cam) ? 1 : 0;
+    const speed = want ? 4 : 6;
+    poster.a += (want - poster.a) * (1 - Math.exp(-dt * speed));
+    if (Math.abs(want - poster.a) < 0.003) poster.a = want;
+    poster.el.style.opacity = poster.a.toFixed(3);
+    if (poster.a > 0) drawHighlight(false);
+  }
 
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
   function fitR() {
@@ -1519,6 +1742,7 @@ function start() {
   const hitMeshes = zones.map((z) => z.hitMesh);
 
   function pick(cx, cy) {
+    if (posterOn()) return posterPick(cx, cy);
     const box = el.getBoundingClientRect();
     if (!box.width || !box.height) return -1;
     mouse.set((cx - box.left) / box.width * 2 - 1, -((cy - box.top) / box.height) * 2 + 1);
@@ -1561,6 +1785,7 @@ function start() {
     }
     if (!dragInfo) return;
     dragInfo.moved += Math.abs(dx) + Math.abs(dy);
+    if (dragInfo.moved >= 6) poster.holding = true;
     if (dragInfo.pan) {
       const k = goal.r * 0.0014, ct = Math.cos(goal.theta), st = Math.sin(goal.theta);
       goal.tx = clamp(goal.tx - (dx * ct - dy * st * 1.4) * k, -24, 24);
@@ -1580,6 +1805,7 @@ function start() {
     }
     if (ptrs.size === 0) {
       dragInfo = null;
+      poster.holding = false;
       el.style.cursor = state.hover >= 0 ? "pointer" : "grab";
     }
     setTimeout(() => { state.roamPause = false; }, 1200);
@@ -1602,6 +1828,7 @@ function start() {
     camera.aspect = W / H;
     camera.updateProjectionMatrix();
     labelEls.forEach((n, i) => { labelW[i] = n.offsetWidth || labelW[i] || 120; });
+    layoutPoster();
     if (state.sel < 0) goal.r = fitR();
   }
   addEventListener("resize", resize);
@@ -1612,6 +1839,8 @@ function start() {
   cam.theta = goal.theta = STYLE.camera.initTheta;
   cam.tz = goal.tz = 1;
   overview();
+  // 有效果图画面时直接从总览视角开始（不做开场飞入），保证首屏就是效果图
+  if (poster.el) Object.assign(cam, goal);
   // 登录后默认展开右侧「展区总览」（超级管理员在后台可停用该栏目）。
   if (overviewCfg.enabled !== false && (overviewCfg.open || (data && data.signedIn))) {
     openOverviewPanel();
@@ -1624,12 +1853,33 @@ function start() {
   }
 
   let last = performance.now(), time = 0, onScreen = true;
+  // ★ 自适应清晰度：持续测帧耗时，掉帧就自动降低渲染分辨率（最低 0.75 倍），流畅后再逐步回升
+  const perf = { base: renderer.getPixelRatio(), ratio: renderer.getPixelRatio(), acc: 0, n: 0, cool: 0 };
+  function adaptQuality(ms) {
+    perf.acc += ms; perf.n++;
+    if (perf.n < 45) return;
+    const avg = perf.acc / perf.n;
+    perf.acc = 0; perf.n = 0;
+    if (perf.cool > 0) { perf.cool--; return; }
+    let next = perf.ratio;
+    if (avg > 24) next = Math.max(0.75, perf.ratio - 0.25);
+    else if (avg < 13 && perf.ratio < perf.base) next = Math.min(perf.base, perf.ratio + 0.25);
+    if (next !== perf.ratio) {
+      perf.ratio = next;
+      perf.cool = 2;
+      renderer.setPixelRatio(next);
+      const c = renderer.domElement;
+      renderer.setSize(c.clientWidth || 1, c.clientHeight || 1, false);
+    }
+  }
+
   if (window.IntersectionObserver) {
     new IntersectionObserver((entries) => { onScreen = entries[0].isIntersecting; }).observe(hero);
   }
 
   function update(dt) {
     time += dt;
+    updatePoster(dt);
     if (state.roam && !state.roamPause && state.sel < 0) goal.theta += dt * STYLE.motion.roamSpeed;
     const k = 1 - Math.exp(-dt * 5);
     cam.theta += (goal.theta - cam.theta) * k;
@@ -1682,12 +1932,18 @@ function start() {
     });
   }
 
+  // 标签/卡片位置：效果图画面与 3D 投影按淡入淡出程度平滑过渡
+  function mixP(p3, pt) {
+    if (!poster.ready || poster.a <= 0 || !pt) return p3;
+    const q = posterXY(pt), a = poster.a;
+    return { x: p3.x + (q.x - p3.x) * a, y: p3.y + (q.y - p3.y) * a, z: a > 0.5 ? 0 : p3.z };
+  }
   function overlays() {
     const narrow = W < 560;
     zones.forEach((Z, i) => {
       const w = Z.labelWorld.clone();
       w.y += Z.group.position.y;
-      const p = project(w);
+      const p = mixP(project(w), POSTER.label[i]);
       const node = labelEls[i];
       const half = (labelW[i] || 120) / 2 + 6;
       const lx = clamp(p.x, half, Math.max(half, W - half));
@@ -1705,14 +1961,14 @@ function start() {
         const Z = zones[idx];
         const w = Z.entranceWorld.clone();
         w.y += Z.group.position.y + 1.2;
-        const p = project(w);
+        const p = mixP(project(w), POSTER.entrance[idx]);
         const cx = clamp(p.x, 130, Math.max(130, W - 130));
         const cy = clamp(p.y, 110, H - 74);
         zcard.style.transform = `translate(${cx.toFixed(1)}px,${cy.toFixed(1)}px) translate(-50%,-135%)`;
       }
     }
     if (dropTag) {
-      const p = project(new T.Vector3(PL.x, 0.8, PL.z + 6.4));
+      const p = mixP(project(new T.Vector3(PL.x, 0.8, PL.z + 6.4)), POSTER.drop);
       const dx = clamp(p.x, 100, Math.max(100, W - 100));
       const dy = clamp(p.y, 80, H - 90);
       dropTag.style.transform = `translate(${dx.toFixed(1)}px,${dy.toFixed(1)}px) translate(-50%,-50%)`;
@@ -1727,7 +1983,11 @@ function start() {
     const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
     last = now;
     update(dt);
-    renderer.render(scene, camera);
+    // 总览效果图完全盖住画面时，不必渲染后面的 3D 园区
+    if (!(poster.ready && poster.a >= 1)) {
+      renderer.render(scene, camera);
+      adaptQuality(dt * 1000);
+    }
     overlays();
   }
   update(0.016);
@@ -1744,3 +2004,5 @@ function start() {
     },
   };
 }
+
+

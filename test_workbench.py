@@ -1404,6 +1404,13 @@ class PortalTest(PortalSeedMixin, PilotServer):
         self.request("portal/assets/nope.js", "", status=404)
         # 运行时程序资源匿名可读（门户访客本就取同一批文件）；租户素材仍受保护（见 media 用例）。
         self.request("assets/ktx2/build/three.module.js", "", status=200)
+        # 门户 3D 园区/展馆漫游用的效果图与写实贴图（首页总览、展馆门头/电视/灯箱）。
+        for name in ("campus-hero.jpg", "hall-hero.jpg", "facade-glass.jpg"):
+            body = self.request(f"portal/assets/ktx2/portal-tex/{name}", "", binary=True)[1]
+            self.assertTrue(body.startswith(b"\xff\xd8\xff"), name)
+        for name in ("tree-a.png", "shrub-a.png"):
+            body = self.request(f"portal/assets/ktx2/portal-tex/{name}", "", binary=True)[1]
+            self.assertTrue(body.startswith(b"\x89PNG\r\n\x1a\n"), name)
 
     def test_logo_wall_filters_and_shows_logos(self):
         self.seed_portal()
@@ -1434,6 +1441,9 @@ class PortalTest(PortalSeedMixin, PilotServer):
             portal.save_profile(db, 3, 1, 1, None, "", "", "", True)
         _, mono = self.request("portal/logo/3.png", binary=True)
         self.assertTrue(mono.startswith(b"\x89PNG\r\n\x1a\n"), mono[:8])
+        # 英文模式下 localized() 返回 dict：首字方块 Logo 也必须正常出图（曾因按 [0] 取值报 KeyError）
+        _, en_mono = self.request("portal/logo/3.png", binary=True, headers={"Cookie": "lang=en"})
+        self.assertTrue(en_mono.startswith(b"\x89PNG\r\n\x1a\n"), en_mono[:8])
         self.request("portal/logo/2.png", status=404)         # 未公开的企业不可枚举
 
     def test_solution_topic_page_and_links(self):
