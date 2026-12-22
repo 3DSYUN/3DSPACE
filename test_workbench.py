@@ -1484,6 +1484,21 @@ class PortalTest(PortalSeedMixin, PilotServer):
         page = self.request("portal/hall/9", "")[1]
         self.assertNotIn("rmHot", page)
 
+    def test_exhibits_do_not_auto_spin_on_static_stands(self):
+        src = (w.ROOT / "runtime" / "scene.html").read_text("utf-8")
+        # 只有 C4 旋转展台由展台自身转动；方形/圆形展台、展柜等上面的展品不再自转
+        self.assertNotIn("exhibitSpinSet", src)
+        self.assertNotIn("exhibitSpins", src)
+        self.assertNotIn("data-exspin", src)                  # 编辑面板不再提供「自动旋转」
+        setup = src.split("function exhibitSetup(slot,group){", 1)[1].split("\n  }", 1)[0]
+        self.assertIn("group.userData.spinSpeed=0", setup)
+        self.assertIn('t.name="turntable",t.userData.spin=!0', src)   # C4 旋转展台保留自转
+        self.assertIn("tg.forEach(t=>t.rotation.y+=e*.35)", src)
+        self.seed_portal()
+        page = self.request("portal/hall/9", "")[1]
+        self.assertNotIn("exhibitSpins", page)
+        self.assertIn("group.userData.spinSpeed=0", page)
+
     def test_portal_inner_pages_brand_logo_links_home(self):
         self.seed_portal()
         with w.database() as db:

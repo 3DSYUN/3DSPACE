@@ -13622,7 +13622,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     let t=e.userData.exhibit,n=e.userData.size,s=t?.userData,r=`<div class="cs">\u6302\u70B9\u5C3A\u5BF8 ${Math.round(n.w*1e3)} \xD7 ${Math.round(n.d*1e3)} mm\uFF0C\u9AD8 ${Math.round(n.h*1e3)} mm</div>
   <div class="row"><button type="button" id="ex2dBtn">\u4E0A\u4F20 2D \u56FE\u7247</button><button type="button" id="ex3dBtn">\u4E0A\u4F20 3D \u6A21\u578B</button></div>
   <div class="cs">2D\uFF1APNG/JPG\uFF0C\u59CB\u7EC8\u9762\u5411\u89C2\u4F17 \xB7 3D\uFF1AGLB / GLTF\uFF08\u652F\u6301 Draco\u3001Meshopt \u538B\u7F29\uFF09</div>`;
-    return t&&(r+=`<div class="exinfo"><b>${s.kind==="2d"?"2D":"3D"} \xB7 ${s.file}</b>${s.info?`<br><span>${s.info}</span>`:""}</div>`,s.kind==="3d"&&(r+=`<div class="chips"><button type="button" class="chip${s.fit==="fit"?" on":""}" data-exfit="fit">\u9002\u914D\u6302\u70B9</button><button type="button" class="chip${s.fit==="real"?" on":""}" data-exfit="real">\u771F\u5B9E\u5C3A\u5BF8</button></div><div class="chips"><button type="button" class="chip${s.spinSpeed>0?" on":""}" data-exspin="1">\u81EA\u52A8\u65CB\u8F6C</button>${s.rigCount?`<button type="button" class="chip${s.rigOff?"":" on"}" data-exrig="1">\u5173\u8282\u52A8\u4F5C</button>`:""}</div>`),s.kind==="2d"?r+=`<div class="chips"><button type="button" class="chip${s.keyed?" on":""}" id="exKey">\u53BB\u9664\u7EAF\u8272\u80CC\u666F</button></div>
+    return t&&(r+=`<div class="exinfo"><b>${s.kind==="2d"?"2D":"3D"} \xB7 ${s.file}</b>${s.info?`<br><span>${s.info}</span>`:""}</div>`,s.kind==="3d"&&(r+=`<div class="chips"><button type="button" class="chip${s.fit==="fit"?" on":""}" data-exfit="fit">\u9002\u914D\u6302\u70B9</button><button type="button" class="chip${s.fit==="real"?" on":""}" data-exfit="real">\u771F\u5B9E\u5C3A\u5BF8</button></div>${s.rigCount?`<div class="chips"><button type="button" class="chip${s.rigOff?"":" on"}" data-exrig="1">\u5173\u8282\u52A8\u4F5C</button></div>`:""}`),s.kind==="2d"?r+=`<div class="chips"><button type="button" class="chip${s.keyed?" on":""}" id="exKey">\u53BB\u9664\u7EAF\u8272\u80CC\u666F</button></div>
       <div class="sec"><span>\u663E\u793A\u9AD8\u5EA6</span><span id="exHV">${s.height.toFixed(2)} m</span></div><input type="range" id="exH" min="0.2" max="3.5" step="0.05" value="${s.height}" aria-label="\u663E\u793A\u9AD8\u5EA6">`:r+=`<div class="sec"><span>\u6A21\u578B\u671D\u5411</span><span id="exRV">${s.rotY}\xB0</span></div><input type="range" id="exR" min="0" max="355" step="5" value="${s.rotY}" aria-label="\u6A21\u578B\u671D\u5411">`,r+='<div class="row"><button type="button" class="ghost" id="exClear">\u79FB\u9664\u5C55\u54C1</button></div>'),`<div class="mh">\u5C55\u54C1</div>${r}`
   }
   function KM(i){
@@ -13635,7 +13635,6 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     W("exClear")&&(W("exClear").onclick=()=>{zm(e),jt(),mi()}),Sn.querySelectorAll("[data-exfit]").forEach(s=>s.onclick=()=>{n.fit=s.dataset.exfit,Wm(e),jt(),mi()}),W("exH")&&(W("exH").oninput=s=>{n.height=gt.clamp(+s.target.value||1,.2,3.5),Vm(e),W("exHV").textContent=n.height.toFixed(2)+" m"}),W("exR")&&(W("exR").oninput=s=>{
       n.rotY=gt.clamp(+s.target.value||0,0,359),t.children[0].rotation.y=gt.degToRad(n.rotY),W("exRV").textContent=n.rotY+"\xB0"
     }),W("exKey")&&(W("exKey").onclick=()=>{n.keyed=!n.keyed,Gm(e),jt()}),
-    Sn.querySelectorAll("[data-exspin]").forEach(s=>s.onclick=()=>{exhibitSpinSet(t,!(n.spinSpeed>0)),jt()}),
     Sn.querySelectorAll("[data-exrig]").forEach(s=>s.onclick=()=>{exhibitRigSet(t,!!n.rigOff),jt()})
   }
   function $M(i){
@@ -13654,8 +13653,8 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     let n=zc.indexOf(i);
     n>=0&&zc.splice(n,1),$M(e),delete i.userData.exhibit,Da()
   }
-  /* ---- 展品动态：模型自带的关节动画（rig_* 节点）+ 展品缓慢自转 ---- */
-  var exhibitRigs=[],exhibitSpins=[];
+  /* ---- 展品动态：模型自带的关节动画（rig_* 节点）；仅旋转展台靠展台自身转动，展品不再自转 ---- */
+  var exhibitRigs=[];
   function exhibitRigCollect(group){
     let rigs=[];
     group.traverse(n=>{let r=n.userData&&n.userData.rig;
@@ -13667,13 +13666,6 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     }
     return rigs.length;
   }
-  function exhibitSpinSet(group,on){
-    let speed=on?0.32:0;
-    group.userData.spinSpeed=speed;
-    exhibitSpins=exhibitSpins.filter(x=>x.group.parent&&x.group!==group);
-    if(speed)exhibitSpins.push({group,base:group.rotation.y,speed});
-    else group.rotation.y=0;
-  }
   function exhibitRigSet(group,on){
     group.userData.rigOff=!on;
     let hit=exhibitRigs.find(x=>x.group===group);
@@ -13681,11 +13673,8 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
   }
   function exhibitSetup(slot,group){
     exhibitRigCollect(group);
-    // 展位本身会转（旋转展台）时不再叠加自转
-    let p=slot,spin=!1;
-    while(p){if(p.userData&&p.userData.spin){spin=!0;break}p=p.parent}
-    if(spin)group.userData.spinSpeed=0;
-    else if(group.userData.spinSpeed>0)exhibitSpinSet(group,true);
+    // 只有 C4 旋转展台靠展台自身转动带动展品；方形/圆形展台、展柜等上面的展品不再自转
+    group.userData.spinSpeed=0;
   }
   function Hm(i,e){zm(i),i.userData.exhibit=e,i.add(e),e.traverse(t=>{t.isMesh&&wr.push(t)}),exhibitSetup(i,e),Da()}var JM=pi(128,128,(i,e)=>{
     let t=i.createRadialGradient(e/2,e/2,0,e/2,e/2,e/2);
@@ -13972,17 +13961,13 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       if(!s.pivot.parent||!sandState(s.table).spin)continue;
       s.angle+=dt*s.speed;s.pivot.quaternion.setFromAxisAngle(s.axis,s.angle);
     }
-    // 展品：关节动画 + 缓慢自转
+    // 展品：关节动画
     if(exhibitRigs.length){
       exhibitRigs=exhibitRigs.filter(x=>x.group.parent);
       for(let it of exhibitRigs){
         if(it.group.userData.rigOff)continue;
         for(let r of it.rigs)r.n.quaternion.copy(r.rest).multiply(new zt().setFromAxisAngle(r.axis,r.amp*Math.sin(now*r.speed+r.phase)));
       }
-    }
-    if(exhibitSpins.length){
-      exhibitSpins=exhibitSpins.filter(x=>x.group.parent);
-      for(let it of exhibitSpins)it.group.rotation.y=it.base+now*it.speed;
     }
   }
   function sandHideToast(){let t=W("toast");t&&(t.style.opacity=0,clearTimeout(cm))}
