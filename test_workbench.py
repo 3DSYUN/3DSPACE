@@ -1475,6 +1475,15 @@ class PortalTest(PortalSeedMixin, PilotServer):
         self.assertIn('classList.toggle("idle"', src)
         self.assertIn("translate3d(", src)                   # 摇杆帽走合成层
 
+    def test_roam_approach_popup_removed(self):
+        src = (w.ROOT / "runtime" / "scene.html").read_text("utf-8")
+        self.assertNotIn("rmHot", src)                        # 走近物体不再弹提示条（含走近/查看按钮）
+        self.assertNotIn("hotT", src)                         # 不再每帧检测靠近对象
+        self.assertIn('id="rmSet"', src)                      # 漫游设置等其他界面保留
+        self.seed_portal()
+        page = self.request("portal/hall/9", "")[1]
+        self.assertNotIn("rmHot", page)
+
     def test_portal_inner_pages_brand_logo_links_home(self):
         self.seed_portal()
         with w.database() as db:

@@ -14809,7 +14809,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       on: false, busy: false, pos: new T(), yaw: 0, pitch: 0, vel: new T(), phase: 0, last: 0,
       keys: new Set(), joy: { x: 0, y: 0, id: null }, ptrs: new Map(), pinch: null, lock: false,
       path: null, pathI: 0, auto: null, tween: null, saved: null, lookHold: 0,
-      gyro: { on: false, off: 0, yawG: 0, pitchG: 0, has: false }, hot: null, hotT: 0, mapT: 0
+      gyro: { on: false, off: 0, yawG: 0, pitchG: 0, has: false }, mapT: 0
     };
 
     // ---------- 碰撞网格 + 寻路 ----------
@@ -15020,9 +15020,6 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     #rmJoy i{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;background:radial-gradient(circle at 42% 38%,rgba(255,255,255,.96),rgba(255,255,255,.7));box-shadow:0 0 0 1px rgba(0,0,0,.08),0 2px 8px rgba(0,0,0,.16);transition:transform .12s ease;will-change:transform}
     #rmJoy.act i{transition:none}#rmJoy.run{border-color:rgba(0,113,227,.85)}#rmJoy.run i{background:radial-gradient(circle at 42% 38%,#fff,rgba(0,113,227,.55))}
     body.sheetOpen.phone #rmJoy,body.gdOpen.phone #rmJoy{opacity:0;pointer-events:none}
-    #rmHot{position:absolute;left:50%;bottom:calc(28px + var(--sab,0px));transform:translateX(-50%);display:flex;gap:4px;align-items:center;padding:6px 6px 6px 14px;pointer-events:auto;max-width:calc(100% - 200px)}
-    body.mobile #rmHot{left:auto;right:calc(12px + var(--sar,0px));transform:none;bottom:calc(40px + var(--sab,0px));max-width:calc(100% - 180px)}
-    #rmHot[hidden]{display:none}#rmHot b{color:#0071e3;margin-right:6px}#rmHot span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     #rmCap{position:absolute;left:50%;top:calc(72px + var(--sat,0px));transform:translateX(-50%);background:rgba(29,29,31,.8);color:#fff;border-radius:999px;padding:8px 16px;font-weight:600;white-space:nowrap;opacity:0;transition:opacity .3s;pointer-events:none}
     #rmCap.show{opacity:1}#rmCap small{font-weight:400;opacity:.7;margin-right:8px}
     #rmCross{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:rgba(255,255,255,.9);box-shadow:0 0 0 1.5px rgba(0,0,0,.35);opacity:0;transition:opacity .2s}
@@ -15037,7 +15034,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     #rmFade{position:absolute;inset:0;background:#fff;opacity:0;transition:opacity .18s;pointer-events:none}
     #rmFade.on{opacity:1}
     @media (prefers-color-scheme:dark){#rmHud .rmGlass{background:rgba(44,44,46,.9);color:#f5f5f7}#rmHud button:hover{background:rgba(255,255,255,.1)}#rmSet label span{color:#f5f5f7}#rmSet .ck{color:#f5f5f7}#rmHelp kbd{background:#3a3a3c}}
-    @media (max-width:560px){#rmTop .rmTxt{display:none}#rmHot{max-width:calc(100% - 170px)}}
+    @media (max-width:560px){#rmTop .rmTxt{display:none}}
     `;
     const st_ = document.createElement("style"); st_.textContent = css; document.head.appendChild(st_);
     const hud = document.createElement("div");
@@ -15062,7 +15059,6 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       <div id="rmCap" aria-live="polite"></div>
       <div id="rmCross"></div>
       ${TOUCH ? '<div id="rmJoy" aria-label="移动摇杆"><i></i></div>' : ""}
-      <div id="rmHot" class="rmGlass" hidden><span id="rmHotT"></span><button type="button" id="rmHotGo">走近</button><button type="button" class="pri" id="rmHotView">查看</button></div>
       <div id="rmSet" class="rmGlass" hidden role="dialog" aria-label="漫游设置">
         <h4>漫游设置</h4>
         <label>行走速度 <span id="rmSpV"></span></label><input type="range" id="rmSp" min="0.4" max="2.5" step="0.1">
@@ -15298,7 +15294,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       stopAuto(); R.path = null; R.keys.clear(); R.joy.x = R.joy.y = 0; marker.visible = false;
       if (document.pointerLockElement === jn) document.exitPointerLock();
       gyroOff(); mapBig(false);
-      $id("rmHot").hidden = true; $id("rmSet").hidden = true; $id("rmHelp").hidden = true;
+      $id("rmSet").hidden = true; $id("rmHelp").hidden = true;
       const sv = R.saved, finish = () => {
         R.tween = null; R.on = false;
         const g = sv.ge; Ge.enableDamping = g.damp; Ge.minDistance = g.minD; Ge.maxDistance = g.maxD; Ge.minPolarAngle = g.minP; Ge.maxPolarAngle = g.maxP; Ge.autoRotate = g.ar; Ge.enabled = g.enabled;
@@ -15522,8 +15518,6 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     $id("rmLock") && ($id("rmLock").onclick = togglePointerLock);
     [["rmSp", "speed"], ["rmEy", "eye"], ["rmFo", "fov"]].forEach(([id, k]) => $id(id).addEventListener("input", e => { S[k] = clamp(+e.target.value, +e.target.min, +e.target.max); syncSet(); saveS(); }));
     [["rmInv", "invert"], ["rmBob", "bob"], ["rmCol", "collide"]].forEach(([id, k]) => $id(id).addEventListener("change", e => { S[k] = e.target.checked; saveS(); }));
-    $id("rmHotView").onclick = () => { R.hot && Ua(R.hot.o, false); };
-    $id("rmHotGo").onclick = () => { R.hot && approach(R.hot); };
     $id("rmHud").addEventListener("pointerdown", e => { if (e.target !== $id("rmHud")) e.stopPropagation(); });
 
     // 入口按钮
@@ -15724,7 +15718,7 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
     window.ShowroomFormalShot=GTF;
     (function(){
       const st=document.createElement('style');
-      st.textContent='body.gtPresent #rmTop,body.gtPresent #rmMap,body.gtPresent #rmMapShade,body.gtPresent #rmHot,'
+      st.textContent='body.gtPresent #rmTop,body.gtPresent #rmMap,body.gtPresent #rmMapShade,'
         +'body.gtPresent #rmSet,body.gtPresent #rmHelp,body.gtPresent #rmJoy,body.gtPresent #rmCap{display:none!important}'
         +'body.gtPresent #guidedTourBar{bottom:calc(10px + env(safe-area-inset-bottom));width:auto;max-width:min(94vw,520px);padding:7px 10px;background:#ffffffdd}'
         +'body.gtPresent #guidedTourBar button[data-gt=first],body.gtPresent #guidedTourBar button[data-gt=third]{display:none}';
@@ -15998,20 +15992,6 @@ window.THREE=Object.freeze({REVISION:"160",WebGLRenderer:_s,SRGBColorSpace:ht,AC
       Ge.target.copy(Be.position).add(dirOf(R.yaw, R.pitch));
       Be.lookAt(Ge.target);
       if (marker.visible) { marker.userData.t += dt; const t = marker.userData.t % 1.2; marker.material.opacity = .55 * (1 - t / 1.2); marker.scale.setScalar(.6 + t * .7); }
-      if ((R.hotT -= dt) <= 0) {
-        R.hotT = .16; let best = null, bs = 1e9; const f = dirOf(R.yaw, 0);
-        for (const p of G.inst) {
-          const dx = p.c.x - R.pos.x, dz = p.c.z - R.pos.z, d = Math.hypot(dx, dz) - p.r;
-          if (d > 3.2) continue;
-          const cos = (dx * f.x + dz * f.z) / Math.max(1e-3, Math.hypot(dx, dz));
-          if (cos < .8) continue;
-          const sc = d - cos; if (sc < bs) bs = sc, best = p;
-        }
-        if (best !== R.hot) {
-          R.hot = best; const h = $id("rmHot");
-          if (best) { $id("rmHotT").innerHTML = `<b>${best.code}</b>${best.name}`; h.hidden = false; } else h.hidden = true;
-        }
-      }
       if ((R.mapT -= dt) <= 0) { R.mapT = 1 / 15; drawMap(); }
     }
     const origUpdate = Ge.update.bind(Ge);
