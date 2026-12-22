@@ -1924,6 +1924,37 @@ class SandTableBindingTest(PilotServer):
         self.assertIn("F6-1", slots)
 
 
+class ScreenChannelTest(PilotServer):
+    """电视机多频道：D4 屏幕可挂接多个视频，频道素材都写入 placements，非法配置拒绝。"""
+
+    def test_screen_channels_config_and_placements(self):
+        root = self.login("platform")
+        self.request("company", root, {"name": "alpha", "login": "alpha", "password": self.password}, 303)
+        a = self.login("alpha")
+        self.request("template", root, {"name": "Template", "description": "Example", "source": "standard"}, 303)
+        self.publish_template(root)
+        self.request("grant", root, {"company": 1, "template": 1, "mode": "allow"}, 303)
+        self.request("hall", a, {"template": 1, "name": "Hall"}, 303)
+        with w.database() as db:
+            v1 = w.library.store(db, 1, "one.mp4", "video", "video/mp4", b"video-one")
+            v2 = w.library.store(db, 1, "two.mp4", "video", "video/mp4", b"video-two")
+            img = w.library.store(db, 1, "still.png", "image", "image/png", b"png-bytes")
+        cfg = json.loads((w.ROOT / "standard.json").read_text("utf-8"))
+        body = dict(cfg, resources={"D4-1": v1}, screenChannels={"D4-1": [v1, v2]})
+        self.request("scene/2-config", a, json.dumps(body).encode(), 200, rev=0)
+        with w.database() as db:
+            rows = {r["slot"]: r["asset"] for r in db.execute(
+                "select slot,asset from placements where hall=2 and version='draft'")}
+            self.assertEqual(rows.get("D4-1"), v1)
+            self.assertEqual(rows.get("D4-1#2"), v2)
+            draft = json.loads(db.execute("select draft from halls where id=2").fetchone()[0])
+            self.assertEqual(draft["screenChannels"]["D4-1"], [v1, v2])
+        # 非 D4 展位不能设频道；频道里只能放视频；列表不能为空或重复
+        for bad in ({"D4-1": [v1, img]}, {"C1-1": [v1, v2]}, {"D4-1": []}, {"D4-1": [v1, v1]}):
+            self.request("scene/2-config", a, json.dumps(dict(cfg, resources={"D4-1": v1}, screenChannels=bad)).encode(),
+                         400, rev=1)
+
+
 class MarketTest(PilotServer):
     """素材市场：外部素材提供者供货、平台审核、企业下载进背包；企业不能上架。"""
 

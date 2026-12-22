@@ -186,11 +186,14 @@ def scene_html(h, row, mode, assets=(), *, studio=False, portal=False, nav=None,
            '<nav id="v2bar">' + nav + '<b>'+html.escape(row["name"])+'</b>')
     if mode == "edit":
         bar += ('<style>body.v2editing #views{display:flex!important;top:64px}#views>:not([data-v]):not(#roamBtn),#expCfg,#impCfg,#expAll,#exp,#gdLogoFile,[data-gd=logo]{display:none!important}'
-                '#v2resources{max-width:min(360px,92vw);position:absolute;top:100%;background:white;padding:12px;border-radius:8px}#v2resources select{max-width:100%;display:block;margin:6px 0}</style>'
+                '#v2resources{max-width:min(360px,92vw);position:absolute;top:100%;background:white;padding:12px;border-radius:8px}#v2resources select{max-width:100%;display:block;margin:6px 0}#v2channelBox{margin-top:8px;padding-top:6px;border-top:1px solid #e5e7eb}#v2channelList{max-height:110px;overflow:auto;margin:4px 0}#v2channelBox button{padding:4px 8px;font-size:12px;cursor:pointer}</style>'
                 '<button id="design" disabled>场景编辑</button><button id="pickLogo" disabled>更换 Logo</button><input id="logoFile" type="file" hidden accept="image/png,image/jpeg,image/webp">'
                 '<button id="openResources" disabled>布置素材</button><div id="v2resources" hidden><label>位置<select id="position"></select></label>'
                 '<label>企业素材<select id="resource"></select></label><button id="bindResource">使用所选素材</button> <button id="clearResource">移除此处素材</button>'
-                '<label>直接上传<input type="file" id="resourceFile" accept=".png,.jpg,.jpeg,.webp,.mp4,.webm,.glb"></label><output id="resourceUpload" role="status"></output></div>'
+                '<label>直接上传<input type="file" id="resourceFile" accept=".png,.jpg,.jpeg,.webp,.mp4,.webm,.glb"></label><output id="resourceUpload" role="status"></output>'
+                '<div id="v2channelBox" hidden><label>电视频道（按顺序切换，第 1 个为片头）</label><div id="v2channelList"></div>'
+                '<label>添加视频频道<select id="v2channelAsset"></select></label><button type="button" id="v2channelAdd">添加到频道</button>'
+                '<p id="v2channelHint" style="font-size:11px;color:#6b7280;margin:4px 0 0"></p></div></div>'
                 f'<a id="previewLink" href="/scene/{row["id"]}-preview">预览草稿</a>')
     elif mode == "preview" and not guest:
         label = "发布模板" if studio else "发布给会员"
@@ -405,6 +408,16 @@ def checked_config(raw):
             for flag in ("spin","flow"):
                 if flag in v and not isinstance(v[flag],bool):
                     raise ValueError()
+        channels=cfg.get("screenChannels",{})
+        if not isinstance(channels,dict) or len(channels)>64:
+            raise ValueError()
+        for k,v in channels.items():
+            if not isinstance(k,str) or not re.fullmatch(r"[A-F][1-6]-[1-9]\d{0,6}",k):
+                raise ValueError()
+            if not isinstance(v,list) or not 1<=len(v)<=12:
+                raise ValueError()
+            if any(type(x) is not int or not 1<=x<=2**53 for x in v) or len(set(v))!=len(v):
+                raise ValueError()
         return cfg,refs
     except (ValueError,TypeError,RecursionError):
         raise SceneError(400,"配置无效：请使用纯文本，不要输入 HTML、引号或临时资源地址。") from None
@@ -606,6 +619,11 @@ def handle(h, db, user, post):
         changed = db.execute("update hall_state set revision=revision+1 where hall=? and revision=?",(hid,rev))
         result = {"rev":rev+1,"logo":"data:image/png;base64,"+base64.b64encode(normalized).decode()}
     elif mode=="config":
+        channels = cfg.get("screenChannels") or {}
+        for slot, ids in channels.items():
+            if not slot.startswith("D4-"):
+                raise SceneError(400,"只有屏幕展位 D4 可以设置电视频道。")
+            refs[slot] = ids[0]
         db.execute("delete from placements where hall=? and version='draft' and slot!='logo'",(hid,))
         for slot,aid in refs.items():
             item=db.execute("select kind from media where id=? and company=?",(aid,user["company"])).fetchone()
@@ -617,6 +635,14 @@ def handle(h, db, user, post):
             if code not in compatible[item["kind"]]:
                 raise SceneError(400,"素材类型与展位不匹配。")
             library.place(db,hid,"draft",slot,aid)
+        for slot, ids in channels.items():
+            for idx, aid in enumerate(ids[1:], start=2):
+                item=db.execute("select kind from media where id=? and company=?",(aid,user["company"])).fetchone()
+                if not item:
+                    raise SceneError(404,"所选素材不存在或不属于本企业。")
+                if item["kind"]!="video":
+                    raise SceneError(400,"电视频道只能挂接视频素材。")
+                library.place(db,hid,"draft",f"{slot}#{idx}",aid)
         db.execute("update halls set draft=? where id=?",(json.dumps(cfg,ensure_ascii=False),hid))
         changed=db.execute("update hall_state set revision=revision+1 where hall=? and revision=?",(hid,rev))
         result={"rev":rev+1}
